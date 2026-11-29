@@ -4,6 +4,24 @@
 > **修了什么**（技术条目，给贡献者看）、**已知问题**（敢写出来，信任倍增器）。
 > 版本号标题必须保持 `## vX.Y.Z` 开头，`release.yml` 会校验它与 tag 一致。
 
+## v1.0.62 - 2026-11-29 —「电视直播 DIYP 横向节目网格 + 直播页返回可退出 + 更新不再限 Wi-Fi」
+
+**你会感觉到**：
+>- 电视直播的节目单换成 DIYP 式横向时间轴网格：顶部整点时间刻度，聚焦频道及上下各一个频道的节目条沿时间轴横向排列，左右滚动推进时间轴，正在播的节目红底高亮；
+>- 电视直播页按返回键现在能真正逐级退出：关完频道浮层再按一次返回即可回到上一页，不再「按了没反应」；
+>- 应用更新下载不再受「仅 Wi-Fi」限制，蜂窝/流量网络下也能直接下载（设置里的「仅 Wi-Fi 下载更新」开关已移除）。
+
+**修了什么**：
+>- **直播页 BACK 整体退不出（问题）**：`LiveRemoteKeyRouter` 在 `onPreviewKeyEvent` 中 BACK 的 DOWN 阶段被无条件消费，全屏无浮层且 `exitLiveOnBackInFullscreen=false` 时 OnBackPressedDispatcher 收不到该键，`PlayerChromeBackHandler` 永不触发，直播页按返回退不出。改为全屏无本地浮层且交外部退出时 DOWN/UP 都放行；`LiveRemoteKeyRouterTest` 补 KeyDown 放行断言锁定该语义。
+>- **电视直播 DIYP 横向时间轴节目网格（问题）**：`LiveTvChannelPanel` 右栏 `LiveEpgGuidePanel`（竖向单频道节目列表）替换为 `LiveEpgGuideGrid`——顶部整点时间刻度行 + 聚焦频道上下各一个频道共 3 行横向节目条，节目条宽度按时长占整点比例换算（140dp/小时），`horizontalScroll` 左右滚动浏览时间轴，当前节目红色底高亮，30 秒节拍推进；聚焦频道无节目单时显示空态提示。
+>- **删除「仅 Wi-Fi 下载更新」（问题）**：移除 `AppSettings.updateWifiOnly` 字段、`AppUpdateRepository` 的 `isUnmeteredWifi`/`requireUnmeteredWifi` 门禁与 `OtaWifiRequiredException`、设置 UI 开关、序列化/迁移/摘要条目及对应单测；OTA 下载不再做网络类型拦截。
+>- **搜索降级路径加固（问题）**：`MovieRepository.searchProgressively` 降级分支 `totalSources` 改 `runCatching { searchLines(apiLineId).size }.getOrDefault(0)`，降级分支自身不再因源列表崩溃。
+>- **EPG 时区默认值（问题）**：`AppSettings.epgTimezone` 与 `LegacySettingsSnapshot` 迁移默认由 `"Asia/Shanghai"` 改为空串（跟随系统时区），避免非中国时区设备的节目单时间整体错位。
+
+**已知问题**：
+>- 电视直播源需配置 EPG（XMLTV 节目单）才能在网格中看到节目条；未配置 EPG 的频道显示「该频道暂无节目单」。
+>- 横向网格右栏 520dp，很窄的分屏窗口（<707dp）下可能被裁，全屏电视无影响。
+
 ## v1.0.61 - 2026-11-29 —「手机远程管理去令牌 + 电视直播 DIYP 双栏节目单 + EPG 完善」
 
 **你会感觉到**：
