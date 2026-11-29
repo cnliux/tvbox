@@ -127,9 +127,14 @@ fun SearchScreen(
         retries = 3,
     )
     val resultsFocus = rememberTvFocusRequest()
+    // 候选词（热门/搜索记录）区焦点：搜索结果为空时，遥控器从搜索框下键落到这里，
+    // 避免 moveToResults 空转导致焦点“卡死”、遥控器无法继续操作。
+    val candidatesFocus = rememberTvFocusRequest()
     val moveToResults: () -> Unit = {
         if (state.searchResults.isNotEmpty()) {
             resultsFocus.request()
+        } else {
+            candidatesFocus.request()
         }
     }
     // 离开搜索页（点进详情/播放、切底部 Tab、按返回）时把关键词与结果一起清掉。
@@ -280,6 +285,7 @@ fun SearchScreen(
                         HotSearchPanel(
                             hotWords = hotWords,
                             onSelect = ::searchHotWord,
+                            focusRequester = candidatesFocus.requester,
                             modifier = Modifier.weight(1f),
                         )
                         // 搜索记录：放在热词下方同一栏，都是「输入前的候选词」。
@@ -343,6 +349,7 @@ fun SearchScreen(
                         grid = grid,
                         returnFocus = returnFocus,
                         resultsFocus = resultsFocus,
+                        candidatesFocus = candidatesFocus.requester,
                     )
                 }
             }
@@ -370,6 +377,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
     grid: androidx.compose.foundation.lazy.grid.LazyGridState,
     returnFocus: ReturnFocus,
     resultsFocus: TvFocusRequest,
+    candidatesFocus: FocusRequester,
 ) {
     item(key = "search-header", span = { GridItemSpan(maxLineSpan) }) {
         SearchCompactBar(
@@ -385,7 +393,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
     }
     if (state.searchQuery.isBlank() && state.searchResults.isEmpty() && !state.searchLoading) {
         item(key = "search-hot", span = { GridItemSpan(maxLineSpan) }) {
-            HotSearchStrip(hotWords = hotWords, onSelect = onSelectHotWord)
+            HotSearchStrip(hotWords = hotWords, onSelect = onSelectHotWord, focusRequester = candidatesFocus)
         }
     }
     // 搜索记录：热词条下方，点选即重新搜索；可单条删除或一键清空。
@@ -682,6 +690,7 @@ private fun HotSearchPanel(
     hotWords: List<String>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     Column(
         modifier = modifier,
@@ -710,7 +719,14 @@ private fun HotSearchPanel(
                     HotSearchWord(
                         word = word,
                         onClick = { onSelect(word) },
-                        modifier = Modifier.fillMaxWidth(),
+                        // 首个热词承接「无结果时按下键」的焦点兜底，遥控器不会在搜索框里卡死。
+                        modifier = if (focusRequester != null && hotWords.firstOrNull() == word) {
+                            Modifier
+                                .fillMaxWidth()
+                                .then(androidx.compose.ui.focus.focusRequester(focusRequester))
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
                     )
                 }
             }
@@ -722,6 +738,7 @@ private fun HotSearchPanel(
 private fun HotSearchStrip(
     hotWords: List<String>,
     onSelect: (String) -> Unit,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -737,6 +754,11 @@ private fun HotSearchStrip(
                 HotSearchWord(
                     word = word,
                     onClick = { onSelect(word) },
+                    modifier = if (focusRequester != null && hotWords.firstOrNull() == word) {
+                        Modifier.then(androidx.compose.ui.focus.focusRequester(focusRequester))
+                    } else {
+                        Modifier
+                    },
                 )
             }
         }

@@ -300,6 +300,8 @@ private fun TvSettingsHeroCard(state: TvBoxUiState) {
             ) {
                 HeroStat("设备", state.appSettings.deviceMode.summaryLabel(detectedMode), Modifier.weight(1f),
                     labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
+                HeroStat("EPG 节目单", epgPresenceText(state), Modifier.weight(1f),
+                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
             }
         }
     }
@@ -823,6 +825,54 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
                     onSave = actions::updateEpgUrl,
                     fieldModifier = Modifier.width(220.dp).focusable(),
                     saveButton = { onSaveDraft -> TvFocusButton(text = "保存", onClick = onSaveDraft) },
+                )
+            },
+        )
+        SettingsGroupDivider()
+        TvSettingsRow(
+            icon = Icons.Default.PlayArrow,
+            title = "EPG 缓存时长",
+            subtitle = "节目单本地缓存，过期后回退到下一路 EPG（当前 ${state.appSettings.epgCacheHours}h）",
+            trailing = {
+                TvChoiceChips(
+                    options = listOf(1, 6, 12, 24, 72),
+                    selected = state.appSettings.epgCacheHours,
+                    label = { "${it}h" },
+                    onSelect = { v -> actions.updateAppSettings { it.copy(epgCacheHours = v) } },
+                )
+            },
+        )
+        SettingsGroupDivider()
+        TvSettingsRow(
+            icon = Icons.Default.PlayArrow,
+            title = "EPG 时区",
+            subtitle = state.appSettings.epgTimezone.ifBlank {
+                "留空使用系统时区；填写如 Asia/Shanghai"
+            },
+            trailing = {
+                TextValueEditor(
+                    value = state.appSettings.epgTimezone,
+                    onSave = { v -> actions.updateAppSettings { it.copy(epgTimezone = v.trim()) } },
+                    fieldModifier = Modifier.width(200.dp).focusable(),
+                    saveButton = { onSaveDraft -> TvFocusButton(text = "保存", onClick = onSaveDraft) },
+                )
+            },
+        )
+        SettingsGroupDivider()
+        TvSettingsRow(
+            icon = Icons.Default.PlayArrow,
+            title = "节目单越界处理",
+            subtitle = when (state.appSettings.epgOutOfRangePolicy) {
+                "next" -> "当前时间不在任何节目区间时，显示下一档"
+                "blank" -> "当前时间不在任何节目区间时，留空"
+                else -> "当前时间不在任何节目区间时，裁剪到最近档"
+            },
+            trailing = {
+                TvChoiceChips(
+                    options = listOf("clip", "next", "blank"),
+                    selected = state.appSettings.epgOutOfRangePolicy,
+                    label = { when (it) { "next" -> "下一档"; "blank" -> "留空"; else -> "裁剪" } },
+                    onSelect = { v -> actions.updateAppSettings { it.copy(epgOutOfRangePolicy = v) } },
                 )
             },
         )

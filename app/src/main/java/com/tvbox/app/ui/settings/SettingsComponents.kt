@@ -147,3 +147,16 @@ fun searchHistoryTtlSummary(days: Int): String = when (days) {
     365 -> "保留 365 天"
     else -> "保留 $days 天"
 }
+
+/**
+ * 设置「当前配置」卡片里 EPG 节目单的存在性摘要：
+ * 节目单数据已加载 → 「有（已加载）」；只配了地址还没拉到数据 → 「有（已配地址）」；否则「无（未设置）」。
+ */
+fun epgPresenceText(state: com.tvbox.app.ui.TvBoxUiState): String =
+    if (state.live.epgByChannel.isNotEmpty()) {
+        "有（已加载）"
+    } else if (state.appSettings.epgUrl.isNotBlank()) {
+        "有（已配地址）"
+    } else {
+        "无（未设置）"
+    }

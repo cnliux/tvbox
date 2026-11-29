@@ -1,7 +1,6 @@
 package com.tvbox.app.data
 
 import com.tvbox.app.util.TLog
-import com.tvbox.app.domain.RemoteLoginThrottle
 import com.tvbox.app.domain.RemoteManagePolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,8 +19,6 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -75,24 +72,12 @@ data class RemoteManageRequest(
 /**
  * 局域网远程管理服务。
  *
- * 安全边界（默认拒绝未授权写操作）：
- *  - GET /blocked-categories.json 是只读状态端点，有意保持开放，便于局域网内读取屏蔽分类；
- *  - GET /（管理页面）与所有 POST 状态变更端点必须携带本次会话 token。token 由
- *    [start] 随机生成（也可用 [controlToken] 外部配置），只出现在电视端展示的完整 URL 中，
- *    页面表单通过隐藏字段透传，LAN 上无法从开放端点猜到；
- *  - [allowUnauthenticatedControl] 为 true 会显式关闭写操作鉴权，仅限本机调试，默认 false。
- *
- * 注意：调用方展示的地址必须保留完整 query（含 token），否则手机端会被 403 拒绝。
+ * 服务始终监听内网（0.0.0.0）并展示检测到的内网 IP 地址。因为是纯局域网应用，
+ * 不再做 token 鉴权，手机端用电视上展示的网址即可直接管理视频源、直播源等。
  */
 class RemoteManageServer(
     private val snapshot: () -> RemoteManageSnapshot,
     private val onSubmit: suspend (RemoteManageRequest) -> String?,
-    /** 可选固定 token；留空则每次 start() 随机生成，避免长期有效的局域网凭据。 */
-    private val controlToken: String = "",
-    /** 显式开启无 token 控制（危险）；默认 false，即所有写操作都要鉴权。 */
-    private val allowUnauthenticatedControl: Boolean = false,
-    /** S1-01：默认只听 127.0.0.1；显式 opt-in 才监听 0.0.0.0。 */
-    private val lanEnabled: Boolean = false,
 ) {
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -100,12 +85,6 @@ class RemoteManageServer(
 
     /** 在途客户端 socket，stop() 时主动关闭，让阻塞在 readLine() 的协程立即退出。 */
     private val activeSockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
-
-    @Volatile
-    private var sessionToken: String = ""
-
-    /** S1-01：同网段离线爆破退避；只按来源 IP 记失败，不记录任何身份信息。 */
-    private val loginThrottle = RemoteLoginThrottle()
 
     /**
      * 服务私有的协程作用域：acceptLoop 与每个客户端都作为它的子协程。
@@ -127,7 +106,7 @@ class RemoteManageServer(
     suspend fun start(): RemoteManageSession = withContext(Dispatchers.IO) {
         stop()
         val myGeneration = generation.get()
-        val socket = createServerSocket(lanEnabled)
+        val socket = createServerSocket()
         if (generation.get() != myGeneration) {
             runCatching { socket.close() }
             throw IllegalStateException("远程管理服务已停止")
@@ -136,12 +115,7 @@ class RemoteManageServer(
         // stop() 取消了旧 scope，这里重建一个可复用的（CoroutineScope 取消后不能再次 launch）。
         val scope = newServerScope()
         serverScope = scope
-        sessionToken = when {
-            controlToken.isNotBlank() -> controlToken
-            allowUnauthenticatedControl -> ""
-            else -> newSessionToken()
-        }
-        val host = RemoteManagePolicy.displayHost(lanEnabled, localIpv4Address())
+        val host = RemoteManagePolicy.displayHost(localIpv4Address())
         scope.launch {
             acceptLoop(socket, myGeneration)
         }
@@ -150,13 +124,8 @@ class RemoteManageServer(
             runCatching { scope.cancel() }
             throw IllegalStateException("远程管理服务已停止")
         }
-        val tokenQuery = if (sessionToken.isEmpty()) {
-            ""
-        } else {
-            "?$TOKEN_QUERY_KEY=${URLEncoder.encode(sessionToken, StandardCharsets.UTF_8.name())}"
-        }
         RemoteManageSession(
-            url = "http://$host:${socket.localPort}/$tokenQuery",
+            url = "http://$host:${socket.localPort}/",
             host = host,
             port = socket.localPort,
         )
@@ -218,32 +187,13 @@ class RemoteManageServer(
                     }
                 }
 
-                val clientIp = runCatching { socket.inetAddress?.hostAddress.orEmpty() }.getOrDefault("")
-
                 when (method) {
                     "GET" -> when {
-                        // 只读状态端点：有意开放，不要求 token（见类注释的安全边界）。
+                        // 只读状态端点，开放访问。
                         target.startsWith("/blocked-categories.json") ->
                             writeJsonResponse(socket, blockedCategoriesJson())
-                        // S1-01：先做 IP 退避判断，退避期内连常量时间比较都不做。
-                        loginThrottle.isLocked(clientIp) ->
-                            writeHtmlResponse(socket, "尝试次数过多，请 30 秒后重试。", status = "429 Too Many Requests")
-                        // S1-01：Header 优先，query 仅兼容旧版二维码。
-                        !isAuthorized(
-                            headers[TOKEN_HEADER].orEmpty()
-                                .ifBlank { queryValue(target, TOKEN_QUERY_KEY).orEmpty() }
-                        ) -> {
-                            loginThrottle.recordFailure(clientIp)
-                            writeHtmlResponse(
-                                socket,
-                                "管理页面需要有效 token，请使用电视端显示的完整地址访问。",
-                                status = "403 Forbidden",
-                            )
-                        }
-                        else -> {
-                            loginThrottle.recordSuccess(clientIp)
-                            writeHtmlResponse(socket, page(queryValue(target, "message"), sessionToken))
-                        }
+                        else ->
+                            writeHtmlResponse(socket, page(queryValue(target, "message")))
                     }
                     "POST" -> {
                         val declaredLength = headers["content-length"]?.toLongOrNull() ?: 0L
@@ -255,21 +205,8 @@ class RemoteManageServer(
                             writeHtmlResponse(socket, "请求体过大，已拒绝。", status = "413 Payload Too Large")
                             return
                         }
-                        if (loginThrottle.isLocked(clientIp)) {
-                            writeHtmlResponse(socket, "尝试次数过多，请 30 秒后重试。", status = "429 Too Many Requests")
-                            return
-                        }
                         val body = readBody(reader, declaredLength.toInt())
                         val form = parseForm(body)
-                        // S1-01：Header 优先，表单隐藏字段仅兼容旧版页面。
-                        val suppliedToken = headers[TOKEN_HEADER].orEmpty()
-                            .ifBlank { form[TOKEN_QUERY_KEY].orEmpty() }
-                        if (!isAuthorized(suppliedToken)) {
-                            loginThrottle.recordFailure(clientIp)
-                            writeHtmlResponse(socket, "token 无效或已过期，请刷新电视端页面后重试。", status = "403 Forbidden")
-                            return
-                        }
-                        loginThrottle.recordSuccess(clientIp)
                         val request = RemoteManageRequest(
                             action = form["action"].orEmpty(),
                             id = form["id"].orEmpty(),
@@ -282,12 +219,7 @@ class RemoteManageServer(
                         val message = runCatching { onSubmit(request) }
                             .getOrElse { "操作失败（${it.javaClass.simpleName}）" }
                             ?: "操作成功"
-                        val tokenPart = if (sessionToken.isEmpty()) {
-                            ""
-                        } else {
-                            "$TOKEN_QUERY_KEY=${URLEncoder.encode(sessionToken, StandardCharsets.UTF_8.name())}&"
-                        }
-                        val location = "/?$tokenPart" +
+                        val location = "/?" +
                             "message=" + URLEncoder.encode(message, StandardCharsets.UTF_8.name())
                         writeRedirect(socket, location)
                     }
@@ -295,28 +227,6 @@ class RemoteManageServer(
                 }
             } finally {
                 activeSockets.remove(socket)
-            }
-        }
-    }
-
-    /** 常量时间比较，避免通过响应耗时逐字节猜 token。 */
-    private fun isAuthorized(supplied: String): Boolean {
-        if (allowUnauthenticatedControl && sessionToken.isEmpty()) return true
-        if (sessionToken.isEmpty()) return false
-        return MessageDigest.isEqual(
-            sessionToken.toByteArray(StandardCharsets.UTF_8),
-            supplied.toByteArray(StandardCharsets.UTF_8),
-        )
-    }
-
-    private fun newSessionToken(): String {
-        val bytes = ByteArray(18)
-        SecureRandom().nextBytes(bytes)
-        val digits = "0123456789abcdef"
-        return buildString(bytes.size * 2) {
-            bytes.forEach { value ->
-                val byte = value.toInt() and 0xFF
-                append(digits[byte shr 4]).append(digits[byte and 0x0F])
             }
         }
     }
@@ -391,7 +301,7 @@ class RemoteManageServer(
         out.flush()
     }
 
-    private fun page(message: String?, token: String): String {
+    private fun page(message: String?): String {
         val data = safeSnapshot()
         val html = """
             <!doctype html>
@@ -448,7 +358,7 @@ class RemoteManageServer(
                 <header class="top">
                   <h1>聚合视频 远程管理</h1>
                 </header>
-                <p class="hint">同一局域网内访问，修改会立即同步到电视并保存。视频源与 IPTV 分区管理，互不影响。地址含本次会话令牌，请勿转发。</p>
+                <p class="hint">同一局域网内访问，修改会立即同步到电视并保存。视频源与 IPTV 分区管理，互不影响。</p>
                 ${message?.takeIf { it.isNotBlank() }?.let { "<div class=\"message\">${it.htmlEscape()}</div>" }.orEmpty()}
 
                 <nav class="tabs">
@@ -534,7 +444,7 @@ class RemoteManageServer(
                   }}
                 </section>
 
-                <footer>聚合视频 局域网远程管理 · 写操作需会话 token</footer>
+                <footer>聚合视频 局域网远程管理</footer>
               </main>
               <script>
                 // 标签页切换：点击后只显示对应分区，其余隐藏（IPTV 与视频源完全分离）。
@@ -560,15 +470,7 @@ class RemoteManageServer(
             </body>
             </html>
         """.trimIndent()
-        // token 只通过隐藏字段透传给本页 POST；匿名可访问的只读端点不含它。
-        return if (token.isEmpty()) {
-            html
-        } else {
-            html.replace(
-                "<form method=\"post\">",
-                "<form method=\"post\"><input type=\"hidden\" name=\"$TOKEN_QUERY_KEY\" value=\"${token.htmlEscape()}\" />",
-            )
-        }
+        return html
     }
 
     private fun videoSourceTag(source: RemoteManageVideoSource): String {
@@ -741,9 +643,9 @@ class RemoteManageServer(
         }
     }
 
-    private fun createServerSocket(lan: Boolean): ServerSocket {
-        // S1-01：默认只听回环。先设置 reuseAddress 再 bind：stop() 后可立即复用同端口。
-        val host = RemoteManagePolicy.bindHost(lan)
+    private fun createServerSocket(): ServerSocket {
+        // 始终监听内网。先设置 reuseAddress 再 bind：stop() 后可立即复用同端口。
+        val host = RemoteManagePolicy.bindHost()
         fun bind(port: Int): ServerSocket = ServerSocket().apply {
             reuseAddress = true
             bind(InetSocketAddress(host, port))
@@ -781,7 +683,5 @@ class RemoteManageServer(
         const val MAX_REQUEST_BODY_BYTES = 1_000_000L
         const val MAX_CONCURRENT_CLIENTS = 8
         const val CLIENT_READ_TIMEOUT_MS = 15_000
-        const val TOKEN_QUERY_KEY = "token"
-        const val TOKEN_HEADER = "x-remote-token"
     }
 }

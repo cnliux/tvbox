@@ -1453,21 +1453,12 @@ class TvBoxViewModel(
         commitSettings(settings)
     }
 
-    /** S1-01：远程管理 LAN 开关。开启会暴露同网段访问权限，调用方须先向用户二次确认。 */
-    fun updateRemoteManageLanEnabled(enabled: Boolean) {
-        val settings = _state.value.appSettings.copy(remoteManageLanEnabled = enabled)
-        commitSettings(settings)
-        // 服务正在运行时改开关需要重启才能改变 bind 地址。
-        if (_state.value.remoteManageDialogVisible) openRemoteManageDialog()
-    }
-
+    /** S1-01：远程管理服务始终监听内网，不再需要 LAN 开关。 */
     fun openRemoteManageDialog() {
         closeRemoteManageDialog(stopOnly = true)
         val server = RemoteManageServer(
             snapshot = ::buildRemoteManageSnapshot,
             onSubmit = ::handleRemoteManageRequest,
-            // S1-01：默认只听回环；只有用户在设置里显式 opt-in 才监听 0.0.0.0。
-            lanEnabled = _state.value.appSettings.remoteManageLanEnabled,
         )
         remoteManageServer = server
         _state.update {

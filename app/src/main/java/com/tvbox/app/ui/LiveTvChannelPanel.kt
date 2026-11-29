@@ -37,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tvbox.app.domain.EpgProgram
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.ui.theme.TvColors
 import androidx.compose.ui.input.key.Key as ComposeKey
@@ -158,10 +160,10 @@ internal fun LiveChannelOverlayPanel(
                     onClose()
                 },
         )
-        Column(
+        // DIYP 双栏结构：左侧频道列表 + 右侧当前频道节目单（节目指南）。
+        Row(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(267.dp)
                 .background(LiveTvPanelBg)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .then(panelFocus.anchor)
@@ -228,9 +230,15 @@ internal fun LiveChannelOverlayPanel(
                         else -> false
                     }
                 }
-                .focusable()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .focusable(),
         ) {
+            // ── 左栏：频道列表 ────────────────────────────────────────────
+            Column(
+                modifier = Modifier
+                    .width(267.dp)
+                    .fillMaxHeight()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            ) {
             // ── 标题行 ────────────────────────────────────────────────────
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -336,8 +344,147 @@ internal fun LiveChannelOverlayPanel(
                 LiveKeyHint("确认", "播放/折叠")
                 LiveKeyHint("返回", "关闭")
             }
+            } // 左栏频道列表 Column 结束
+            // ── 右栏：DIYP 双栏结构中的节目指南（当前聚焦频道的完整节目单） ──
+            val previewChannel = visibleChannels.getOrNull(focusedIndex)?.value
+            LiveEpgGuidePanel(
+                channel = previewChannel,
+                programs = previewChannel?.let { actions.liveEpgPrograms(it) }.orEmpty(),
+                stale = actions.liveEpgStale(),
+            )
         }
     }
+}
+
+/**
+ * DIYP 双栏结构右侧的节目指南面板：展示当前聚焦频道的完整节目单。
+ *
+ * 顶栏为频道名 + 是否过期角标；下方按时间轴竖向列出全部节目，
+ * 当前正在播的节目用红色底 + 「正在播出」标记高亮，并自动滚动到可视区，
+ * 遥控器上下浏览频道时节目指南随聚焦频道实时切换预览。
+ */
+@Composable
+private fun LiveEpgGuidePanel(
+    channel: LiveChannel?,
+    programs: List<EpgProgram>,
+    stale: Boolean,
+) {
+    val listState = rememberLazyListState()
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // 30 秒节拍推进「当前节目」高亮，节目边界到了自动换行。
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val currentIndex = programs.indexOfFirst { nowMs in it.startMs until it.stopMs }
+    LaunchedEffect(programs, currentIndex) {
+        if (programs.isNotEmpty() && currentIndex >= 0) {
+            // 让当前节目尽量靠近顶部，但不滚到 0 让上面几档时间也可见。
+            listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0))
+        }
+    }
+    Column(
+        modifier = Modifier
+            .width(440.dp)
+            .fillMaxHeight()
+            .background(Color.White.copy(alpha = 0.04f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = channel?.name ?: "频道",
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "节目单${if (stale) "（~ 过期）" else ""}",
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
+        Spacer(Modifier.height(8.dp))
+        if (programs.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text("🕒", style = MaterialTheme.typography.headlineSmall, color = Color.White.copy(alpha = 0.25f))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (channel == null) "请选择频道查看节目单" else "该频道暂无节目单",
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                itemsIndexed(programs, key = { _, p -> p.startMs }) { index, program ->
+                    val isCurrent = index == currentIndex
+                    val timeText = "${formatGuideTime(program.startMs)} - ${formatGuideTime(program.stopMs)}"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isCurrent) LiveTvEpgCurrentBg else Color.Transparent)
+                            .border(
+                                width = if (isCurrent) 2.dp else 0.dp,
+                                color = if (isCurrent) LiveTvAccent else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = timeText,
+                            color = if (isCurrent) LiveTvAccent else Color.White.copy(alpha = 0.5f),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            modifier = Modifier.width(96.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = program.title,
+                            color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.78f),
+                            style = if (isCurrent) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isCurrent) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "正在播出",
+                                color = LiveTvAccent,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatGuideTime(ms: Long): String {
+    val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+    return fmt.format(java.util.Date(ms))
 }
 
 /** 分组胶囊：选中红底白字；焦点态（即当前选中项）红色描边 + 放大 1.04。 */

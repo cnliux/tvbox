@@ -1053,8 +1053,6 @@ public fun RemoteManageDialog(
     actions: TvBoxViewModel,
 ) {
     val configUrl = state.remoteManageServerUrl
-    // S1-01：LAN 访问会暴露同网段控制权，开启前必须二次确认（不是 Toast）。
-    var lanConfirmPending by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = actions::closeRemoteManageDialog,
         title = { Text("手机远程管理") },
@@ -1102,7 +1100,7 @@ public fun RemoteManageDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "访问地址含本次会话的管理令牌，请勿转发。可管理视频源与直播源、导入订阅、删除平台站点，并屏蔽视频分类。",
+                        text = "可管理视频源与直播源、导入订阅、删除平台站点，并屏蔽视频分类。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
@@ -1110,33 +1108,6 @@ public fun RemoteManageDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(
-                            checked = state.appSettings.remoteManageLanEnabled,
-                            onCheckedChange = { enabled ->
-                                if (enabled) lanConfirmPending = true
-                                else actions.updateRemoteManageLanEnabled(false)
-                            },
-                        )
-                        Text(
-                            text = "允许局域网访问（同 Wi-Fi 其他设备可控制本机）",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    if (lanConfirmPending) {
-                        Text(
-                            text = "打开后，同一 Wi-Fi 里的其他设备可以控制这台盒子（改设置 / 切源 / 导入订阅）。确认开启？",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { lanConfirmPending = false }) { Text("取消") }
-                            TextButton(onClick = {
-                                lanConfirmPending = false
-                                actions.updateRemoteManageLanEnabled(true)
-                            }) { Text("确认开启") }
-                        }
-                    }
                     if (state.remoteManageMessage != null) {
                         Text(
                             text = state.remoteManageMessage,
