@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -345,56 +347,83 @@ internal fun LiveChannelOverlayPanel(
                 LiveKeyHint("返回", "关闭")
             }
             } // 左栏频道列表 Column 结束
-            // ── 右栏：DIYP 双栏结构中的节目指南（当前聚焦频道的完整节目单） ──
-            val previewChannel = visibleChannels.getOrNull(focusedIndex)?.value
-            LiveEpgGuidePanel(
-                channel = previewChannel,
-                programs = previewChannel?.let { actions.liveEpgPrograms(it) }.orEmpty(),
+            // ── 右栏：DIYP 横向时间轴节目网格（顶部时间刻度 + 聚焦频道上下共 3 个频道的横向节目条） ──
+            val gridChannels = visibleChannels.slice(
+                (focusedIndex - 1).coerceAtLeast(0)..(focusedIndex + 1).coerceAtMost(visibleChannels.lastIndex),
+            )
+            LiveEpgGuideGrid(
+                channels = gridChannels,
+                focusedIndex = gridChannels.indexOfFirst { it.index == visibleChannels.getOrNull(focusedIndex)?.index }
+                    .coerceAtLeast(0),
+                liveEpgPrograms = actions::liveEpgPrograms,
                 stale = actions.liveEpgStale(),
             )
         }
     }
 }
 
+/** 每小时横向网格宽度（dp）。节目条宽度按节目时长占整点的比例换算。 */
+private const val EPG_GUIDE_HOUR_DP = 140
+
+/** 节目条高度（dp）。 */
+private const val EPG_GUIDE_ROW_DP = 44
+
+private fun floorHour(ms: Long): Long {
+    val hourMs = 3_600_000L
+    return (ms / hourMs) * hourMs
+}
+
+private fun ceilHour(ms: Long): Long {
+    val hourMs = 3_600_000L
+    return if (ms % hourMs == 0L) ms else (ms / hourMs + 1) * hourMs
+}
+
 /**
- * DIYP 双栏结构右侧的节目指南面板：展示当前聚焦频道的完整节目单。
+ * DIYP 横向时间轴节目网格：顶部整点时间刻度 + 聚焦频道上下各一个频道的横向节目条。
  *
- * 顶栏为频道名 + 是否过期角标；下方按时间轴竖向列出全部节目，
- * 当前正在播的节目用红色底 + 「正在播出」标记高亮，并自动滚动到可视区，
- * 遥控器上下浏览频道时节目指南随聚焦频道实时切换预览。
+ * 时间轴窗口取聚焦频道节目的首个整点 ~ 末个整点；每个频道一行，节目条宽度按
+ * 节目时长占整点比例换算，左右可横向滚动推进时间轴，上下切换频道（由左栏驱动）。
+ * 当前正在播的节目用红色底 + 高亮，当前时刻叠加一条垂直红线。
  */
 @Composable
-private fun LiveEpgGuidePanel(
-    channel: LiveChannel?,
-    programs: List<EpgProgram>,
+private fun LiveEpgGuideGrid(
+    channels: List<IndexedValue<LiveChannel>>,
+    focusedIndex: Int,
+    liveEpgPrograms: (LiveChannel) -> List<EpgProgram>,
     stale: Boolean,
 ) {
-    val listState = rememberLazyListState()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    // 30 秒节拍推进「当前节目」高亮，节目边界到了自动换行。
+    // 30 秒节拍推进「当前节目」高亮与当前时刻线。
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(30_000L)
             nowMs = System.currentTimeMillis()
         }
     }
-    val currentIndex = programs.indexOfFirst { nowMs in it.startMs until it.stopMs }
-    LaunchedEffect(programs, currentIndex) {
-        if (programs.isNotEmpty() && currentIndex >= 0) {
-            // 让当前节目尽量靠近顶部，但不滚到 0 让上面几档时间也可见。
-            listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0))
-        }
-    }
+
+    val focusChannel = channels.getOrNull(focusedIndex)?.value
+    val focusPrograms = focusChannel?.let(liveEpgPrograms).orEmpty()
+    // 时间轴窗口：聚焦频道节目的首个整点 ~ 末个整点；无节目时退回当前小时窗口。
+    val axisStart = focusPrograms.firstOrNull()?.let { floorHour(it.startMs) } ?: floorHour(nowMs)
+    val axisEnd = focusPrograms.lastOrNull()?.let { ceilHour(it.stopMs) } ?: (axisStart + 3_600_000L)
+    val spanMs = (axisEnd - axisStart).coerceAtLeast(3_600_000L)
+    val totalWidthDp = (spanMs / 3_600_000.0 * EPG_GUIDE_HOUR_DP).toFloat().dp
+
+    fun offsetDp(ms: Long): Float = (ms - axisStart) / 3_600_000.0f * EPG_GUIDE_HOUR_DP
+    fun widthDp(p: EpgProgram): Float = ((p.stopMs - p.startMs) / 3_600_000.0f) * EPG_GUIDE_HOUR_DP
+
+    val scrollState = rememberScrollState()
+
     Column(
         modifier = Modifier
-            .width(440.dp)
+            .width(520.dp)
             .fillMaxHeight()
             .background(Color.White.copy(alpha = 0.04f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = channel?.name ?: "频道",
+                text = focusChannel?.name ?: "节目单",
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
@@ -411,7 +440,7 @@ private fun LiveEpgGuidePanel(
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
         Spacer(Modifier.height(8.dp))
-        if (programs.isEmpty()) {
+        if (focusPrograms.isEmpty()) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -420,60 +449,95 @@ private fun LiveEpgGuidePanel(
                 Text("🕒", style = MaterialTheme.typography.headlineSmall, color = Color.White.copy(alpha = 0.25f))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (channel == null) "请选择频道查看节目单" else "该频道暂无节目单",
+                    if (focusChannel == null) "请选择频道查看节目单" else "该频道暂无节目单",
                     color = Color.White.copy(alpha = 0.6f),
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
         } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .horizontalScroll(scrollState),
             ) {
-                itemsIndexed(programs, key = { _, p -> p.startMs }) { index, program ->
-                    val isCurrent = index == currentIndex
-                    val timeText = "${formatGuideTime(program.startMs)} - ${formatGuideTime(program.stopMs)}"
+                Column(Modifier.width(totalWidthDp)) {
+                    // ── 顶部整点时间刻度行 ─────────────────────────────
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isCurrent) LiveTvEpgCurrentBg else Color.Transparent)
-                            .border(
-                                width = if (isCurrent) 2.dp else 0.dp,
-                                color = if (isCurrent) LiveTvAccent else Color.Transparent,
-                                shape = RoundedCornerShape(6.dp),
-                            )
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().height(28.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = timeText,
-                            color = if (isCurrent) LiveTvAccent else Color.White.copy(alpha = 0.5f),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            modifier = Modifier.width(96.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = program.title,
-                            color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.78f),
-                            style = if (isCurrent) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (isCurrent) {
-                            Spacer(Modifier.width(6.dp))
+                        var hour = axisStart
+                        while (hour < axisEnd) {
+                            Spacer(Modifier.width((offsetDp(hour)).dp))
                             Text(
-                                text = "正在播出",
-                                color = LiveTvAccent,
+                                text = formatGuideTime(hour),
+                                color = Color.White.copy(alpha = 0.6f),
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
                             )
+                            hour += 3_600_000L
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    // ── 频道行（聚焦 + 上下各一个，共 3 行） ────────────
+                    channels.forEach { entry ->
+                        val isFocused = entry.index == channels.getOrNull(focusedIndex)?.index
+                        val programs = liveEpgPrograms(entry.value)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(EPG_GUIDE_ROW_DP.dp)
+                                .background(if (isFocused) LiveTvEpgCurrentBg else Color.Transparent)
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // 频道名窄列（与节目条时间轴左对齐）。
+                            Text(
+                                text = entry.value.name,
+                                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.6f),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(76.dp).padding(end = 6.dp),
+                            )
+                            var cursor = axisStart
+                            programs.forEach { p ->
+                                if (p.stopMs <= axisStart) {
+                                    cursor = p.stopMs
+                                    return@forEach
+                                }
+                                val segStart = p.startMs.coerceAtLeast(axisStart)
+                                val gapMs = (segStart - cursor).coerceAtLeast(0L)
+                                Spacer(Modifier.width((gapMs / 3_600_000.0f * EPG_GUIDE_HOUR_DP).dp))
+                                val w = widthDp(p).coerceAtLeast(12f)
+                                val isCurrent = nowMs in p.startMs until p.stopMs
+                                Box(
+                                    modifier = Modifier
+                                        .width(w.dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (isCurrent) LiveTvAccent else LiveTvEpgCurrentBg)
+                                        .border(
+                                            width = if (isCurrent) 2.dp else 0.dp,
+                                            color = if (isCurrent) LiveTvAccent else Color.Transparent,
+                                            shape = RoundedCornerShape(4.dp),
+                                        )
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text(
+                                        text = p.title,
+                                        color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.8f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                cursor = p.stopMs.coerceAtLeast(cursor)
+                            }
                         }
                     }
                 }

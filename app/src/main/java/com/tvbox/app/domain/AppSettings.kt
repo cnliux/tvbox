@@ -181,7 +181,8 @@ data class AppSettings(
     /** 用户手动选线后不自动抢线的时长（分钟）。 */
     val manualSourceLockMinutes: Int = 20,
     val epgCacheHours: Int = 12,
-    val epgTimezone: String = "Asia/Shanghai",
+    // 默认空串 = 使用系统时区（见设置行文案"留空使用系统时区"，审查 SET-1）
+    val epgTimezone: String = "",
     val epgOutOfRangePolicy: String = "clip",
     val platformDefaultQuality: String = "original",
     /** 平台直播 FLV 连续播放代理：auto / force / off。 */
@@ -208,7 +209,6 @@ data class AppSettings(
     /** AI 未命中行为：stay（留在推荐页）/ search（切普通搜索）。 */
     val aiMissBehavior: String = "stay",
     val aiResultCacheMinutes: Int = 30,
-    val updateWifiOnly: Boolean = true,
     val updateExportBeforeInstall: Boolean = true,
     val updateRollbackHours: Int = 24,
     val updateStrongReminderOnly: Boolean = true,

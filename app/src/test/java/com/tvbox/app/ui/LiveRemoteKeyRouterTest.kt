@@ -104,6 +104,12 @@ class LiveRemoteKeyRouterTest {
     @Test
     fun backCanBeDelegatedWhenNoOverlayIsOpen() {
         val delegating = LiveRemoteKeyRouter(exitLiveOnBackInFullscreen = false)
+        // 全屏无遮挡且交由外部 BackHandler 退出时，DOWN 也必须放行——
+        // 否则 onPreviewKeyEvent 在 DOWN 消费掉 BACK，OnBackPressedDispatcher 收不到该键，
+        // 直播页按返回无法退出到上一页。
+        assertNull(
+            delegating.handle(AndroidKeyEvent.KEYCODE_BACK, KeyEventType.KeyDown, LiveRemoteState()),
+        )
         assertNull(
             delegating.handle(AndroidKeyEvent.KEYCODE_BACK, KeyEventType.KeyUp, LiveRemoteState()),
         )

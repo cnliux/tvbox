@@ -1496,7 +1496,6 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
         SettingsGroupDivider()
         InfoRow(icon = Icons.Default.Info, title = "更新策略", subtitle = "SHA-256 校验为强制项，不提供关闭开关")
         SettingsGroupDivider()
-        BoolSettingRow("仅 Wi-Fi 下载更新", "避免移动网络下载 APK", state.appSettings.updateWifiOnly) { actions.updateAppSettings { s -> s.copy(updateWifiOnly = it) } }
         BoolSettingRow("更新前自动导出设置", "保留最近 2 份", state.appSettings.updateExportBeforeInstall) { actions.updateAppSettings { s -> s.copy(updateExportBeforeInstall = it) } }
         IntChoiceSettingRow(
             icon = Icons.Default.Info,

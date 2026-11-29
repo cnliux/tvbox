@@ -2676,7 +2676,6 @@ class TvBoxViewModel(
                 searchSuggestionCount = d.searchSuggestionCount,
                 doubanHotPageSize = d.doubanHotPageSize,
                 doubanHotFallbackLines = d.doubanHotFallbackLines,
-                updateWifiOnly = d.updateWifiOnly,
                 updateExportBeforeInstall = d.updateExportBeforeInstall,
                 updateRollbackHours = d.updateRollbackHours,
                 updateStrongReminderOnly = d.updateStrongReminderOnly,

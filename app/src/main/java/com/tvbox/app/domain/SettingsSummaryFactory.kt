@@ -196,12 +196,6 @@ fun settingsEntriesFrom(settings: AppSettings): List<SettingEntry> = listOf(
         valueSummary = if (settings.playbackManagerPreferHealthy) "开启" else "关闭",
     ),
     SettingEntry(
-        id = "update_wifi_only",
-        group = SettingGroup.DeviceUpdate,
-        label = "仅 Wi-Fi 下载更新",
-        valueSummary = if (settings.updateWifiOnly) "开启" else "关闭",
-    ),
-    SettingEntry(
         id = "ai_search",
         group = SettingGroup.Advanced,
         label = "AI 找片",

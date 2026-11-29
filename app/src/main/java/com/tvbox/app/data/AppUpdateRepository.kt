@@ -151,38 +151,10 @@ class DefaultAppUpdateRepository(
         }
     }
 
-    // ------------------------------------------------------------ 更新前策略门禁（纯逻辑 + 系统状态）
-
-    /**
-     * 当前是否为「未计量 Wi-Fi」：无权限 / 无活动网络 / 蜂窝 / 计量 Wi-Fi 一律视为不满足。
-     * 与 [NetworkCapabilities.NET_CAPABILITY_NOT_METERED] 的语义一致：该能力存在才表示不限流量。
-     */
-    private fun isUnmeteredWifi(): Boolean {
-        val manager = connectivityManager ?: return false
-        val network = manager.activeNetwork ?: return false
-        val caps = manager.getNetworkCapabilities(network) ?: return false
-        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-    }
-
-    /**
-     * 门禁判定（与系统状态分开，便于单测）：updateWifiOnly=false 直接放行；
-     * 否则必须在未计量 Wi-Fi 下才允许检查/下载更新。
-     */
-    internal fun otaNetworkBlockReason(settings: AppSettings, unmeteredWifi: Boolean): String? =
-        otaWifiBlockReason(settings, unmeteredWifi)
-
-    private suspend fun requireUnmeteredWifi() {
-        val reason = otaNetworkBlockReason(settingsProvider(), isUnmeteredWifi())
-        if (reason != null) throw OtaWifiRequiredException(reason)
-    }
-
     override suspend fun checkForUpdate(
         currentVersionCode: Long,
         updateChannel: com.tvbox.app.domain.UpdateChannel,
     ): AppUpdate? = withContext(Dispatchers.IO) {
-        // 仅 Wi-Fi 更新开启时，非未计量 Wi-Fi 直接阻断检查（SHA-256 校验不受影响）。
-        requireUnmeteredWifi()
         val manifestPath = updateChannel.manifestPath ?: return@withContext null
         val candidates = orderedCandidates(buildOtaManifestCandidates(path = manifestPath))
         var lastError: Throwable? = null
@@ -306,8 +278,6 @@ class DefaultAppUpdateRepository(
      * 空间不足 / 目录不可写 / 用户取消等不可通过换线路解决的错误立即上抛。
      */
     override suspend fun downloadUpdate(update: AppUpdate, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
-        // 下载前重复校验网络（检查与下载之间用户可能切到蜂窝/计量网络）。
-        requireUnmeteredWifi()
         // 回滚包保留期到期后顺手清理过期临时文件；失败不影响本次下载主流程。
         runCatching { purgeExpiredRollbackApks() }
         // 跨 CDN 切换时新线路从 0% 重新计数，闸门保证 UI 进度单调且 100% 只发一次。
@@ -925,17 +895,6 @@ private data class UpdateManifestDto(
 )
 
 private const val USER_AGENT = "TVBox-Android"
-
-/** Wi-Fi only 门禁的明确状态文案：检查与下载共用，UI 可直接展示。 */
-internal const val WIFI_ONLY_BLOCK_MESSAGE =
-    "当前非未计量 Wi-Fi，已开启「仅 Wi-Fi 更新」，已阻止检查/下载更新；如需使用移动数据请先关闭该开关"
-
-/** 门禁阻断异常：message 已是可直接展示的中文文案。 */
-class OtaWifiRequiredException(message: String) : IOException(message)
-
-/** 纯门禁判定：默认设置下非未计量 Wi-Fi 必须阻断；关闭开关后放行。 */
-internal fun otaWifiBlockReason(settings: AppSettings, unmeteredWifi: Boolean): String? =
-    if (settings.updateWifiOnly && !unmeteredWifi) WIFI_ONLY_BLOCK_MESSAGE else null
 
 /**
  * 版本阶梯门禁（P39）：清单里的 `minVersionCode` 高于当前 versionCode 时，

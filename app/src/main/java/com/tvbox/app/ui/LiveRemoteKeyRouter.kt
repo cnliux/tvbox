@@ -112,8 +112,14 @@ class LiveRemoteKeyRouter(
         if (hasChromePanel()) return null
 
         // BACK：面板/数字输入态消费并按弹栈语义在 ACTION_UP 执行；
-        // 全屏且无遮挡时若 exitLiveOnBackInFullscreen=false，则放行给已有的 BackHandler 链路。
+        // 全屏且无遮挡时若 exitLiveOnBackInFullscreen=false，则 DOWN/UP 都放行给已有的
+        // BackHandler 链路（不能只放行 UP——onPreviewKeyEvent 在 DOWN 消费掉 BACK 会让
+        // OnBackPressedDispatcher 收不到该键，导致直播页按返回无法退出）。
         if (action == AndroidKeyEvent.KEYCODE_BACK) {
+            val hasLocalOverlay = state.numberInput.isNotEmpty() ||
+                state.uiState == UIState.CONTROLLER ||
+                state.uiState == UIState.CHANNEL_LIST
+            if (!hasLocalOverlay && !exitLiveOnBackInFullscreen) return null
             return if (up) onBack(state) else LiveRemoteResult(state)
         }
 

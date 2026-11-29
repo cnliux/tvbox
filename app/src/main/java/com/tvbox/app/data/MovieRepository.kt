@@ -384,7 +384,9 @@ class DefaultMovieRepository(
                         playSources = emptyList(),
                     ),
                     completedSources = 0,
-                    totalSources = searchLines(apiLineId).size,
+                    // 主源已失败，searchLines 内部 requireLine 可能再次抛 IOException，
+                    // runCatching 兜底避免降级分支自身崩溃（见审查 D1）。
+                    totalSources = runCatching { searchLines(apiLineId).size }.getOrDefault(0),
                     error = "主线路获取失败，请稍后重试或切换线路",
                 ),
             )

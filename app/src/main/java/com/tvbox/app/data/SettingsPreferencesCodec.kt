@@ -173,7 +173,6 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putBoolean(SettingsStorageKeys.AI_ONLY_TITLE_YEAR, settings.aiOnlyTitleYearEnabled)
     putString(SettingsStorageKeys.AI_MISS_BEHAVIOR, settings.aiMissBehavior)
     putInt(SettingsStorageKeys.AI_RESULT_CACHE_MINUTES, settings.aiResultCacheMinutes)
-    putBoolean(SettingsStorageKeys.UPDATE_WIFI_ONLY, settings.updateWifiOnly)
     putBoolean(SettingsStorageKeys.UPDATE_EXPORT_BEFORE_INSTALL, settings.updateExportBeforeInstall)
     putInt(SettingsStorageKeys.UPDATE_ROLLBACK_HOURS, settings.updateRollbackHours)
     putBoolean(SettingsStorageKeys.UPDATE_STRONG_REMINDER_ONLY, settings.updateStrongReminderOnly)

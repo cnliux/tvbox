@@ -10,13 +10,6 @@ import java.io.File
 class OtaPolicyTest {
 
     @Test
-    fun wifiOnlyBlocksCellularOrMeteredNetworks() {
-        assertEquals(WIFI_ONLY_BLOCK_MESSAGE, otaWifiBlockReason(AppSettings(), false))
-        assertNull(otaWifiBlockReason(AppSettings(), true))
-        assertNull(otaWifiBlockReason(AppSettings(updateWifiOnly = false), false))
-    }
-
-    @Test
     fun rollbackTimestampParsesOnlyGeneratedApkNames() {
         assertEquals(1_700_000_000_000L, rollbackFileTimestampMillis("JuheVideo-123-1700000000000.apk"))
         assertEquals(1_700_000_000_000L, rollbackFileTimestampMillis("JuheVideo-123-1700000000000.apk.part"))
