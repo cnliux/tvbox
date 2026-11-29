@@ -723,7 +723,7 @@ private fun HotSearchPanel(
                         modifier = if (focusRequester != null && hotWords.firstOrNull() == word) {
                             Modifier
                                 .fillMaxWidth()
-                                .then(androidx.compose.ui.focus.focusRequester(focusRequester))
+                                .then(Modifier.focusRequester(focusRequester))
                         } else {
                             Modifier.fillMaxWidth()
                         },
@@ -755,7 +755,7 @@ private fun HotSearchStrip(
                     word = word,
                     onClick = { onSelect(word) },
                     modifier = if (focusRequester != null && hotWords.firstOrNull() == word) {
-                        Modifier.then(androidx.compose.ui.focus.focusRequester(focusRequester))
+                        Modifier.then(Modifier.focusRequester(focusRequester))
                     } else {
                         Modifier
                     },
