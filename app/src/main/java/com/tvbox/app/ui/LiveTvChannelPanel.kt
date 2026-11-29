@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,10 +52,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,19 +68,16 @@ import androidx.compose.ui.input.key.Key as ComposeKey
  * 电视直播页浮层：半透明频道菜单（左 340dp）+ 线路浮层。
  *
  * 交互模型（沿用项目 onPreviewKeyEvent 按键通道，不引入新框架）：
- * 浮层根节点持有唯一焦点，方向键由根节点统一解释后落到「分组下标 / 频道行下标」，
- * 行高亮直接由下标驱动。相比多焦点区域互相抢焦点，这种单向解释在
- * 「左右切分组 + 上下选频道」的二维移动下不会出现焦点丢失。
+ * 浮层根节点持有唯一焦点，方向键由根节点统一解释后落到「频道行下标」，
+ * 行高亮直接由下标驱动。相比多焦点区域互相抢焦点，这种单向解释
+ * 在「上下选频道」的移动下不会出现焦点丢失。
  *
- * 分组 Tab 严格对应源里的 `#genre#` / `group-title` 平铺一级；
- * 额外只在最前面加一个「全部」浏览入口，不对应源里的二级分类。
+ * v1.0.63：频道列表改为 DIYP 式平铺——不再按源 group-title 分类
+ * （无分组胶囊 / 左右切分组 / 确认折叠）；左右键被消费但不切分组。
  */
 
 /** 浮层里频道行焦点变化时的回调：用于 EPG 卡跟随预览，不改变播放目标。 */
 internal typealias LiveChannelPreview = (LiveChannel?) -> Unit
-
-/** #281：浮层焦点落在「分组标题」还是「频道列表」，决定确认键是折叠切换还是选台。 */
-private enum class LivePanelFocusZone { Groups, Channels }
 
 @Composable
 internal fun LiveChannelOverlayPanel(
@@ -95,56 +89,31 @@ internal fun LiveChannelOverlayPanel(
     onPreview: LiveChannelPreview = {},
 ) {
     val channels = state.liveChannels
-    val groups = remember(channels) { listOf(LIVE_ALL_GROUP) + channels.map { it.groupName }.distinct() }
+    // v1.0.63：DIYP 式平铺频道列表——不做源分组分类；左右键被消费但不切分组。
+    val channelEntries = remember(channels) { channels.withIndex().toList() }
 
     // 浮层在场时注册局部返回处理器：晚于页面级处理器加入 OnBackPressedDispatcher，
     // 一次 BACK 只收起浮层，不再透传到 LiveScreen 的退出逻辑。
     BackHandler { onClose() }
 
-    // 打开浮层时落在当前播放频道所在分组，避免用户先翻一遍分组。
-    var groupIndex by remember {
-        mutableIntStateOf(
-            channels.getOrNull(state.liveChannelIndex)
-                ?.let { groups.indexOf(it.groupName) }
-                ?.coerceAtLeast(0)
-                ?: 0,
-        )
-    }
-    // #281：分组折叠只影响浮层可见频道，不改动数据源（频道列表本身保持不变）。
-    var collapsedGroups by remember { mutableStateOf(emptySet<String>()) }
-    var focusZone by remember { mutableStateOf(LivePanelFocusZone.Channels) }
-    val selectedGroupName = groups.getOrNull(groupIndex).orEmpty()
-    val selectedGroupCollapsed = groupIndex > 0 && selectedGroupName in collapsedGroups
-    val visibleChannels = remember(channels, groupIndex, groups, collapsedGroups) {
-        if (groupIndex <= 0) channels.withIndex().toList()
-        else {
-            val groupName = groups.getOrNull(groupIndex)
-            if (groupName in collapsedGroups) emptyList()
-            else channels.withIndex().filter { it.value.groupName == groupName }
-        }
-    }
     // 行焦点：进入浮层时优先落在"正在播放"那一行，否则首行。
-    var focusedIndex by remember(groupIndex, visibleChannels) {
+    var focusedIndex by remember(channels) {
         val playingNumber = channels.getOrNull(state.liveChannelIndex)?.number
         mutableIntStateOf(
-            visibleChannels.indexOfFirst { it.value.number == playingNumber }.takeIf { it >= 0 } ?: 0,
+            channelEntries.indexOfFirst { it.value.number == playingNumber }.takeIf { it >= 0 } ?: 0,
         )
     }
 
-    val groupListState = rememberLazyListState()
     val channelListState = rememberLazyListState()
     // F-04：面板首焦复用统一焦点请求（60ms 延迟 + 每帧重试，低端机目标节点晚进组合时不丢焦）。
     val panelFocus = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 2)
 
-    // 焦点行滚进可视区；分组 Tab 同步滚到选中项。
-    LaunchedEffect(focusedIndex, visibleChannels) {
-        if (visibleChannels.isNotEmpty()) {
-            channelListState.animateScrollToItem(focusedIndex.coerceIn(0, visibleChannels.lastIndex))
+    // 焦点行滚进可视区。
+    LaunchedEffect(focusedIndex, channelEntries) {
+        if (channelEntries.isNotEmpty()) {
+            channelListState.animateScrollToItem(focusedIndex.coerceIn(0, channelEntries.lastIndex))
         }
-        onPreview(visibleChannels.getOrNull(focusedIndex)?.value)
-    }
-    LaunchedEffect(groupIndex) {
-        groupListState.animateScrollToItem(groupIndex.coerceIn(0, (groups.lastIndex).coerceAtLeast(0)))
+        onPreview(channelEntries.getOrNull(focusedIndex)?.value)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -179,28 +148,15 @@ internal fun LiveChannelOverlayPanel(
                         ComposeKey.DirectionUp, ComposeKey.DirectionDown -> {
                             if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent true
                             when (event.key) {
-                                ComposeKey.DirectionLeft -> {
-                                    if (groupIndex > 0) groupIndex--
-                                    onInteraction()
-                                }
-                                ComposeKey.DirectionRight -> {
-                                    if (groupIndex < groups.lastIndex) groupIndex++
-                                    onInteraction()
-                                }
+                                // v1.0.63：DIYP 式无分组——左右键被消费但不切分组。
+                                ComposeKey.DirectionLeft, ComposeKey.DirectionRight -> Unit
                                 ComposeKey.DirectionUp -> {
-                                    // #281：频道列表已到顶再按上，焦点移到分组标题；分组标题按确认折叠/展开。
-                                    if (focusZone == LivePanelFocusZone.Channels && focusedIndex == 0) {
-                                        focusZone = LivePanelFocusZone.Groups
-                                    } else if (visibleChannels.isNotEmpty()) {
-                                        focusedIndex = (focusedIndex - 1).coerceAtLeast(0)
-                                    }
+                                    focusedIndex = (focusedIndex - 1).coerceAtLeast(0)
                                     onInteraction()
                                 }
                                 ComposeKey.DirectionDown -> {
-                                    if (focusZone == LivePanelFocusZone.Groups) {
-                                        focusZone = LivePanelFocusZone.Channels
-                                    } else if (visibleChannels.isNotEmpty()) {
-                                        focusedIndex = (focusedIndex + 1).coerceAtMost(visibleChannels.lastIndex)
+                                    if (channelEntries.isNotEmpty()) {
+                                        focusedIndex = (focusedIndex + 1).coerceAtMost(channelEntries.lastIndex)
                                     }
                                     onInteraction()
                                 }
@@ -210,21 +166,8 @@ internal fun LiveChannelOverlayPanel(
                         }
                         ComposeKey.DirectionCenter, ComposeKey.Enter ->
                             if (event.type == KeyEventType.KeyUp) {
-                                if (focusZone == LivePanelFocusZone.Groups) {
-                                    // #281：TV 焦点在分组标题按确认键折叠/展开（「全部」不参与折叠）。
-                                    if (groupIndex > 0) {
-                                        val groupName = groups[groupIndex]
-                                        collapsedGroups = if (groupName in collapsedGroups) {
-                                            collapsedGroups - groupName
-                                        } else {
-                                            collapsedGroups + groupName
-                                        }
-                                        focusZone = LivePanelFocusZone.Channels
-                                    }
-                                } else {
-                                    val picked = visibleChannels.getOrNull(focusedIndex)
-                                    if (picked != null) onChannelPicked(picked.index) else onInteraction()
-                                }
+                                val picked = channelEntries.getOrNull(focusedIndex)
+                                if (picked != null) onChannelPicked(picked.index) else onInteraction()
                                 true
                             } else {
                                 false
@@ -257,35 +200,11 @@ internal fun LiveChannelOverlayPanel(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            // ── 分组胶囊：高 36dp，横滑 ───────────────────────────────────
-            LazyRow(
-                state = groupListState,
-                modifier = Modifier.fillMaxWidth().height(36.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = 1.dp),
-            ) {
-                itemsIndexed(groups, key = { _, group -> group }) { index, group ->
-                    LiveGroupPill(
-                        // #281：折叠分组用 ▶ 标识，展开用 ▼，光标落在分组标题时按确认切换。
-                        label = if (index > 0) "${if (group in collapsedGroups) "▶" else "▼"} $group" else group,
-                        selected = index == groupIndex,
-                        focused = focusZone == LivePanelFocusZone.Groups && index == groupIndex,
-                        onClick = {
-                            if (groupIndex != index) {
-                                groupIndex = index
-                                focusZone = LivePanelFocusZone.Channels
-                                onInteraction()
-                            }
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
+
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
             // ── 频道列表：行高 44dp ──────────────────────────────────────
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (visibleChannels.isEmpty()) {
+                if (channelEntries.isEmpty()) {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -293,9 +212,8 @@ internal fun LiveChannelOverlayPanel(
                     ) {
                         Text("📺", style = MaterialTheme.typography.headlineSmall, color = Color.White.copy(alpha = 0.25f))
                         Spacer(Modifier.height(8.dp))
-                        // #281：折叠态给出明确的展开提示，避免误认为分组真的没有频道。
                         Text(
-                            if (selectedGroupCollapsed) "分组已折叠" else "该分组暂无频道",
+                            "暂无频道",
                             color = Color.White.copy(alpha = 0.6f),
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -308,11 +226,11 @@ internal fun LiveChannelOverlayPanel(
                     ) {
                         // S3-19：key 用频道号（频道稳定 id）而非列表下标，EPG 静默替换时
                         // 行重组不引起焦点/滚动跳动。
-                        itemsIndexed(visibleChannels, key = { _, entry -> entry.value.number }) { indexInVisible, entry ->
+                        itemsIndexed(channelEntries, key = { _, entry -> entry.value.number }) { indexInList, entry ->
                             val channel = entry.value
                             LiveOverlayChannelRow(
                                 channel = channel,
-                                isFocused = indexInVisible == focusedIndex,
+                                isFocused = indexInList == focusedIndex,
                                 isPlaying = entry.index == state.liveChannelIndex,
                                 isFavorite = actions.isLiveFavorite(channel),
                                 // S3-19：节目单过期时节目名带「~」角标（仍在渲染缓存旧数据）。
@@ -340,20 +258,18 @@ internal fun LiveChannelOverlayPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                LiveKeyHint("◀▶", "切分组")
-                // #281：上键到顶聚焦分组标题，确认键折叠/展开分组。
-                LiveKeyHint("▲▼", "选频道/分组")
-                LiveKeyHint("确认", "播放/折叠")
+                LiveKeyHint("▲▼", "选频道")
+                LiveKeyHint("确认", "播放")
                 LiveKeyHint("返回", "关闭")
             }
             } // 左栏频道列表 Column 结束
             // ── 右栏：DIYP 横向时间轴节目网格（顶部时间刻度 + 聚焦频道上下共 3 个频道的横向节目条） ──
-            val gridChannels = visibleChannels.slice(
-                (focusedIndex - 1).coerceAtLeast(0)..(focusedIndex + 1).coerceAtMost(visibleChannels.lastIndex),
+            val gridChannels = channelEntries.slice(
+                (focusedIndex - 1).coerceAtLeast(0)..(focusedIndex + 1).coerceAtMost(channelEntries.lastIndex),
             )
             LiveEpgGuideGrid(
                 channels = gridChannels,
-                focusedIndex = gridChannels.indexOfFirst { it.index == visibleChannels.getOrNull(focusedIndex)?.index }
+                focusedIndex = gridChannels.indexOfFirst { it.index == channelEntries.getOrNull(focusedIndex)?.index }
                     .coerceAtLeast(0),
                 liveEpgPrograms = actions::liveEpgPrograms,
                 stale = actions.liveEpgStale(),
@@ -551,43 +467,6 @@ private fun formatGuideTime(ms: Long): String {
     return fmt.format(java.util.Date(ms))
 }
 
-/** 分组胶囊：选中红底白字；焦点态（即当前选中项）红色描边 + 放大 1.04。 */
-@Composable
-private fun LiveGroupPill(
-    label: String,
-    selected: Boolean,
-    /** #281：焦点确实落在分组标题上时给出更亮的描边，提示可按确认折叠/展开。 */
-    focused: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val scale by animateFloatAsState(
-        targetValue = if (selected || focused) 1.04f else 1f,
-        animationSpec = tween(120),
-        label = "live-group-pill-scale",
-    )
-    Text(
-        text = label,
-        color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (selected) LiveTvAccent else Color.White.copy(alpha = 0.08f))
-            .border(
-                // #281：分组标题获得焦点时用 2dp 亮边与选中态区分。
-                width = if (selected || focused) 2.dp else 0.dp,
-                color = if (focused) TvColors.FocusRing else if (selected) LiveTvAccent else Color.Transparent,
-                shape = RoundedCornerShape(18.dp),
-            )
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { stateDescription = if (focused) "分组标题已聚焦" else if (selected) "已选中" else "未选中" }
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    )
-}
-
 /**
  * 浮层频道行（44dp）：焦点行左侧 3dp 红竖条 + 红 0.12 底 + 放大 1.02；
  * 当前播放行红 0.05 底 + 频道名加粗。
@@ -631,7 +510,7 @@ private fun LiveOverlayChannelRow(
                 },
             )
             // 焦点态叠加 2dp 亮边：深色面板上仅靠 12%→20% 红底 + 竖条仍偏弱，
-            // 与分组标题 pill（LiveGroupPill）同口径用 FocusRing 描边，遥控滑动更易跟住。
+            // 焦点态用 2dp 亮边（FocusRing 描边），遥控滑动更易跟住。
             .border(
                 width = if (isFocused) 2.dp else 0.dp,
                 color = if (isFocused) TvColors.FocusRing else Color.Transparent,

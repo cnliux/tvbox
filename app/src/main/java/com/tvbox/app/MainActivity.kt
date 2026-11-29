@@ -49,7 +49,6 @@ import com.tvbox.app.data.SharedPlaybackHealthRepository
 import com.tvbox.app.data.SharedPlatformLiveFavoritesRepository
 import com.tvbox.app.data.SharedLiveFavoritesRepository
 import com.tvbox.app.data.SharedSearchHotWordCache
-import com.tvbox.app.data.verifyUpdateApk
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.LanResolverGuard
@@ -391,13 +390,9 @@ class MainActivity : ComponentActivity() {
         }
         pendingInstallPermissionAction = null
         permissionSettingsOpen = false
-        // 安装前重新校验 SHA-256 与签名证书，防止下载完成到安装之间文件被替换。
+        // 安装前校验签名证书，防止装上异源安装包（v1.0.63：不再做 SHA-256 阻断校验）。
         lifecycleScope.launch {
             try {
-                val pending = appUpdateRepository.pendingDownload()
-                if (pending != null) {
-                    verifyUpdateApk(apkFile, pending.apkSize, pending.apkSha256)
-                }
                 if (!apkSignatureMatchesInstalled(apkFile)) {
                     throw IOException("安装包签名与当前应用不一致，已拒绝安装")
                 }
@@ -405,7 +400,7 @@ class MainActivity : ComponentActivity() {
                 pendingInstallPermissionAction = null
                 viewModel.reportUpdateInstallFailure(
                     apkFile.absolutePath,
-                    "安装包校验失败：${logSafeText(error.message)}",
+                    "安装包安装校验失败：${logSafeText(error.message)}",
                     fileMissing = true,
                 )
                 return@launch

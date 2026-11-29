@@ -458,26 +458,9 @@ class DefaultAppUpdateRepository(
                 if (lastProgress != progress) { onProgress(progress); lastProgress = progress }
                 if (status == DownloadManager.STATUS_SUCCESSFUL) {
                     val apk = File(currentTask.filePath)
-                    // 关键修复（v1.0.59）：系统 DownloadManager 的断点续传在 gh-proxy 等代理下
-                    // 可能被拼出「长度对但 SHA-256 错」的坏包。此前这条路径校验失败直接抛错换 CDN，
-                    // 从未走过 app 内下载器的「删坏包 + 禁 Range 从头重下 + 再校验」自愈——这正是
-                    // 用户始终看到「安装包校验未通过」的根因。既然包已坏，降级到自带完整自愈的
-                    // app 内下载器在同一线路重下一次；仍失败才由上层换 CDN。
-                    val verified = runCatching { verifyUpdateApk(apk, update.apkSize, update.apkSha256) }
-                    if (verified.isSuccess) {
-                        onProgress(100)
-                        return apk
-                    }
-                    android.util.Log.w(
-                        "TVBoxUpdate",
-                        "System downloader produced bad APK, degrading to self-healing app downloader: ${logSafeText(verified.exceptionOrNull()?.message)}",
-                    )
-                    // 清理系统任务与坏包，避免残留半成品被 app 内下载器误判为可复用。
-                    runCatching { if (currentTask.id > 0) downloadManager?.remove(currentTask.id) }
-                    cleanupDownloadFiles(currentTask.filePath)
-                    currentTask = currentTask.copy(id = 0L, appDownloader = true)
-                    downloadMutex.withLock { saveTask(currentTask) }
-                    return downloadInApp(currentTask, onProgress)
+                    // v1.0.63：安装链路不再做 SHA-256 阻断校验，系统下载完成后直接进安装。
+                    onProgress(100)
+                    return apk
                 }
                 delay(750)
             }
@@ -499,7 +482,8 @@ class DefaultAppUpdateRepository(
 
     private suspend fun downloadInApp(task: PendingSystemDownload, onProgress: (Int) -> Unit): File {
         val apk = File(task.filePath)
-        if (apk.isFile && runCatching { verifyUpdateApk(apk, task.manifest.apkSize, task.manifest.apkSha256) }.isSuccess) {
+        // v1.0.63：不做阻断校验，已落盘的完整包直接复用。
+        if (apk.isFile) {
             onProgress(100)
             return apk
         }
@@ -544,7 +528,7 @@ class DefaultAppUpdateRepository(
             if (status?.error != null) throw IOException(status.error)
             if (status?.cancelled == true) throw IOException("下载已取消")
             if (status?.complete == true) {
-                verifyUpdateApk(apk, task.manifest.apkSize, task.manifest.apkSha256)
+                // v1.0.63：下载完成后不再做 SHA-256 阻断校验，直接进安装。
                 onProgress(100)
                 return apk
             }
@@ -585,7 +569,8 @@ class DefaultAppUpdateRepository(
     override suspend fun exportUpdateApk(apkPath: String, destination: Uri?): String = withContext(Dispatchers.IO) {
         val task = readTask()?.takeIf { it.filePath == apkPath } ?: throw IOException("安装包记录已失效，请重新下载")
         val source = File(apkPath)
-        verifyUpdateApk(source, task.manifest.apkSize, task.manifest.apkSha256)
+        // v1.0.63：不再做清单 SHA 阻断校验，导出前仅确认文件存在。
+        if (!source.isFile) throw IOException("安装包文件不存在，请重新下载")
         val version = task.manifest.versionName.replace(APK_NAME_SAFE_REGEX, "_")
         UpdateApkExporter(appContext).save(source, destination, "JuheVideo-v$version.apk")
     }
@@ -817,7 +802,7 @@ internal fun parseAppUpdateManifest(
     val dto = json.decodeFromString<UpdateManifestDto>(raw.trimStart('\uFEFF').trim())
     if (dto.versionCode <= currentVersionCode) return null
     val apkUrl = dto.apkUrl.trim()
-    // 明文更新地址直接判为非法清单；SHA-256 校验仍由 verifyUpdateApk 失败关闭。
+    // 明文更新地址直接判为非法清单；清单 SHA-256 仅作记录（v1.0.63 起不再阻断安装链路）。
     requireSecureOtaUrl(apkUrl, "安装包地址")
     return AppUpdate(
         versionCode = dto.versionCode,

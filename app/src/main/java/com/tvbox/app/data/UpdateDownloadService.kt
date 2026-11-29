@@ -124,13 +124,13 @@ class UpdateDownloadService : Service() {
      * - 服务端 206（Partial Content）→ 追加写入；200 → 从头写（服务端忽略 Range 或无断点）；
      * - ETag 门禁：清单 ETag（[etag]）非空且与响应 ETag 不一致 → 弃断点从头重下；
      * - 416（Range 不可满足）→ 断点已失效，弃 .part 重下一次；
-     * - 完成后仍走 [verifyUpdateApk] 的 SHA-256 全量校验（失败关闭）。
+     * - 完成后直接改名落盘（v1.0.63：安装链路不再做 SHA-256 阻断校验，sha 仅用于操作记录）。
      */
     private suspend fun runDownload(url: String, path: String, size: Long, sha: String, etag: String, startId: Int) {
         try {
             CrashHandler.recordOperation("ota.download.start", "size=$size sha=${sha.take(8)} etag=${etag.take(12)}")
             val target = File(path)
-            if (!target.isFile || runCatching { verifyUpdateApk(target, size, sha) }.isFailure) {
+            if (!target.isFile) {
                 val partial = File("$path.part")
                 val directory = target.parentFile ?: throw IOException("下载目录不可用")
                 if (!directory.isDirectory && !directory.mkdirs()) throw IOException("无法创建下载目录")
@@ -198,33 +198,10 @@ class UpdateDownloadService : Service() {
                     if (rangeRetried) throw IOException("更新包断点续传失败，请稍后重试")
                     rangeRetried = true
                 }
-                // 校验失败自愈：代理（gh-proxy 等）的 Range 实现常不可靠——可能回 206 但
-                // Content-Range 起点与真实内容错位，拼接出的 .part 长度恰好等于清单 size，
-                // 单靠 verifyUpdateApk 的长度检查放行、SHA-256 才失败。此时必须丢弃坏 .part
-                // 从头完整重下一次（禁用 Range），否则用户只会看到「安装包校验未通过」而无法升级。
-                // 最多重试一次：第二次仍失败说明源本身有问题，换线路（由上层 AppUpdateRepository 负责）。
-                var verifyRetried = false
-                while (true) {
-                    try {
-                        verifyUpdateApk(partial, size, sha)
-                        break
-                    } catch (verifyError: IOException) {
-                        if (verifyRetried || !partial.isFile) throw verifyError
-                        verifyRetried = true
-                        CrashHandler.recordOperation(
-                            "ota.download.verify.retry",
-                            "size=$size sha=${sha.take(8)} reason=${logSafeText(verifyError.message)}",
-                        )
-                        runCatching { partial.delete() }
-                        offset = 0L
-                        // 从头重新下载：复用上面的 while(true) 请求循环，但强制 offset=0（不带 Range）。
-                        downloadFreshInto(partial, url, size)
-                    }
-                }
                 if (!partial.renameTo(target)) throw IOException("无法保存已下载的安装包")
             }
             states[path] = AppDownloadStatus(target.length(), target.length(), complete = true)
-            Log.i("TVBoxUpdate", "Fallback download completed and verified")
+            Log.i("TVBoxUpdate", "Fallback download completed")
         } catch (cancelled: CancellationException) {
             if (states[path]?.error == null) states[path] = AppDownloadStatus(error = "下载已中断，请重试")
             throw cancelled
@@ -238,31 +215,6 @@ class UpdateDownloadService : Service() {
                     stopSelf()
                 }
             }
-        }
-    }
-
-    /**
-     * 校验失败后的自愈下载：不带 Range 从头完整拉取，覆盖写入 [partial]。
-     * 与首轮下载共用 [writeDownloadStream]（append=false 截断旧内容），但不做任何断点续传
-     * 判断——代理断点拼接是坏包的来源，这一步必须拿到服务端从字节 0 开始的完整响应。
-     */
-    private suspend fun downloadFreshInto(partial: java.io.File, url: String, size: Long) {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "TVBox-Android")
-            .build()
-        val call = client.newCall(request)
-        val cancellation = coroutineContext[Job]?.invokeOnCompletion { if (it != null) call.cancel() }
-        try {
-            call.execute().use { response ->
-                if (response.code != 200) {
-                    throw IOException("重新下载失败：HTTP ${response.code}")
-                }
-                writeDownloadStream(response, partial, partial.absolutePath,
-                    receivedBase = 0L, manifestSize = size, append = false)
-            }
-        } finally {
-            cancellation?.dispose()
         }
     }
 

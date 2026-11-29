@@ -90,9 +90,6 @@ internal val LiveTvLogoPlaceholderBg = Color(0xFF1A1A22)
 /** 进度条轨道底色。 */
 internal val LiveTvTrackBg = Color(0x33FFFFFF)
 
-/** 「全部」聚合分组：仅作为浏览入口，不是源里的二级分类。 */
-internal const val LIVE_ALL_GROUP = "全部"
-
 internal const val LIVE_LOG_TAG = "TVBoxLive"
 internal const val LIVE_CONNECT_TIMEOUT_MS = 8_000
 internal const val LIVE_READ_TIMEOUT_MS = 12_000
