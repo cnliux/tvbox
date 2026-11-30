@@ -130,4 +130,33 @@ class LiveLineNormalizerTest {
         assertEquals(1, out.size)
         assertEquals("A", out[0].first)
     }
+
+    // ── v1.0.64：协议相对地址（//host/...）补全 scheme，不再因「无 scheme」崩溃 ──
+
+    @Test
+    fun `ensureHttpScheme completes protocol-relative urls`() {
+        assertEquals("https://x/flv", LiveLineNormalizer.ensureHttpScheme("//x/flv"))
+        assertEquals("http://x/a", LiveLineNormalizer.ensureHttpScheme("http://x/a"))
+        assertEquals("https://x/b", LiveLineNormalizer.ensureHttpScheme("https://x/b"))
+        // 非 http(s) scheme 原样返回（不强行改写）。
+        assertEquals("ftp://x/c", LiveLineNormalizer.ensureHttpScheme("ftp://x/c"))
+    }
+
+    @Test
+    fun `protocol-relative flv url is normalized instead of dropped`() {
+        // 平台直播 flv.proxy.start 崩溃：候选是 `//ali-cdn/...flv`，缺 scheme 时
+        // 下游 OkHttp/播放器抛「no scheme found」。现在补 https 后存活并可解析。
+        val fixed = LiveLineNormalizer.normalizeUrl("douyu", "flv", "//ali-cdn.douyu.com/x/a.flv?wsSecret=s")
+        assertEquals("https://ali-cdn.douyu.com/x/a.flv?wsSecret=s", fixed)
+    }
+
+    @Test
+    fun `protocol-relative candidates survive normalizeCandidates`() {
+        val out = LiveLineNormalizer.normalizeCandidates(
+            "douyu", "flv",
+            listOf("第三方" to "//cfss.cc/cdn/douyu/123.flv"),
+        )
+        assertEquals(1, out.size)
+        assertEquals("https://cfss.cc/cdn/douyu/123.flv", out[0].second)
+    }
 }

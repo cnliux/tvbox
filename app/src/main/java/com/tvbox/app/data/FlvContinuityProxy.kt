@@ -1,6 +1,7 @@
 package com.tvbox.app.data
 
 import android.util.Log
+import com.tvbox.app.data.live.LiveLineNormalizer
 import com.tvbox.app.data.live.LiveProxyHandle
 import com.tvbox.app.util.logSafeText
 import org.json.JSONObject
@@ -75,12 +76,15 @@ object FlvContinuityProxy {
     ): LiveProxyHandle? {
         // Go 代理是经过真机长跑验证的成熟实现（预建双连接 + 指纹去重 + 进度看门狗），
         // 必须保持为唯一路径；启动异常时返回 null 交给调用方直连。
+        // 兜底：即使上游候选漏补 scheme（如协议相对 `//host/...`），也统一补全后再交 Go 代理，
+        // 避免代理解析「无 scheme」地址失败进而回退直连时崩溃。
+        val safeUrl = LiveLineNormalizer.ensureHttpScheme(url)
         return runCatching {
             Platformlive.startFlvProxy(
                 site,
                 roomId,
                 candidateIndex.toLong(),
-                url,
+                safeUrl,
                 JSONObject(headers.toMap()).toString(),
             )?.let(::GoProxyHandle)
         }.getOrElse { error ->

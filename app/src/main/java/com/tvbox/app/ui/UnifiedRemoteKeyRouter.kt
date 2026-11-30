@@ -389,11 +389,16 @@ internal class UnifiedRemoteKeyRouter(
         chrome: PlayerChromeState,
     ): Boolean {
         if (!isKeyUp) return false
-        // 底部按钮面板（chrome.visible）可见时，方向键交给焦点系统在按钮间移动，
-        // 不再被「切房间/切候选」吃掉（此前 isOverlayVisible 只判浮层、不判底部面板，
-        // 导致面板打开后左右键失效、焦点无法落到按钮上）。确认/菜单/设置等动作仍由面板焦点链处理。
-        if (chrome.visible) return false
+        // 已有面板/浮层（节目列表/线路/功能面板）打开时，OK 等键交给浮层焦点链处理。
         if (callbacks.isOverlayVisible()) return false
+        // v1.0.64：OK(确认)键始终打开「节目列表」，即使底部控制条（chrome.visible）可见也生效；
+        // 其余方向键在控制条可见时仍交给底部控制按钮焦点链移动（此前 isOverlayVisible 只判浮层、
+        // 不判底部面板，会导致面板打开后左右键失效、焦点无法落到按钮上）。
+        if (action == RemoteKeyAction.Confirm) {
+            callbacks.onAction(Action.OpenRoomList)
+            return true
+        }
+        if (chrome.visible) return false
         return when (action) {
             RemoteKeyAction.DirectionLeft -> {
                 callbacks.onAction(Action.PreviousRoom)

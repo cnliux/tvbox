@@ -737,11 +737,12 @@ private fun LivePlayerScreen(
                 bumpBars()
             }
             LiveRemoteEffect.OpenSettings -> {
-                // 设置键的高频语义：打开功能面板；线路入口收进面板内（settingsLine），与频道列表互斥。
+                // v1.0.64：设置键 = 打开「线路/切源」独立面板（LiveLineOverlay），与频道列表互斥。
+                // 功能面板（倍速/音轨/字幕等）改由控制条「设置」按钮打开，语义不再混用。
                 channelListVisible = false
                 previewChannel = null
-                showLineControl = false
-                chrome.openPanel(PlayerPanel.Settings)
+                showLineControl = true
+                bumpBars()
             }
             LiveRemoteEffect.OpenChannelList -> {
                 showLineControl = false

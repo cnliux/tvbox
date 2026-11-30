@@ -76,7 +76,6 @@ import com.tvbox.app.domain.PlaybackIssueNotice
 import com.tvbox.app.domain.PlaybackResumeAnchor
 import com.tvbox.app.domain.PlaybackFailureKind
 import com.tvbox.app.domain.PlaybackWatchdog
-import com.tvbox.app.domain.PlayerBrightnessSetting
 import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.resolveVideoScaleMode
@@ -150,16 +149,12 @@ fun PlayerScreen(
     val initialRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
-    // playerBrightness：0=跟随系统，1..100=按百分比设置窗口亮度；手势改过的值在下次进入时由初值快照恢复。
-    val configuredBrightness = playbackSettings.playerBrightness
-    LaunchedEffect(activity, configuredBrightness, initialScreenBrightness) {
+    // v1.0.64：进入播放器始终跟随系统亮度，不再自动套用设置里保存的「画面亮度覆盖」百分比
+    // （旧行为值>0 时进入即把窗口亮度降到该百分比，表现为"一进播放器就变暗"）。
+    // 竖滑调亮度仍即时生效（PlayerInput 手势）；退出时由下方 DisposableEffect 恢复到进入时快照。
+    LaunchedEffect(activity, initialScreenBrightness) {
         if (activity == null) return@LaunchedEffect
-        val value = PlayerBrightnessSetting.clamp(configuredBrightness)
-        if (value > 0) {
-            activity.window?.setScreenBrightness(value / 100f)
-        } else {
-            activity.window?.restoreScreenBrightness(initialScreenBrightness)
-        }
+        activity.window?.restoreScreenBrightness(initialScreenBrightness)
     }
     // #54/#266 设备型号命中硬解白名单时强制硬解，否则沿用用户选择的解码策略。
     // 缓冲目标与音频输出在构建期生效，设置变化时重建播放器（页面会按重建种子续播）。

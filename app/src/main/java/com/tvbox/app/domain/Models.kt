@@ -243,7 +243,12 @@ fun ResolvedPlatformLiveStream.withThirdPartyProxyPrepended(
     // 防御：若某个第三方地址与官方候选重复，不重复插入。
     val thirdPartyCandidates = thirdPartyUrls
         .filterNot { it in officialUrls }
-        .map { url -> PlatformLiveStreamCandidate(cdn = "第三方", protocol = "flv", url = url) }
+        .map { url ->
+            // 协议相对地址（`//host/...`）补全 https 前缀：第三方模板/兜底可能产出
+            // `//cfss.cc/...` 这类无 scheme 地址，直接进播放器/代理会因「无 scheme」崩溃。
+            val schemeFixed = if (url.startsWith("//")) "https:$url" else url
+            PlatformLiveStreamCandidate(cdn = "第三方", protocol = "flv", url = schemeFixed)
+        }
     if (thirdPartyCandidates.isEmpty()) return this
     return copy(candidates = thirdPartyCandidates + candidates)
 }

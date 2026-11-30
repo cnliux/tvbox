@@ -30,11 +30,20 @@ object LiveLineNormalizer {
     private const val PARAM_T = "t"
 
     /**
+     * 协议相对地址（`//host/...`）补全 `https:` 前缀；已带 `http(s)://` 或无 scheme
+     * 的其余情况原样返回。纯函数，供各候选构造/校验点统一复用。
+     */
+    fun ensureHttpScheme(url: String): String =
+        if (url.startsWith("//")) "https:$url" else url
+
+    /**
      * 修复单条线路地址。[protocol] 为平台给出的容器类型（flv/hls/…）。
      * 返回 null 表示这条地址不可用（非 http(s) 或缺少主机）。
      */
     fun normalizeUrl(site: String, protocol: String, url: String): String? {
-        val trimmed = url.trim()
+        // 协议相对地址（`//host/...`）补全 https 前缀再校验；否则下游 OkHttp/播放器解析
+        // 「无 scheme」直接抛 IllegalArgumentException（见 v1.0.63 平台直播 flv.proxy.start 崩溃）。
+        val trimmed = ensureHttpScheme(url.trim()).trim()
         if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return null
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
         if (uri.host.isNullOrBlank()) return null
