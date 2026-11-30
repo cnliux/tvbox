@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.64/20064",
-  "versionCode": 20064,
-  "versionName": "1.0.64",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.64/juhe-video-v1.0.64.apk",
-  "apkSha256": "36e0354e45eac5dad2a60e5678010d4255a9feca52d019095086aa6353411e36",
-  "apkSize": 27029808,
+   "createdBy": "1.0.65/20065",
+  "versionCode": 20065,
+  "versionName": "1.0.65",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.65/juhe-video-v1.0.65.apk",
+  "apkSha256": "5b893174b5aeec75b71f27a91f9717c3f2bbab355d882b3f1cc7ea88bca47bcd",
+  "apkSize": 27046192,
   "force": false,
   "changelog": [],
   "release_highlights": [],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.64/juhe-video-v1.0.64.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.64/juhe-video-v1.0.64.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.65/juhe-video-v1.0.65.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.65/juhe-video-v1.0.65.apk"
   ]
 }
