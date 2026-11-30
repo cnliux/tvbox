@@ -155,6 +155,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -1878,9 +1879,19 @@ class TvBoxViewModel(
                 ?.episodes?.firstOrNull()?.url
                 ?.takeIf { it.isNotBlank() }
         firstEpisodeUrl(movie)?.let { return it }
-        val detail = runCatching { repository.getDetail(movie.apiLineId, movie.id) }.getOrNull()
-            ?: return null
-        return firstEpisodeUrl(detail)
+        // v1.0.66：不等所有备用源，首个拿到可播地址即返回；外层总超时兜底。
+        // 外部取消必须原样抛出，不能被 runCatching 吞掉（否则页面销毁后仍可能写回状态）。
+        return try {
+            withTimeoutOrNull(CAST_DETAIL_LOOKUP_TIMEOUT_MS) {
+                repository.getDetailProgressively(movie.apiLineId, movie.id)
+                    .firstOrNull { update -> firstEpisodeUrl(update.movie) != null }
+                    ?.let { firstEpisodeUrl(it.movie) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     fun openDetail(movieId: Int, apiLineId: String = _state.value.selectedApiLineId) {
@@ -2443,6 +2454,9 @@ class TvBoxViewModel(
         val clamped = days.coerceIn(0, 365)
         val settings = _state.value.appSettings.copy(searchHistoryTtlDays = clamped)
         commitSettings(settings)
+        // v1.0.66：Store 的 ttlDays 原先只在初始化时传入，改设置后运行时不生效。
+        searchHistory.setTtlDays(clamped)
+        loadSearchHistory()
     }
 
     /** S1-06 切换访客模式：关闭所有历史写入（观看 + 搜索），不持久化至跨会话存储。 */
@@ -2658,6 +2672,7 @@ class TvBoxViewModel(
                 gestureSensitivity = d.gestureSensitivity,
                 gestureEdgeGuardEnabled = d.gestureEdgeGuardEnabled,
                 gestureLockEnabled = d.gestureLockEnabled,
+                playerHiddenControls = d.playerHiddenControls,
                 playerHiddenControlsBySurface = d.playerHiddenControlsBySurface,
                 remoteKeyBindings = d.remoteKeyBindings,
             )
@@ -3658,6 +3673,8 @@ class TvBoxViewModel(
     }
 
     private companion object {
+        /** 投屏取详情的最大等待：主源命中即返回，超时才放弃。 */
+        const val CAST_DETAIL_LOOKUP_TIMEOUT_MS = 8_000L
         /** 单样本丢帧率阈值。 */
         const val HUYA_DOWNGRADE_DROP_RATIO = 0.30
         /** 连续达标样本数（每样本 10s）。 */

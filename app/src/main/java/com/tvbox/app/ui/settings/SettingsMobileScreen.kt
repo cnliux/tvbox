@@ -179,7 +179,11 @@ fun SettingsMobileScreen(
     confirmResetCategory?.let { category ->
         DangerConfirmDialog(
             title = "重置「${category.title}」",
-            text = "将该分组内全部设置恢复为默认值，确认继续？",
+            text = if (category == MobileSettingCategory.Data) {
+                "将该分组内全部设置恢复为默认值（包括少儿锁 PIN），确认继续？"
+            } else {
+                "将该分组内全部设置恢复为默认值，确认继续？"
+            },
             onConfirm = {
                 actions.resetCategorySettings(category.name)
                 confirmResetCategory = null
@@ -541,9 +545,11 @@ private fun categoryDeviationCount(category: MobileSettingCategory, settings: Ap
             settings.playerSpeed != d.playerSpeed,
             settings.playerBrightness != d.playerBrightness,
             settings.autoNextEpisodeEnabled != d.autoNextEpisodeEnabled,
+            settings.playerGesturesEnabled != d.playerGesturesEnabled,
             settings.autoNextCountdownSeconds != d.autoNextCountdownSeconds,
             settings.decoderStrategy != d.decoderStrategy,
             settings.fastSeekStepSeconds != d.fastSeekStepSeconds,
+            settings.playbackAgentAutoSwitchEnabled != d.playbackAgentAutoSwitchEnabled,
             settings.videoScaleMode != d.videoScaleMode,
             settings.firstPacketTimeoutMs != d.firstPacketTimeoutMs,
             settings.reconnectAttempts != d.reconnectAttempts,
@@ -553,8 +559,20 @@ private fun categoryDeviationCount(category: MobileSettingCategory, settings: Ap
         ).count { it }
         MobileSettingCategory.Controls -> listOf(
             settings.playerGesturesEnabled != d.playerGesturesEnabled,
+            settings.gestureLeftBrightnessEnabled != d.gestureLeftBrightnessEnabled,
+            settings.gestureRightVolumeEnabled != d.gestureRightVolumeEnabled,
+            settings.gestureHorizontalSeekEnabled != d.gestureHorizontalSeekEnabled,
+            settings.gestureDoubleTapSideEnabled != d.gestureDoubleTapSideEnabled,
+            settings.gestureDoubleTapCenterEnabled != d.gestureDoubleTapCenterEnabled,
+            settings.gestureLongPressSpeedEnabled != d.gestureLongPressSpeedEnabled,
+            settings.gesturePinchZoomEnabled != d.gesturePinchZoomEnabled,
+            settings.gestureTopSwipeBackEnabled != d.gestureTopSwipeBackEnabled,
             settings.gestureSensitivity != d.gestureSensitivity,
+            settings.gestureEdgeGuardEnabled != d.gestureEdgeGuardEnabled,
+            settings.gestureLockEnabled != d.gestureLockEnabled,
             settings.playerHiddenControls != d.playerHiddenControls,
+            settings.playerHiddenControlsBySurface != d.playerHiddenControlsBySurface,
+            settings.remoteKeyBindings != d.remoteKeyBindings,
         ).count { it }
         MobileSettingCategory.Search -> listOf(
             settings.aiSearchEnabled != d.aiSearchEnabled,
@@ -569,19 +587,38 @@ private fun categoryDeviationCount(category: MobileSettingCategory, settings: Ap
             settings.customUserAgent != d.customUserAgent,
             settings.perSourceTimeoutMs != d.perSourceTimeoutMs,
             settings.maxParallelSourceRequests != d.maxParallelSourceRequests,
+            settings.uaScopeMode != d.uaScopeMode,
+            settings.uaForApi != d.uaForApi,
+            settings.uaForSpider != d.uaForSpider,
+            settings.uaForLive != d.uaForLive,
+            settings.uaForEpg != d.uaForEpg,
+            settings.uaForPlayback != d.uaForPlayback,
+            settings.uaForWebView != d.uaForWebView,
+            settings.uaExportRedacted != d.uaExportRedacted,
         ).count { it }
         MobileSettingCategory.Live -> listOf(
+            settings.epgCacheHours != d.epgCacheHours,
+            settings.epgTimezone != d.epgTimezone,
+            settings.epgUrl != d.epgUrl,
+            settings.epgOutOfRangePolicy != d.epgOutOfRangePolicy,
+            settings.platformDefaultQuality != d.platformDefaultQuality,
+            settings.flvProxyMode != d.flvProxyMode,
             settings.platformThirdPartyProxyEnabled != d.platformThirdPartyProxyEnabled,
             settings.platformThirdPartyProxyTemplates != d.platformThirdPartyProxyTemplates,
+            settings.lanResolverEnabled != d.lanResolverEnabled,
+            settings.lanResolverConfirmed != d.lanResolverConfirmed,
         ).count { it }
         MobileSettingCategory.Data -> listOf(
-            settings.historyMaxItems != d.historyMaxItems,
+            settings.updateExportBeforeInstall != d.updateExportBeforeInstall,
+            settings.updateRollbackHours != d.updateRollbackHours,
+            settings.updateStrongReminderOnly != d.updateStrongReminderOnly,
+            settings.historyPolicy != d.historyPolicy,
+            settings.searchHistoryTtlDays != d.searchHistoryTtlDays,
             settings.historyPrivacyMode != d.historyPrivacyMode,
-            settings.historyLayout != d.historyLayout,
-            settings.historyCoverBadgeEnabled != d.historyCoverBadgeEnabled,
-            settings.continueWatchingMaxItems != d.continueWatchingMaxItems,
-            settings.historyAutoCleanupEnabled != d.historyAutoCleanupEnabled,
-            settings.resumeConflictPolicy != d.resumeConflictPolicy,
+            settings.historyMaxItems != d.historyMaxItems,
+            settings.kidsLockPinHash != d.kidsLockPinHash,
+            settings.screenTimeLimitMinutes != d.screenTimeLimitMinutes,
+            settings.drivingMode != d.drivingMode,
         ).count { it }
         MobileSettingCategory.About -> 0
     }
@@ -1530,7 +1567,7 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
             },
         )
         SettingsGroupDivider()
-        InfoRow(icon = Icons.Default.Info, title = "更新策略", subtitle = "SHA-256 校验为强制项，不提供关闭开关")
+        InfoRow(icon = Icons.Default.Info, title = "更新策略", subtitle = "仅记录安装包 SHA-256，安装由系统安装器校验")
         SettingsGroupDivider()
         BoolSettingRow("更新前自动导出设置", "保留最近 2 份", state.appSettings.updateExportBeforeInstall) { actions.updateAppSettings { s -> s.copy(updateExportBeforeInstall = it) } }
         IntChoiceSettingRow(

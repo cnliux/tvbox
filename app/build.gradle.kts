@@ -52,8 +52,8 @@ val hasReleaseSigning = listOf(
 ).all { it.isNotBlank() }
 
 // 版本号统一定义：defaultConfig 与 Release APK 文件名共用。
-val TVBOX_VERSION_NAME = "1.0.65"
-val TVBOX_VERSION_CODE = 20065
+val TVBOX_VERSION_NAME = "1.0.66"
+val TVBOX_VERSION_CODE = 20066
 
 android {
     namespace = "com.tvbox.app"
@@ -214,8 +214,9 @@ android {
 // 使用 AGP 8+ 的 androidComponents API（applicationVariants 在新版 AGP 的 Kotlin DSL 中已不可用）。
 androidComponents {
     onVariants { variant ->
-        // T4-25 第三道闸：skipBind 的包在 APK 里烙印，流出去一眼可定性，不再静默错误。
-        if (skipPlatformBind && variant.buildType == "debug") {
+        // T4-25 第三道闸：skipBind 的包在所有构建类型都烙印（v1.0.66 起含 release），
+        // 流出去一眼可定性，不再静默错误。
+        if (skipPlatformBind) {
             variant.applicationId.set(variant.applicationId.get() + ".debugnopl")
         }
         if (variant.buildType == "release") {
@@ -411,9 +412,17 @@ val verifyPlatformBind = tasks.register("verifyPlatformBind") {
         if (skipPlatformBind) {
             check(platformLiveAar.isFile) {
                 "❌ skipBind 且 AAR 缺失：这个包一定没有平台直播，拒绝产出。\n" +
-                    "  → 跑 powershell -File tools/bind-platform-live.ps1，或显式承认这是调试包"
+                    "  → 跑 powershell -File tools/bind-platform-live.ps1，或显式承认这是烙印包"
             }
-            logger.warn("⚠️ tvboxSkipPlatformBind=true：这是未绑定 Go 源码的调试包，APK 将烙印 .debugnopl 后缀")
+            // v1.0.66：skipBind 也不能拿陈旧 AAR 蒙混过关，指纹必须仍与 Go 源码一致。
+            val stamp = platformLiveFingerprintFile.takeIf { it.isFile }?.readText()?.trim().orEmpty()
+            val current = goSourceFingerprint()
+            check(stamp == current) {
+                "❌ skipBind 但 platformlive.aar 指纹与 Go 源码不匹配（陈旧 AAR）。\n" +
+                    "  AAR stamp = $stamp\n  Go  now    = $current\n" +
+                    "  → 跑 powershell -File tools/bind-platform-live.ps1"
+            }
+            logger.warn("⚠️ tvboxSkipPlatformBind=true：这是未重新绑定 Go 源码的烙印包，APK 将带 .debugnopl 后缀")
             return@doLast
         }
         check(platformLiveAar.isFile) {
@@ -457,6 +466,27 @@ val verifyVersionCode = tasks.register("verifyVersionCode") {
 
 tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(verifyVersionCode)
+}
+
+// v1.0.66：versionName 与 versionCode 同样只允许单一真源，避免复制粘贴导致 OTA 版本号漂移。
+val verifyVersionName = tasks.register("verifyVersionName") {
+    group = "verification"
+    description = "校验 versionName 只有单一真源"
+    inputs.file("build.gradle.kts")
+    outputs.upToDateWhen { false }
+    doLast {
+        val script = file("build.gradle.kts").readText()
+        val definitions = Regex("""val\s+TVBOX_VERSION_NAME\s*=""").findAll(script).count()
+        val assignments = Regex("""versionName\s*=\s*TVBOX_VERSION_NAME""").findAll(script).count()
+        check(definitions == 1 && assignments == 1) {
+            "❌ versionName 真源不唯一（定义=$definitions / 赋值=$assignments）。\n" +
+                "  → 只允许顶部 val TVBOX_VERSION_NAME 定义一次，并在 defaultConfig 中赋值一次"
+        }
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(verifyVersionName)
 }
 
 // 打包前校验必备 assets。

@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.tvbox.app.ui.components.MediaCard
 import com.tvbox.app.ui.components.rememberTvImageLoader
@@ -1466,16 +1467,21 @@ internal fun MobileSearchScreen(
     val castScope = rememberCoroutineScope()
     var castMovie by remember { mutableStateOf<Movie?>(null) }
     var castTargetUrl by remember { mutableStateOf<String?>(null) }
+    var castJob by remember { mutableStateOf<Job?>(null) }
     val castController = rememberCastController(
         onNotice = { text -> Toast.makeText(castContext, text, Toast.LENGTH_SHORT).show() },
         onCastStopped = { },
     )
     fun startCastForMovie(movie: Movie) {
+        // v1.0.66：新请求先取消旧取址；回包再校验电影身份与对话框仍在，避免 A 的慢回包覆盖 B。
+        castJob?.cancel()
         castMovie = movie
         castTargetUrl = null
+        castController.error = null
         castController.dialogVisible = true
-        castScope.launch {
+        castJob = castScope.launch {
             val url = actions.ensureCastUrlForMovie(movie)
+            if (castMovie !== movie || !castController.dialogVisible) return@launch
             if (url == null) {
                 castController.error = "该结果暂无可投屏地址"
                 return@launch

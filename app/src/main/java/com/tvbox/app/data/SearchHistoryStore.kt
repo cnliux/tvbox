@@ -22,7 +22,7 @@ import kotlinx.serialization.json.Json
  */
 class SearchHistoryStore internal constructor(
     private val prefs: android.content.SharedPreferences,
-    private val ttlDays: Int = DEFAULT_TTL_DAYS,
+    private var ttlDays: Int = DEFAULT_TTL_DAYS,
 ) {
     /**
      * 公开构造器：从 Android Context 创建，使用默认 TTL（30天）。
@@ -108,6 +108,13 @@ class SearchHistoryStore internal constructor(
      */
     suspend fun clearExpired() = withContext(Dispatchers.IO) {
         mutex.withLock { clearExpiredLocked() }
+    }
+
+    /**
+     * v1.0.66：运行时更新 TTL。写入后由调用方触发 load()，load 会在锁内按新 TTL 清理并过滤。
+     */
+    fun setTtlDays(days: Int) {
+        ttlDays = days
     }
 
     /**

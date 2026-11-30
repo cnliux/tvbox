@@ -154,9 +154,14 @@ internal fun LiveChannelOverlayPanel(
                     indication = null,
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 ) {
-                    // 点击遮罩 = 收起浮层（与返回键一致）。
+                    // v1.0.66：点击遮罩与返回键同层级——L2 先回 L1，L1 才关闭浮层。
                     onInteraction()
-                    onClose()
+                    if (stage == 1) {
+                        stage = 0
+                        onPreview(null)
+                    } else {
+                        onClose()
+                    }
                 },
         )
         // DIYP 双栏结构：左侧频道列表 + 右侧当前频道节目单（节目指南）。

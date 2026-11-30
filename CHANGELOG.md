@@ -4,6 +4,27 @@
 > **修了什么**（技术条目，给贡献者看）、**已知问题**（敢写出来，信任倍增器）。
 > 版本号标题必须保持 `## vX.Y.Z` 开头，`release.yml` 会校验它与 tag 一致。
 
+## v1.0.66 - 2026-12-01 —「删除安装包 SHA 校验 + 设置重置字段对齐 + 搜索投屏取址加固」
+
+**你会感觉到**：
+>- 更新策略文案不再宣称「SHA-256 强制校验」：安装包哈希仅作记录，坏包由系统安装器兜底暴露；这是 v1.0.63 起的权衡，本版把残留校验函数也彻底删除；
+>- 手机设置「重置本组」现在与「N 项已偏离」完全对齐：不会再出现重置后仍显示偏离，也不会在历史与数据分组里静默清空少儿锁 PIN（确认弹窗会明确提示）；手势、UA、EPG、历史等分组的偏离计数补齐；
+>- 手机搜索投屏不再傻等所有备用源：首个拿到可播地址即返回（总超时 8 秒），连续点不同结果不会再把 A 的地址投到 B；搜索历史保留天数改完即时生效，直播频道面板点遮罩与按返回键层级一致。
+
+**修了什么**：
+>- **彻底删除安装包校验功能**：删除 `verifyUpdateApk` 及其在 `UpdateApkExporter` 导出路径的调用，重写 `UpdateApkFilesTest` 只保留 `updateApkSha256` 记录函数校验，同步手机设置文案与审查规范 D 项。
+>- **设置字段单一口径**：手机端 `categoryDeviationCount` 与 `resetCategorySettings` 按同一组字段展开；Controls 兼容旧 `playerHiddenControls` 并纳入 `playerHiddenControlsBySurface`/键位绑定，Data 用实际可编辑的 10 项替换 5 项 TV 专用字段，历史与数据重置弹窗明确提示会清 PIN。
+>- **投屏取址与竞态**：`ensureCastUrlForMovie` 改用 `getDetailProgressively().firstOrNull()` + 8 秒总超时，外部取消原样抛出；`SearchScreen` 新请求先取消旧 Job 并校验电影身份/对话框状态，杜绝旧回包覆盖新结果。
+>- **发版亮点恢复**：`release.yml` 的 CHANGELOG 提取正则兼容 `>- ` 引用列表，`release_highlights` 不再恒为空；`PENDING_ITEMS` 基线更新到 v1.0.66。
+>- **搜索历史 TTL**：`SearchHistoryStore.ttlDays` 改为可变并在设置变更后重新加载，运行时立即按新天数过滤/清理。
+>- **直播面板层级**：`LiveTvChannelPanel` L2 点击遮罩改为先回 L1，与返回键一致。
+>- **构建门禁**：`skipPlatformBind` 烙印覆盖所有构建类型（含 release），skipBind 分支也校验 AAR 指纹，新增 versionName 单一真源门禁。
+>- **工程清理**：删除无调用点的 `PlaybackManagerPanel.kt` 并回退 `TvSettingsRow`/`TvFocusButton` 可见性；`.gitignore` 补齐日志/UI dump/APK/探针/待执行清单等规则。
+
+**已知问题**：
+>- 安装链路不做 SHA-256 阻断，坏包只在系统安装器环节暴露；如需恢复需产品侧重新决策。
+>- 以下不确定项已写入 `待执行/待决策清单_2026-12-01.md`，本版未改：投屏胶囊 TalkBack/双触发、TV 亮度 Slider 焦点路径、TV 弹窗回焦、平台直播 OK 让位、搜索排序语义/性能、直播切源并发、依赖锁定 STRICT。
+
 ## v1.0.65 - 2026-11-30 —「手机搜索投屏 + 搜索相关度排序 + 双端设置分类重整」
 
 **你会感觉到**：

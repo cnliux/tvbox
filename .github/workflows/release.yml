@@ -243,7 +243,7 @@ jobs:
               block = m.group(0)
               h = re.search(r"\*\*你会感觉到\*\*\s*：(.*?)(?=\*\*修了什么\*\*|\Z)", block, re.S)
               if h:
-                  lines = [re.sub(r"^-\s*", "", x.strip()) for x in h.group(1).splitlines() if x.strip().startswith("-")]
+                  lines = [re.sub(r"^>?\s*-\s*", "", x.strip()) for x in h.group(1).splitlines() if re.match(r"^>?\s*-\s+", x.strip())]
           print(json.dumps(lines[:3], ensure_ascii=False))
           PYEOF
           )

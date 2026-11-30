@@ -64,7 +64,6 @@ internal class UpdateApkExporter(context: Context) {
             }
             try {
                 outputFile.outputStream().use { copyVerified(source, it) }
-                verifyUpdateApk(outputFile, source.length(), updateApkSha256(source))
                 outputFile.absolutePath
             } catch (error: Exception) {
                 outputFile.delete()

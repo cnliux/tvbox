@@ -1568,7 +1568,7 @@ private fun TvSettingsGroupGap() {
 }
 
 @Composable
-internal fun TvSettingsRow(
+private fun TvSettingsRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -1757,7 +1757,7 @@ private fun TvBrightnessRow(value: Int, onValueChange: (Int) -> Unit) {
 }
 
 @Composable
-internal fun TvFocusButton(
+private fun TvFocusButton(
     text: String,
     selected: Boolean = false,
     enabled: Boolean = true,

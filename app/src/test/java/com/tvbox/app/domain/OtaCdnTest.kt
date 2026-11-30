@@ -325,7 +325,8 @@ class OtaCdnTest {
         // 回归：gh-proxy 的 Range 续传可拼出「长度对但 SHA-256 错」的坏包。
         // 系统 DownloadManager 校验失败后走自愈降级（app 内下载器从头重下），
         // 若最终仍失败，失败分类必须允许换线路，且文案归到「安装包校验未通过」。
-        // 只有 verifyUpdateApk 硬失败 + 此处正确归因，用户才不会静默装上坏包。
+        // v1.0.66 起安装链路不再做 SHA-256 阻断；此处仅锁定坏包失败归因文案，
+        // 尽最大努力把失败交给用户可见的安装器/重试链路。
         val badApk = IOException("安装包校验失败，请重新下载")
         assertEquals(OtaCdnFailureKind.RetryOnAnotherCdn, classifyOtaDownloadFailure(badApk))
         assertEquals("安装包校验未通过，请重新下载", otaFailureReason(badApk.message))

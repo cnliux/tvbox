@@ -1,72 +1,47 @@
 package com.tvbox.app.data
 
-import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import java.io.File
-import java.io.IOException
 
 /**
- * P2-17 / S1-02 安装包校验「缺 sha256 即失败」的回归锁定：
- * 原来 sha256 为空时跳过校验，攻击者只需让 update.json 先返回旧格式即可绕过；
- * 现在空 sha256 一律按失败处理，杜绝「有 URL 无校验和」的静默拒更/绕过。
+ * v1.0.66：verifyUpdateApk 已删除，安装链路不再做 SHA-256 阻断。
+ * 这里只锁定仍被清单记录/日志使用的 updateApkSha256 计算正确性。
  */
 class UpdateApkFilesTest {
 
-    private fun tempApk(): File {
+    private fun tempApk(bytes: ByteArray): File {
         val file = File(
             System.getProperty("java.io.tmpdir"),
             "update_apk_test_${System.nanoTime()}.apk",
         )
-        file.writeBytes(ByteArray(1024) { (it % 251).toByte() })
+        file.writeBytes(bytes)
         return file
     }
 
     @Test
-    fun missingSha256FailsClosed() {
-        val apk = tempApk()
+    fun sha256OfEmptyFileIsStable() {
+        val apk = tempApk(ByteArray(0))
         try {
-            val err = assertThrows(IOException::class.java) {
-                verifyUpdateApk(apk, apk.length(), sha256 = "")
-            }
-            assertTrue(err.message!!.contains("缺少校验信息"))
+            assertEquals(
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                updateApkSha256(apk),
+            )
         } finally {
             apk.delete()
         }
     }
 
     @Test
-    fun correctSha256Passes() {
-        val apk = tempApk()
+    fun differentBytesProduceDifferentSha256() {
+        val a = tempApk(ByteArray(1024) { (it % 251).toByte() })
+        val b = tempApk(ByteArray(1024) { (it % 251).toByte() } + byteArrayOf(1))
         try {
-            val hash = updateApkSha256(apk)
-            verifyUpdateApk(apk, apk.length(), sha256 = hash) // 不应抛出
+            assertNotEquals(updateApkSha256(a), updateApkSha256(b))
         } finally {
-            apk.delete()
-        }
-    }
-
-    @Test
-    fun wrongSha256Fails() {
-        val apk = tempApk()
-        try {
-            assertThrows(IOException::class.java) {
-                verifyUpdateApk(apk, apk.length(), sha256 = "deadbeef")
-            }
-        } finally {
-            apk.delete()
-        }
-    }
-
-    @Test
-    fun truncatedSizeFails() {
-        val apk = tempApk()
-        try {
-            assertThrows(IOException::class.java) {
-                verifyUpdateApk(apk, size = apk.length() + 1, sha256 = updateApkSha256(apk))
-            }
-        } finally {
-            apk.delete()
+            a.delete()
+            b.delete()
         }
     }
 }

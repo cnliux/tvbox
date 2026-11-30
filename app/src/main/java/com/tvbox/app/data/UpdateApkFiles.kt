@@ -1,7 +1,6 @@
 ﻿package com.tvbox.app.data
 
 import java.io.File
-import java.io.IOException
 import java.security.MessageDigest
 
 internal fun updateApkSha256(file: File): String {
@@ -17,16 +16,5 @@ internal fun updateApkSha256(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-internal fun verifyUpdateApk(file: File, size: Long, sha256: String) {
-    if (!file.isFile || file.length() == 0L || (size > 0 && file.length() != size)) {
-        throw IOException("安装包下载不完整，请重新下载")
-    }
-    // P2-17 / S1-02：缺失 sha256 按「失败」处理而非跳过。否则攻击者只需让
-    // update.json 那一路先返回旧格式（无 sha256 字段），校验整段被跳过。
-    if (sha256.isBlank()) {
-        throw IOException("安装包缺少校验信息（sha256），已拒绝安装")
-    }
-    if (!updateApkSha256(file).equals(sha256, true)) {
-        throw IOException("安装包校验失败，请重新下载")
-    }
-}
+// v1.0.66：SHA-256 阻断校验已彻底移除。updateApkSha256 仅用于清单记录、日志与导出复制自检，
+// 不再对安装链路做「缺 sha/哈希不符即拒绝」门禁；坏包由系统安装器兜底暴露。
