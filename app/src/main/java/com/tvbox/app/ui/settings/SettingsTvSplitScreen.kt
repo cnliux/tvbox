@@ -707,11 +707,34 @@ private fun TvSearchDetail(state: TvBoxUiState) {
     }
 }
 
+/** TV 弹窗统一回焦：弹窗关闭后把焦点还给触发按钮，逐帧重试规避弹窗节点尚未移除的窗口。 */
+@Composable
+private fun rememberDialogReturnFocus(show: Boolean): FocusRequester {
+    val requester = remember { FocusRequester() }
+    var wasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(show) {
+        if (show) {
+            wasOpen = true
+            return@LaunchedEffect
+        }
+        if (!wasOpen) return@LaunchedEffect
+        wasOpen = false
+        for (attempt in 0..4) {
+            withFrameNanos { }
+            if (runCatching { requester.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+    }
+    return requester
+}
+
 @Composable
 private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     var showShortcutHelp by remember { mutableStateOf(false) }
     var showKeyBindingEditor by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    val shortcutHelpFocus = rememberDialogReturnFocus(showShortcutHelp)
+    val keyBindingFocus = rememberDialogReturnFocus(showKeyBindingEditor)
+    val profileFocus = rememberDialogReturnFocus(showProfileDialog)
     TvSettingsGroup {
         // #224：遥控器快捷键说明入口（纯 UI，键位参考 PlayerInput.kt / TvBoxApp.kt）。
         TvSettingsRow(
@@ -719,7 +742,11 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             title = "遥控器快捷键",
             subtitle = "方向键导航 / 确认 / 返回 / 菜单倍速 / 数字键选台 · 跳页",
             trailing = {
-                TvFocusButton(text = "查看", onClick = { showShortcutHelp = true })
+                TvFocusButton(
+                    text = "查看",
+                    modifier = Modifier.focusRequester(shortcutHelpFocus),
+                    onClick = { showShortcutHelp = true },
+                )
             },
         )
         SettingsGroupDivider()
@@ -729,7 +756,11 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             title = "自定义键位绑定",
             subtitle = "把物理键码映射到统一动作，跨页面一致",
             trailing = {
-                TvFocusButton(text = "编辑", onClick = { showKeyBindingEditor = true })
+                TvFocusButton(
+                    text = "编辑",
+                    modifier = Modifier.focusRequester(keyBindingFocus),
+                    onClick = { showKeyBindingEditor = true },
+                )
             },
         )
         SettingsGroupDivider()
@@ -738,7 +769,11 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             title = "遥控器预设与迁移",
             subtitle = "标准 / 老盒子 / 无障碍 · 导出导入 remote_profile.json",
             trailing = {
-                TvFocusButton(text = "管理", onClick = { showProfileDialog = true })
+                TvFocusButton(
+                    text = "管理",
+                    modifier = Modifier.focusRequester(profileFocus),
+                    onClick = { showProfileDialog = true },
+                )
             },
         )
     }
@@ -1066,6 +1101,7 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     // 卡 2：第三方代理解析（平台直播）：开关 + 模板编辑，与手机端设置页同一组配置字段。
     val thirdPartyContext = LocalContext.current
     var showThirdPartyEditor by remember { mutableStateOf(false) }
+    val thirdPartyFocus = rememberDialogReturnFocus(showThirdPartyEditor)
     val templateCount = state.appSettings.platformThirdPartyProxyTemplates
         .lines()
         .count { it.contains("{") }
@@ -1087,7 +1123,11 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             title = "第三方地址模板",
             subtitle = if (templateCount > 0) "$templateCount 条模板 · 支持按站点覆盖" else "未自定义 · 使用内置默认模板",
             trailing = {
-                TvFocusButton(text = "编辑", onClick = { showThirdPartyEditor = true })
+                TvFocusButton(
+                    text = "编辑",
+                    modifier = Modifier.focusRequester(thirdPartyFocus),
+                    onClick = { showThirdPartyEditor = true },
+                )
             },
         )
     }
@@ -1328,6 +1368,8 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
 private fun TvAboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showOssNotices by remember { mutableStateOf(false) }
+    val ossNoticesFocus = rememberDialogReturnFocus(showOssNotices)
+    val privacyPolicyFocus = rememberDialogReturnFocus(showPrivacyPolicy)
     TvSettingsGroup {
         TvSettingsRow(
             icon = Icons.Default.Info,
@@ -1356,7 +1398,11 @@ private fun TvAboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             title = "开源许可",
             subtitle = "查看全部第三方依赖的许可证与版权声明",
             trailing = {
-                TvFocusButton(text = "查看", onClick = { showOssNotices = true })
+                TvFocusButton(
+                    text = "查看",
+                    modifier = Modifier.focusRequester(ossNoticesFocus),
+                    onClick = { showOssNotices = true },
+                )
             },
         )
         SettingsGroupDivider()
@@ -1365,7 +1411,11 @@ private fun TvAboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             title = "隐私政策",
             subtitle = "本地数据处理与网络访问说明",
             trailing = {
-                TvFocusButton(text = "查看", onClick = { showPrivacyPolicy = true })
+                TvFocusButton(
+                    text = "查看",
+                    modifier = Modifier.focusRequester(privacyPolicyFocus),
+                    onClick = { showPrivacyPolicy = true },
+                )
             },
         )
         SettingsGroupDivider()

@@ -70,7 +70,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -1751,9 +1754,15 @@ private fun SearchResultCardMobile(
 ) {
     // 复用 MediaCard 底座，统一圆角、间距、字号与触摸反馈
     var posterFailed by remember(movie.posterUrl) { mutableStateOf(false) }
+    // v1.0.67：投屏胶囊点击后短时间内抑制整卡 onClick，避免同时进详情。
+    var castClickAtMs by remember { mutableStateOf(0L) }
     MediaCard(
         title = movie.name,
-        onClick = onClick,
+        onClick = {
+            if (System.currentTimeMillis() - castClickAtMs > 500L) onClick()
+        },
+        // v1.0.67：有投屏入口时必须让子按钮保持独立语义，否则 TalkBack 只能读到整卡。
+        mergeDescendants = onCast == null,
         badge = movie.remarks.takeIf { it.isNotBlank() },
         cover = {
             if (movie.posterUrl.isNotBlank() && !posterFailed) {
@@ -1801,8 +1810,21 @@ private fun SearchResultCardMobile(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
-                        .clickable(role = Role.Button) { onCast() }
-                        .semantics { contentDescription = "投屏到电视" },
+                        // v1.0.67：MediaCard 根节点 mergeDescendants=true，必须作为独立语义节点，
+                        // 否则 TalkBack 只能读到整卡按钮，读不到「投屏到电视」。
+                        .clickable(role = Role.Button) {
+                            castClickAtMs = System.currentTimeMillis()
+                            onCast()
+                        }
+                        .clearAndSetSemantics {
+                            contentDescription = "投屏到电视"
+                            role = Role.Button
+                            onClick {
+                                castClickAtMs = System.currentTimeMillis()
+                                onCast()
+                                true
+                            }
+                        },
                     shape = RoundedCornerShape(4.dp),
                     color = Color(0xE61E88E5),
                 ) {

@@ -395,6 +395,9 @@ internal class UnifiedRemoteKeyRouter(
         // 其余方向键在控制条可见时仍交给底部控制按钮焦点链移动（此前 isOverlayVisible 只判浮层、
         // 不判底部面板，会导致面板打开后左右键失效、焦点无法落到按钮上）。
         if (action == RemoteKeyAction.Confirm) {
+            // v1.0.67：与电视直播频道模式一致——失败卡在场时把 OK 让给焦点按钮，
+            // 避免重试按钮点不到却触发「打开节目列表」。
+            if (callbacks.isBlockingCardVisible()) return false
             callbacks.onAction(Action.OpenRoomList)
             return true
         }

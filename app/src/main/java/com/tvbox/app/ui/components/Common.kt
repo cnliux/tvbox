@@ -384,6 +384,8 @@ fun MediaCard(
     cover: @Composable BoxScope.() -> Unit,
     /** P2-15 无障碍：非空时整体替换派生标签，供 TalkBack 一次读出更完整信息。 */
     accessibilityLabel: String? = null,
+    /** v1.0.67：卡片内嵌独立操作按钮（如投屏）时设 false，避免整卡语义合并吞掉子按钮。 */
+    mergeDescendants: Boolean = true,
 ) {
     val shape = RoundedCornerShape(TvDimens.CardRadius)
     val touchMode = LocalTouchMode.current
@@ -436,7 +438,7 @@ fun MediaCard(
                     Modifier.clickable(role = Role.Button, onClick = onClick)
                 },
             )
-            .semantics(mergeDescendants = true) {
+            .semantics(mergeDescendants = mergeDescendants) {
                 contentDescription = cardLabel
                 role = Role.Button
                 // 触摸模式走 pointerInput，没有 clickable 的语义点击动作；补一个动作，
