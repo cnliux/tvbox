@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.65/20065",
-  "versionCode": 20065,
-  "versionName": "1.0.65",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.65/juhe-video-v1.0.65.apk",
-  "apkSha256": "5b893174b5aeec75b71f27a91f9717c3f2bbab355d882b3f1cc7ea88bca47bcd",
-  "apkSize": 27046192,
+   "createdBy": "1.0.66/20066",
+  "versionCode": 20066,
+  "versionName": "1.0.66",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.66/juhe-video-v1.0.66.apk",
+  "apkSha256": "49c5bc3967a4440f983145e5cb360897dc747d08be957337c21b9d6dd7f37d4d",
+  "apkSize": 27029808,
   "force": false,
   "changelog": [],
-  "release_highlights": [],
+  "release_highlights": ["更新策略文案不再宣称「SHA-256 强制校验」：安装包哈希仅作记录，坏包由系统安装器兜底暴露；这是 v1.0.63 起的权衡，本版把残留校验函数也彻底删除；", "手机设置「重置本组」现在与「N 项已偏离」完全对齐：不会再出现重置后仍显示偏离，也不会在历史与数据分组里静默清空少儿锁 PIN（确认弹窗会明确提示）；手势、UA、EPG、历史等分组的偏离计数补齐；", "手机搜索投屏不再傻等所有备用源：首个拿到可播地址即返回（总超时 8 秒），连续点不同结果不会再把 A 的地址投到 B；搜索历史保留天数改完即时生效，直播频道面板点遮罩与按返回键层级一致。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.65/juhe-video-v1.0.65.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.65/juhe-video-v1.0.65.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.66/juhe-video-v1.0.66.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.66/juhe-video-v1.0.66.apk"
   ]
 }
