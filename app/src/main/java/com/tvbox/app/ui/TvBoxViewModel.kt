@@ -85,6 +85,7 @@ import com.tvbox.app.domain.resetAutoSwitchThrottle
 import com.tvbox.app.domain.mergeMoviesBySourceAndId
 import com.tvbox.app.domain.buildSearchFlow
 import com.tvbox.app.domain.SearchEmission
+import com.tvbox.app.domain.SearchRelevanceRanker
 import com.tvbox.app.domain.otaFailureReason
 import com.tvbox.app.domain.nextRotatedPlatformLiveCandidate
 import com.tvbox.app.domain.epgFetchCandidates
@@ -618,7 +619,18 @@ class TvBoxViewModel(
                                     _state.update { it.copy(searchLoading = false, searchError = null) }
                                 }
                             }
-                            .map<SearchEmission, SearchEmission?> { it }
+                            .map<SearchEmission, SearchEmission?> { emission ->
+                                // 借鉴 webhtv 站点健康排序的展示思想（轻量版）：写回 UI 前按相关度稳定排序，
+                                // 让标题最相关、刚看过的结果排在前面。扁平结果用于 TV，
+                                // 每源分组各自排序用于手机端的按源展示。源健康度留作后续学习闭环的钩子。
+                                val recentKeys = SearchRelevanceRanker.watchKeys(_state.value.historyItems)
+                                emission.copy(
+                                    results = SearchRelevanceRanker.rank(query, emission.results, recentKeys),
+                                    resultsBySource = emission.resultsBySource.mapValues { (_, list) ->
+                                        SearchRelevanceRanker.rank(query, list, recentKeys)
+                                    },
+                                )
+                            }
                     }
                 }
                 .collect { emission ->
@@ -1853,6 +1865,24 @@ class TvBoxViewModel(
         _state.update { it.copy(searchSourceFilter = sourceId) }
     }
 
+    /**
+     * 手机搜索「投屏到电视」：取一部搜索结果的 DLNA 可播放地址。
+     *
+     * 优先用搜索结果自带的播放地址（多数源搜索已返回 playSource，无需再拉详情）；
+     * 没有时拉一次详情补上 playSources，再取首选源首集地址。都取不到返回 null，
+     * 由调用方提示「该结果暂无可投屏地址」。不改动 detailMovie 等导航状态，纯粹取址。
+     */
+    suspend fun ensureCastUrlForMovie(movie: Movie): String? {
+        fun firstEpisodeUrl(m: Movie): String? =
+            m.playSources.firstOrNull { it.episodes.isNotEmpty() }
+                ?.episodes?.firstOrNull()?.url
+                ?.takeIf { it.isNotBlank() }
+        firstEpisodeUrl(movie)?.let { return it }
+        val detail = runCatching { repository.getDetail(movie.apiLineId, movie.id) }.getOrNull()
+            ?: return null
+        return firstEpisodeUrl(detail)
+    }
+
     fun openDetail(movieId: Int, apiLineId: String = _state.value.selectedApiLineId) {
         historyResumeJob?.cancel()
         detailJob?.cancel()
@@ -2590,6 +2620,14 @@ class TvBoxViewModel(
         val current = _state.value.appSettings
         val d = AppSettings()
         val settings = when (categoryName) {
+            // 通用与外观：设备 / 主题 / 更新 / 崩溃（手机端 GeneralDetail 展示的标量字段）。
+            "General" -> current.copy(
+                deviceMode = d.deviceMode,
+                themeAccent = d.themeAccent,
+                updateChannel = d.updateChannel,
+                crashLogLocalOnly = d.crashLogLocalOnly,
+            )
+            // 播放：倍速 / 亮度 / 解码 / 网络稳定性 / 换线（手机端 PlaybackDetail 展示的标量字段）。
             "Playback" -> current.copy(
                 playerSpeed = d.playerSpeed,
                 playerBrightness = d.playerBrightness,
@@ -2599,17 +2637,16 @@ class TvBoxViewModel(
                 fastSeekStepSeconds = d.fastSeekStepSeconds,
                 playbackAgentAutoSwitchEnabled = d.playbackAgentAutoSwitchEnabled,
                 videoScaleMode = d.videoScaleMode,
-                decoderDeviceWhitelist = d.decoderDeviceWhitelist,
-                liveInfoBannerDurationMs = d.liveInfoBannerDurationMs,
-                episodeSortReverse = d.episodeSortReverse,
-                introSkipSeconds = d.introSkipSeconds,
-                outroSkipSeconds = d.outroSkipSeconds,
                 autoNextCountdownSeconds = d.autoNextCountdownSeconds,
                 firstPacketTimeoutMs = d.firstPacketTimeoutMs,
                 reconnectAttempts = d.reconnectAttempts,
                 bufferTargetMs = d.bufferTargetMs,
                 backgroundPlaybackMode = d.backgroundPlaybackMode,
                 audioOutputMode = d.audioOutputMode,
+            )
+            // 手势与控制：手机播放手势分项 / 灵敏度 / 误触 / 锁 / 播放器按钮显隐 / 键位绑定。
+            "Controls" -> current.copy(
+                playerGesturesEnabled = d.playerGesturesEnabled,
                 gestureLeftBrightnessEnabled = d.gestureLeftBrightnessEnabled,
                 gestureRightVolumeEnabled = d.gestureRightVolumeEnabled,
                 gestureHorizontalSeekEnabled = d.gestureHorizontalSeekEnabled,
@@ -2621,13 +2658,21 @@ class TvBoxViewModel(
                 gestureSensitivity = d.gestureSensitivity,
                 gestureEdgeGuardEnabled = d.gestureEdgeGuardEnabled,
                 gestureLockEnabled = d.gestureLockEnabled,
-                playbackManagerPreferHealthy = d.playbackManagerPreferHealthy,
-                playbackManagerManualButton = d.playbackManagerManualButton,
-                seekCoolingMs = d.seekCoolingMs,
-                manualSourceLockMinutes = d.manualSourceLockMinutes,
+                playerHiddenControlsBySurface = d.playerHiddenControlsBySurface,
+                remoteKeyBindings = d.remoteKeyBindings,
             )
-            "NetworkSources" -> current.copy(
-                sourceHealthCheckEnabled = d.sourceHealthCheckEnabled,
+            // 找片与 AI：AI / 语音 / 脱敏 / 未命中 / 缓存（手机端 SearchDetail 展示的标量字段）。
+            "Search" -> current.copy(
+                aiSearchEnabled = d.aiSearchEnabled,
+                voiceSearchEnabled = d.voiceSearchEnabled,
+                aiTextRedactionEnabled = d.aiTextRedactionEnabled,
+                aiOnlyTitleYearEnabled = d.aiOnlyTitleYearEnabled,
+                aiMissBehavior = d.aiMissBehavior,
+                aiResultCacheMinutes = d.aiResultCacheMinutes,
+            )
+            // 数据源与网络：UA / 超时 / 并发 / 熔断（手机端 SourcesDetail 展示的标量字段）。
+            "Sources" -> current.copy(
+                sourceCircuitBreakerEnabled = d.sourceCircuitBreakerEnabled,
                 customUserAgent = d.customUserAgent,
                 perSourceTimeoutMs = d.perSourceTimeoutMs,
                 maxParallelSourceRequests = d.maxParallelSourceRequests,
@@ -2639,8 +2684,12 @@ class TvBoxViewModel(
                 uaForPlayback = d.uaForPlayback,
                 uaForWebView = d.uaForWebView,
                 uaExportRedacted = d.uaExportRedacted,
+            )
+            // 直播：EPG / 平台直播清晰度 / FLV 代理 / 第三方代理 / 局域网解析。
+            "Live" -> current.copy(
                 epgCacheHours = d.epgCacheHours,
                 epgTimezone = d.epgTimezone,
+                epgUrl = d.epgUrl,
                 epgOutOfRangePolicy = d.epgOutOfRangePolicy,
                 platformDefaultQuality = d.platformDefaultQuality,
                 flvProxyMode = d.flvProxyMode,
@@ -2649,36 +2698,18 @@ class TvBoxViewModel(
                 lanResolverEnabled = d.lanResolverEnabled,
                 lanResolverConfirmed = d.lanResolverConfirmed,
             )
-            "Interface" -> current.copy(
-                deviceMode = d.deviceMode,
-                fontScale = d.fontScale,
-                homeContinueWatchingEnabled = d.homeContinueWatchingEnabled,
-                checkUpdatesOnStartup = d.checkUpdatesOnStartup,
-                playerLogEnabled = d.playerLogEnabled,
-                historyLayout = d.historyLayout,
-                historyCoverBadgeEnabled = d.historyCoverBadgeEnabled,
-                continueWatchingMaxItems = d.continueWatchingMaxItems,
-                historyAutoCleanupEnabled = d.historyAutoCleanupEnabled,
-                resumeConflictPolicy = d.resumeConflictPolicy,
-                aiSearchEnabled = d.aiSearchEnabled,
-                voiceSearchEnabled = d.voiceSearchEnabled,
-                aiTextRedactionEnabled = d.aiTextRedactionEnabled,
-                aiOnlyTitleYearEnabled = d.aiOnlyTitleYearEnabled,
-                aiMissBehavior = d.aiMissBehavior,
-                aiResultCacheMinutes = d.aiResultCacheMinutes,
-            )
-            "SystemData" -> current.copy(
-                updateChannel = d.updateChannel,
-                crashLogLocalOnly = d.crashLogLocalOnly,
-                historyPrivacyMode = d.historyPrivacyMode,
-                historyMaxItems = d.historyMaxItems,
-                hotWordCount = d.hotWordCount,
-                searchSuggestionCount = d.searchSuggestionCount,
-                doubanHotPageSize = d.doubanHotPageSize,
-                doubanHotFallbackLines = d.doubanHotFallbackLines,
+            // 历史与数据：更新策略 / 历史 / 少儿锁 / 就寝锁 / 车载（手机端 DataDetail 展示的标量字段）。
+            "Data" -> current.copy(
                 updateExportBeforeInstall = d.updateExportBeforeInstall,
                 updateRollbackHours = d.updateRollbackHours,
                 updateStrongReminderOnly = d.updateStrongReminderOnly,
+                historyPolicy = d.historyPolicy,
+                searchHistoryTtlDays = d.searchHistoryTtlDays,
+                historyPrivacyMode = d.historyPrivacyMode,
+                historyMaxItems = d.historyMaxItems,
+                kidsLockPinHash = d.kidsLockPinHash,
+                screenTimeLimitMinutes = d.screenTimeLimitMinutes,
+                drivingMode = d.drivingMode,
             )
             else -> return
         }

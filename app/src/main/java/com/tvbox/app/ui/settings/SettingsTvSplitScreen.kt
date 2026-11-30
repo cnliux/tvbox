@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
@@ -605,6 +606,88 @@ private fun TvPlaybackDetail(
                     selected = state.appSettings.audioOutputMode,
                     label = { audioOutputModeLabel(it) },
                     onSelect = { v -> actions.updateAppSettings { it.copy(audioOutputMode = v) } },
+                )
+            },
+        )
+    }
+    TvSettingsGroupGap()
+    // 卡 3：画面（画面比例 / 画面亮度）——两端共用。
+    TvSettingsGroup {
+        // 画面比例：全局默认，播放器内按内容记忆优先。
+        TvSettingsRow(
+            icon = Icons.Default.PlayArrow,
+            title = "画面比例",
+            subtitle = "全局默认；播放时可按片源单独记忆",
+            trailing = {
+                TvChoiceChips(
+                    options = VideoScaleMode.entries,
+                    selected = state.appSettings.videoScaleMode,
+                    label = { it.displayName },
+                    onSelect = actions::updateVideoScaleMode,
+                )
+            },
+        )
+        SettingsGroupDivider()
+        // 画面亮度：0=跟随系统，1..100=按百分比叠加亮度层（与手机端同语义）。
+        TvBrightnessRow(
+            value = state.appSettings.playerBrightness,
+            onValueChange = actions::updatePlayerBrightness,
+        )
+    }
+    TvSettingsGroupGap()
+    // 卡 4：播放网络稳定性（续播倒计时 / 首包超时 / 断线重连 / 缓冲目标）——两端共用。
+    TvSettingsGroup {
+        TvChoiceTuningRow(
+            icon = Icons.Default.PlayArrow,
+            title = "续播倒计时",
+            subtitle = "片尾切集前的可见倒计时",
+            options = listOf(3, 5, 8),
+            selected = state.appSettings.autoNextCountdownSeconds,
+            label = { "${it}s" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(autoNextCountdownSeconds = v) } },
+        )
+        SettingsGroupDivider()
+        TvChoiceTuningRow(
+            icon = Icons.Default.PlayArrow,
+            title = "首包超时",
+            subtitle = "超过该时间未收到首帧即触发换线/重试",
+            options = listOf(4_000, 8_000, 15_000),
+            selected = state.appSettings.firstPacketTimeoutMs.toInt(),
+            label = { "${it / 1000}s" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(firstPacketTimeoutMs = v.toLong()) } },
+        )
+        SettingsGroupDivider()
+        TvChoiceTuningRow(
+            icon = Icons.Default.PlayArrow,
+            title = "断线重连",
+            subtitle = "0=关闭；-1=持续重试",
+            options = listOf(0, 1, 3, -1),
+            selected = state.appSettings.reconnectAttempts,
+            label = { if (it < 0) "持续" else "$it 次" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(reconnectAttempts = v) } },
+        )
+        SettingsGroupDivider()
+        TvChoiceTuningRow(
+            icon = Icons.Default.PlayArrow,
+            title = "缓冲目标",
+            subtitle = "越大越稳，首帧越慢；按网络环境选择",
+            options = listOf(8_000, 15_000, 25_000),
+            selected = state.appSettings.bufferTargetMs.toInt(),
+            label = { "${it / 1000}s" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(bufferTargetMs = v.toLong()) } },
+        )
+    }
+    TvSettingsGroupGap()
+    // 卡 5：播放管家（自动换线）——与手机端同语义：播放失败/首帧超时/频繁卡顿时按证据自动切到下一条候选线路。
+    TvSettingsGroup {
+        TvSettingsRow(
+            icon = Icons.Default.PlayArrow,
+            title = "播放管家自动换线",
+            subtitle = "播放失败/首帧超时/频繁卡顿时自动切到下一条线路",
+            trailing = {
+                Switch(
+                    checked = state.appSettings.playbackAgentAutoSwitchEnabled,
+                    onCheckedChange = actions::updatePlaybackAgentAutoSwitch,
                 )
             },
         )
@@ -1230,20 +1313,6 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
     TvSettingsGroupGap()
     // 卡 2：备份与清除数据：线路统计清空（危险操作，走二次确认）。
     TvSettingsGroup {
-        // 播放管家自动换线：播放失败/首帧超时/频繁卡顿时按证据自动切换到下一条候选线路。
-        // 此前 UI 层一度丢失此开关（数据层与逻辑一直在），现恢复入口。
-        TvSettingsRow(
-            icon = Icons.Default.PlayArrow,
-            title = "播放管家自动换线",
-            subtitle = "播放失败/首帧超时/频繁卡顿时自动切到下一条线路",
-            trailing = {
-                Switch(
-                    checked = state.appSettings.playbackAgentAutoSwitchEnabled,
-                    onCheckedChange = actions::updatePlaybackAgentAutoSwitch,
-                )
-            },
-        )
-        SettingsGroupDivider()
         TvSettingsRow(
             icon = Icons.Default.Delete,
             title = "清空线路统计",
@@ -1499,7 +1568,7 @@ private fun TvSettingsGroupGap() {
 }
 
 @Composable
-private fun TvSettingsRow(
+internal fun TvSettingsRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -1604,8 +1673,91 @@ private fun TvQuantityChips(setting: QuantitySetting, selected: Int, onSelect: (
         TvChoiceChips(options, selectedValue, label, select)
     }
 
+/** 选项类设置的遥控器版行：图标 + 标题 + 右侧 chips（与手机端 ChoiceSettingRow 同语义）。 */
 @Composable
-private fun TvFocusButton(
+private fun <T> TvChoiceTuningRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    TvSettingsRow(
+        icon = icon,
+        title = title,
+        subtitle = subtitle,
+        trailing = {
+            TvChoiceChips(
+                options = options,
+                selected = selected,
+                label = label,
+                onSelect = onSelect,
+            )
+        },
+    )
+}
+
+/** 画面亮度滑杆的遥控器版：与手机端 BrightnessRow 同语义，0=跟随系统，1..100=亮度覆盖。 */
+@Composable
+private fun TvBrightnessRow(value: Int, onValueChange: (Int) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(TvDimens.SettingsIconBoxSize)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TvColors.AccentSoft.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = TvColors.Accent, modifier = Modifier.size(TvDimens.SettingsRowIconSize))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "画面亮度",
+                    color = TvColors.TextPrimary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (value == 0) "跟随系统，不覆盖播放器亮度" else "播放时覆盖亮度 $value%",
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = if (value == 0) "系统" else "$value%",
+                color = TvColors.Accent,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.toInt()) },
+            valueRange = 0f..100f,
+            steps = 99,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                activeTrackColor = TvColors.Accent,
+                thumbColor = TvColors.Accent,
+                inactiveTrackColor = TvColors.SurfaceRaised,
+            ),
+        )
+    }
+}
+
+@Composable
+internal fun TvFocusButton(
     text: String,
     selected: Boolean = false,
     enabled: Boolean = true,

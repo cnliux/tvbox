@@ -119,6 +119,7 @@ import com.tvbox.app.domain.PlayerSurface
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.StartupPhase
 import com.tvbox.app.domain.TvFontScale
+import com.tvbox.app.domain.ThemeAccent
 import com.tvbox.app.domain.UpdateChannel
 import com.tvbox.app.domain.ThirdPartyLiveProxy
 import com.tvbox.app.domain.VideoScaleMode
@@ -596,7 +597,7 @@ private fun categoryDeviationCount(category: MobileSettingCategory, settings: Ap
 @Composable
 private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
-    // 通用与外观：设备模式（历史页布局/封面角标归入「历史与数据」，避免与播放分类重复）。
+    // 通用与外观：设备模式 / 主题颜色 为两端共用；字体缩放仅 TV 端（手机端走系统字号，不在此列）。
     SettingsGroup {
         SettingsRow(
             icon = Icons.Default.Settings,
@@ -610,6 +611,69 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
                     label = { it.displayName },
                     onSelect = actions::updateDeviceMode,
                 )
+            },
+        )
+        SettingsGroupDivider()
+        // 主题强调色：两端共用，全局 token 与高亮跟随所选主题。
+        SettingsRow(
+            icon = Icons.Default.Settings,
+            title = "主题颜色",
+            subtitle = state.appSettings.themeAccent.displayName,
+            stackedTrailing = true,
+            trailing = {
+                ChoiceChips(
+                    options = ThemeAccent.entries,
+                    selected = state.appSettings.themeAccent,
+                    label = { it.displayName },
+                    onSelect = actions::updateThemeAccent,
+                )
+            },
+        )
+    }
+    SettingsGroupGap()
+    // 更新与崩溃：两端共用（OTA 通道 / 崩溃只本地 / 导出崩溃日志）。
+    SettingsGroup {
+        SettingsRow(
+            icon = Icons.Default.Info,
+            title = "更新渠道",
+            subtitle = "后台下载 → SHA-256 → 系统安装器 · 当前 ${state.appSettings.updateChannel.displayName}",
+            stackedTrailing = true,
+            trailing = {
+                ChoiceChips(
+                    options = UpdateChannel.entries,
+                    selected = state.appSettings.updateChannel,
+                    label = { it.displayName },
+                    onSelect = actions::updateUpdateChannel,
+                )
+            },
+        )
+        SettingsGroupDivider()
+        // 崩溃只本地：不上报远端
+        SettingsRow(
+            icon = Icons.Default.Info,
+            title = "崩溃只本地",
+            subtitle = if (state.appSettings.crashLogLocalOnly) "崩溃日志仅保存在本地" else "崩溃日志允许上报",
+            trailing = {
+                Switch(
+                    checked = state.appSettings.crashLogLocalOnly,
+                    onCheckedChange = actions::updateCrashLogLocalOnly,
+                )
+            },
+        )
+        SettingsGroupDivider()
+        // 导出崩溃日志：与 TV 端同一实现，合并本地崩溃日志与面包屑，脱敏后经系统分享送出。
+        val exportContext = LocalContext.current
+        SettingsRow(
+            icon = Icons.Default.Info,
+            title = "导出崩溃日志",
+            subtitle = "脱敏合并本地崩溃日志与面包屑，经系统分享导出",
+            trailing = {
+                TextButton(onClick = {
+                    val result = exportCrashLogs(exportContext)
+                    result?.let {
+                        android.widget.Toast.makeText(exportContext, it, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("导出", color = TvColors.Accent) }
             },
         )
     }
@@ -1392,34 +1456,6 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
     var showFactoryResetDialog by remember { mutableStateOf(false) }
     var factoryResetConfirmText by remember { mutableStateOf("") }
     SettingsGroup {
-        // OTA 通道：正式版 / 预览版
-        SettingsRow(
-            icon = Icons.Default.Info,
-            title = "OTA通道",
-            subtitle = state.appSettings.updateChannel.displayName,
-            trailing = {
-                ChoiceChips(
-                    options = UpdateChannel.entries,
-                    selected = state.appSettings.updateChannel,
-                    label = { it.displayName },
-                    onSelect = actions::updateUpdateChannel,
-                )
-            },
-        )
-        SettingsGroupDivider()
-        // 崩溃只本地：不上报远端
-        SettingsRow(
-            icon = Icons.Default.Info,
-            title = "崩溃只本地",
-            subtitle = if (state.appSettings.crashLogLocalOnly) "崩溃日志仅保存在本地" else "崩溃日志允许上报",
-            trailing = {
-                Switch(
-                    checked = state.appSettings.crashLogLocalOnly,
-                    onCheckedChange = actions::updateCrashLogLocalOnly,
-                )
-            },
-        )
-        SettingsGroupDivider()
         SettingsRow(
             icon = Icons.Default.Delete,
             title = "观看历史",

@@ -1,5 +1,6 @@
 package com.tvbox.app.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +67,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.tvbox.app.ui.components.MediaCard
 import com.tvbox.app.ui.components.rememberTvImageLoader
 import com.tvbox.app.data.PinyinInitialsMatcher
@@ -1455,6 +1459,31 @@ internal fun MobileSearchScreen(
         focusManager.clearFocus()
     }
 
+    // ── 手机「远程搜索投屏」：搜索结果右下角「投屏」入口，复用直播页那套 DLNA 发现/投屏。
+    // 打开对话框（发现设备）同时并行取该结果的可投屏地址（搜索自带则直接取，否则拉详情补）；
+    // 取到后点设备即投，取不到在对话框里给出明确提示。手机不持有本机播放器，onCastStopped 空实现。
+    val castContext = LocalContext.current
+    val castScope = rememberCoroutineScope()
+    var castMovie by remember { mutableStateOf<Movie?>(null) }
+    var castTargetUrl by remember { mutableStateOf<String?>(null) }
+    val castController = rememberCastController(
+        onNotice = { text -> Toast.makeText(castContext, text, Toast.LENGTH_SHORT).show() },
+        onCastStopped = { },
+    )
+    fun startCastForMovie(movie: Movie) {
+        castMovie = movie
+        castTargetUrl = null
+        castController.dialogVisible = true
+        castScope.launch {
+            val url = actions.ensureCastUrlForMovie(movie)
+            if (url == null) {
+                castController.error = "该结果暂无可投屏地址"
+                return@launch
+            }
+            castTargetUrl = url
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // 使用 LazyVerticalGrid 替代行分块，支持自适应列数、更好的视觉密度和更流畅的滚动
         val gridSpacing = 8.dp
@@ -1643,6 +1672,7 @@ internal fun MobileSearchScreen(
                                         movie = movie,
                                         showSourceBadge = state.searchSourceFilter.isEmpty(),
                                         onClick = { actions.openDetail(movie.id, movie.apiLineId) },
+                                        onCast = { startCastForMovie(movie) },
                                     )
                                 }
                             }
@@ -1658,6 +1688,14 @@ internal fun MobileSearchScreen(
             }
         }
     }
+
+    // 投屏设备发现对话框：内部已按 dialogVisible 自 gate，未打开时不渲染。
+    CastDeviceDialog(
+        controller = castController,
+        castUrl = { castTargetUrl },
+        castTitle = { castMovie?.name.orEmpty() },
+        onCastingStarted = { },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1703,6 +1741,7 @@ private fun SearchResultCardMobile(
     movie: Movie,
     onClick: () -> Unit,
     showSourceBadge: Boolean = true,
+    onCast: (() -> Unit)? = null,
 ) {
     // 复用 MediaCard 底座，统一圆角、间距、字号与触摸反馈
     var posterFailed by remember(movie.posterUrl) { mutableStateOf(false) }
@@ -1746,6 +1785,26 @@ private fun SearchResultCardMobile(
                         color = Color.Black,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            // 手机端「投屏到电视」入口：右下角小胶囊。点击被本 Surface 的 clickable 消费，
+            // 不会误触发卡片整体的 onClick（进详情）。
+            if (onCast != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clickable(role = Role.Button) { onCast() }
+                        .semantics { contentDescription = "投屏到电视" },
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color(0xE61E88E5),
+                ) {
+                    Text(
+                        "投屏",
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
                     )
                 }
             }

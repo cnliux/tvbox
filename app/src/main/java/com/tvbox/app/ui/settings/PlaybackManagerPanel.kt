@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,10 +26,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tvbox.app.domain.PLAYBACK_HEALTH_COOLDOWN_MS
+import com.tvbox.app.domain.PLAYBACK_HEALTH_SLOW_LATENCY_MS
 import com.tvbox.app.domain.PlaybackEvidence
 import com.tvbox.app.domain.PlaybackEvidenceEvent
 import com.tvbox.app.domain.PlaybackHealthBadge
 import com.tvbox.app.domain.PlaybackHealthMetrics
+import com.tvbox.app.domain.PlaybackHealthSnapshot
+import com.tvbox.app.domain.derivePlaybackHealthBadge
+import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.components.TvFocusableSurface
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
@@ -278,3 +285,138 @@ private fun EvidenceTimeline(rows: List<PlaybackEvidence>) {
 
 private fun formatEvidenceTime(atMs: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(atMs))
+
+/**
+ * 共享的播放管家设置卡片：统一 TV / 手机两端的展示，由外部传入聚合快照与证据列表。
+ *
+ * 包含：
+ *  - 四联指标（成功率 / 首帧 P50 / 卡顿率 / 最近成功）
+ *  - 聚合徽章（推荐/较慢/近期失败/未采样）+ 点击展开「为什么这样评」
+ *  - 证据时间轴（最多 6 条，点击展开）
+ *  - 底部统计摘要 +「清空线路统计」按钮（危险操作，需二次确认由调用方处理）
+ *
+ * 设计原则：纯展示组件，不持有业务逻辑；所有数据由 ViewModel 计算后传入，
+ * 避免在设置页重复计算或直接依赖 Repository。
+ */
+@Composable
+fun PlaybackManagerSettingsCard(
+    state: TvBoxUiState,
+    onClearPlaybackStats: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val nowMs = System.currentTimeMillis()
+    val healthSnapshot = state.playbackHealth
+    val metrics = healthSnapshot.metrics(nowMs)
+    val aggregateBadge = deriveAggregateBadge(healthSnapshot, nowMs)
+    val summaryText = healthSnapshot.qualitySummaryText()
+
+    // 聚合摘要文案（用于徽章展开）
+    val reasonText = buildString {
+        append("最近 30 天内共记录 ${healthSnapshot.entryCount} 条线路表现")
+        if (healthSnapshot.entryCount > 0) {
+            append("，成功 ${healthSnapshot.successCount}，失败 ${healthSnapshot.failureCount}，卡顿 ${healthSnapshot.slowBufferCount}")
+            val topEntry = healthSnapshot.entries.maxByOrNull { it.value.latestActivityAtMs }?.value
+            topEntry?.let { entry ->
+                append("；最近活跃线路（${entry.key}）成功率 ${(entry.successRate * 100).toInt()}%，")
+                if (entry.p50LatencyMs != null) append("首帧 P50 ${entry.p50LatencyMs} ms，")
+                append("卡顿率 ${(entry.stutterRate * 100).toInt()}%")
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        shape = RoundedCornerShape(TvDimens.CardRadius),
+        color = TvColors.SurfaceRaised,
+        border = BorderStroke(1.dp, TvColors.Border),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // 标题（徽章在下方单独一行，点击可展开「为什么这样评」）
+            Text(
+                text = "播放管家",
+                style = MaterialTheme.typography.titleMedium,
+                color = TvColors.TextPrimary,
+            )
+
+            // 统计摘要文案
+            Text(
+                text = summaryText,
+                style = MaterialTheme.typography.bodySmall,
+                color = TvColors.TextSecondary,
+            )
+
+            // 四联指标
+            MetricsGrid(metrics = metrics)
+
+            // 徽章展开：为什么这样评
+            var showReason by remember { mutableStateOf(false) }
+            BadgeChip(
+                badge = aggregateBadge,
+                onClick = { showReason = !showReason },
+            )
+            if (showReason) {
+                Text(
+                    text = "为什么这样评：$reasonText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvColors.TextSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TvColors.Surface, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                )
+            }
+
+            // 证据时间轴
+            val evidence = state.playbackEvidence
+            var showEvidence by remember { mutableStateOf(false) }
+            EvidenceToggle(
+                count = evidence.size,
+                expanded = showEvidence,
+                onClick = { showEvidence = !showEvidence },
+            )
+            if (showEvidence) {
+                EvidenceTimeline(rows = evidence.take(6))
+            }
+
+            // 清空统计按钮（危险操作，调用方负责二次确认）
+            TvSettingsRow(
+                icon = Icons.Default.Delete,
+                title = "清空线路统计",
+                subtitle = "清除自动换线健康度统计，不影响观看历史",
+                trailing = {
+                    TvFocusButton(text = "清空", onClick = onClearPlaybackStats)
+                },
+            )
+        }
+    }
+}
+
+/** 根据整条快照派生聚合徽章：只要有任何一条线路"近期失败"→近期失败；否则有"较慢"→较慢；否则有样本→推荐；否则未采样。 */
+fun deriveAggregateBadge(
+    snapshot: PlaybackHealthSnapshot,
+    nowMs: Long,
+    cooldownMs: Long = PLAYBACK_HEALTH_COOLDOWN_MS,
+    slowLatencyMs: Long = PLAYBACK_HEALTH_SLOW_LATENCY_MS,
+): PlaybackHealthBadge {
+    var hasSample = false
+    var hasSlower = false
+    for (entry in snapshot.entries.values) {
+        val badge = derivePlaybackHealthBadge(entry, nowMs, cooldownMs, slowLatencyMs)
+        when (badge) {
+            PlaybackHealthBadge.RecentFailure -> return PlaybackHealthBadge.RecentFailure
+            PlaybackHealthBadge.Slower -> hasSlower = true
+            PlaybackHealthBadge.Recommended -> hasSample = true
+            PlaybackHealthBadge.NoSample -> Unit
+        }
+    }
+    return when {
+        hasSlower -> PlaybackHealthBadge.Slower
+        hasSample -> PlaybackHealthBadge.Recommended
+        else -> PlaybackHealthBadge.NoSample
+    }
+}
