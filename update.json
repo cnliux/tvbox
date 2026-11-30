@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.66/20066",
-  "versionCode": 20066,
-  "versionName": "1.0.66",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.66/juhe-video-v1.0.66.apk",
-  "apkSha256": "49c5bc3967a4440f983145e5cb360897dc747d08be957337c21b9d6dd7f37d4d",
+   "createdBy": "1.0.67/20067",
+  "versionCode": 20067,
+  "versionName": "1.0.67",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.67/juhe-video-v1.0.67.apk",
+  "apkSha256": "dd90d0fbd2939c8a2e82c878f85d971955100ce995610041e588fa66942a141d",
   "apkSize": 27029808,
   "force": false,
   "changelog": [],
-  "release_highlights": ["更新策略文案不再宣称「SHA-256 强制校验」：安装包哈希仅作记录，坏包由系统安装器兜底暴露；这是 v1.0.63 起的权衡，本版把残留校验函数也彻底删除；", "手机设置「重置本组」现在与「N 项已偏离」完全对齐：不会再出现重置后仍显示偏离，也不会在历史与数据分组里静默清空少儿锁 PIN（确认弹窗会明确提示）；手势、UA、EPG、历史等分组的偏离计数补齐；", "手机搜索投屏不再傻等所有备用源：首个拿到可播地址即返回（总超时 8 秒），连续点不同结果不会再把 A 的地址投到 B；搜索历史保留天数改完即时生效，直播频道面板点遮罩与按返回键层级一致。"],
+  "release_highlights": ["手机搜索结果的「投屏」胶囊现在是独立可点击、可聚焦的无障碍按钮，TalkBack 能单独读到；点投屏后 500ms 内不会再误进影片详情；", "TV 设置里「遥控器快捷键 / 键位绑定 / 第三方代理 / 开源许可 / 隐私政策」弹窗关闭后，焦点会回到刚才的按钮，遥控器不再需要重新从上往下找；", "平台直播出现失败卡时，OK 键会优先给卡上的焦点按钮，不会被全局路由抢去打开节目列表；搜索「刚看过」加权只取最近 20 条历史。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.66/juhe-video-v1.0.66.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.66/juhe-video-v1.0.66.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.67/juhe-video-v1.0.67.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.67/juhe-video-v1.0.67.apk"
   ]
 }
