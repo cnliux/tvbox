@@ -125,6 +125,7 @@ import com.tvbox.app.domain.HealthPageMetrics
 import com.tvbox.app.domain.ParentalLock
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.dangerousActionConfirmation
+import com.tvbox.app.domain.effectiveKidsLockPinHash
 import com.tvbox.app.ui.components.AppHeader
 import com.tvbox.app.ui.components.CategoryPill
 import com.tvbox.app.ui.components.DoubanHotPosterCard
@@ -197,6 +198,13 @@ fun TvBoxApp(
             onInstallUpdate = onInstallUpdate,
             onSaveUpdateApk = onSaveUpdateApk,
         )
+        // 远程管理弹窗必须渲染在 TvBoxApp 根层：TV 首页的数字 0 快捷键会直接
+        // openRemoteManageDialog()（HomeScreen 的 shortcutMap），若只在设置页渲染，
+        // 首页按 0 后无任何可见反馈、HTTP 服务却在后台静默启动，直到用户进入设置
+        // 页才看到弹窗（PD-6）。放在根层后任何页面按 0 都立即出现弹窗。
+        if (state.remoteManageDialogVisible) {
+            RemoteManageDialog(state = state, actions = actions)
+        }
         UpdateDownloadCard(
             state = state,
             onRetry = onStartUpdateDownload,
@@ -799,12 +807,13 @@ private fun HomeScreen(
         }
         pinGate?.let { gate ->
             PinPadDialog(
-                mode = if (ParentalLock.isConfigured(state.appSettings.parentalLockPin)) {
+                // PF-5：门禁统一读 kidsLockPinHash（旧 parentalLockPin 经迁移/回退等效可读）。
+                mode = if (ParentalLock.isConfigured(state.appSettings.effectiveKidsLockPinHash())) {
                     PinPadMode.Verify
                 } else {
                     PinPadMode.Setup
                 },
-                storedHash = state.appSettings.parentalLockPin,
+                storedHash = state.appSettings.effectiveKidsLockPinHash(),
                 onVerified = {
                     pinGate = null
                     when (gate) {
@@ -813,7 +822,8 @@ private fun HomeScreen(
                     }
                 },
                 onPinHashSaved = { hash ->
-                    actions.updateAppSettings { s -> s.copy(parentalLockPin = hash) }
+                    // PF-5：PIN 一律写唯一字段 kidsLockPinHash，并清空旧字段防止回退复活。
+                    actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "") }
                     pinGate = null
                     pinGateJustClosed = true
                 },
@@ -1041,10 +1051,7 @@ private fun SettingsScreen(
         return
     }
     SettingsTvSplitScreen(state = state, actions = actions)
-    // 远程管理弹窗
-    if (state.remoteManageDialogVisible) {
-        RemoteManageDialog(state = state, actions = actions)
-    }
+    // 远程管理弹窗已提升到 TvBoxApp 根层统一渲染（PD-6），此处不再重复。
 }
 
 @Composable

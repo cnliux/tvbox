@@ -859,6 +859,16 @@ func (p *flvProxy) streamLoop() {
 	fastReconnectStreak := 0
 	// 计划内预建的第二条连接：一旦就绪，下一段直接消费它，不再经过解析/握手。
 	var preparedNext *preparedStream
+	// 退出兜底：preparedNext 已被 take()，20s hold timeout 不会再关它；
+	// 若播放器断开导致循环条件退出（p.ctx 仍存活、代理等待重连）或任何
+	// return 路径没来得及消费，这条已握手的上游 CDN 连接就会一直泄漏。
+	// 交接进 pullSegment 后所有权即移交（局部先置 nil），那里的 defer close
+	// 负责关闭；close 本身幂等（closeOnce），双保险无副作用。
+	defer func() {
+		if preparedNext != nil {
+			preparedNext.close()
+		}
+	}()
 	for p.hasClient() && p.ctx.Err() == nil {
 		var candidate LiveStreamCandidate
 		var headers map[string]string

@@ -58,6 +58,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.net.URI
+import com.tvbox.app.util.TLog
 
 interface AppUpdateRepository {
     suspend fun checkForUpdate(currentVersionCode: Long, updateChannel: com.tvbox.app.domain.UpdateChannel = com.tvbox.app.domain.UpdateChannel.Stable): AppUpdate?
@@ -119,12 +120,16 @@ class DefaultAppUpdateRepository(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+    // PF-4：OTA 链路禁自动重定向，逐跳交给共享的 RedirectTrackingInterceptor 跟进，
+    // 再挂 OtaCleartextRedirectGuard 拒绝 https→http 降级跳转（本机回环调试除外）。
     private val client = HttpClients.default.newBuilder()
-        .followRedirects(true)
+        .followRedirects(false)
+        .addInterceptor(OtaCleartextRedirectGuard)
         .build()
     // 探活专用客户端：短超时，避免对更新检查/下载路径造成长时间阻塞。
     private val probeClient = HttpClients.default.newBuilder()
-        .followRedirects(true)
+        .followRedirects(false)
+        .addInterceptor(OtaCleartextRedirectGuard)
         .connectTimeout(CDN_PROBE_CONNECT_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
         .readTimeout(CDN_PROBE_READ_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
         // callTimeout 兜底：整体 withTimeout(4s) 超时后，阻塞中的 execute() 由 OkHttp 自身
@@ -209,7 +214,7 @@ class DefaultAppUpdateRepository(
                         installedChannel = installedChannel,
                     )
                     if (blockReason != null) {
-                        android.util.Log.i("TVBoxUpdate", "更新清单被策略拦截：${logSafeText(blockReason)}")
+                        TLog.i("TVBoxUpdate") { "更新清单被策略拦截：${logSafeText(blockReason)}" }
                         return@withContext null
                     }
                 }
@@ -217,13 +222,13 @@ class DefaultAppUpdateRepository(
             } catch (e: TimeoutCancellationException) {
                 lastError = e
                 recordCdnFailure(candidate.id)
-                android.util.Log.w("TVBoxUpdate", "更新清单源[${candidate.label}]超时，尝试下一个: ${logSafeText(e.message)}")
+                TLog.w("TVBoxUpdate") { "更新清单源[${candidate.label}]超时，尝试下一个: ${logSafeText(e.message)}" }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 lastError = e
                 recordCdnFailure(candidate.id)
-                android.util.Log.w("TVBoxUpdate", "更新清单源[${candidate.label}]失败，尝试下一个: ${logSafeText(e.message)}")
+                TLog.w("TVBoxUpdate") { "更新清单源[${candidate.label}]失败，尝试下一个: ${logSafeText(e.message)}" }
             }
         }
         throw IOException("更新检查失败，已尝试 ${candidates.size} 个 CDN：${lastError?.message}")
@@ -321,10 +326,9 @@ class DefaultAppUpdateRepository(
             } catch (error: Throwable) {
                 recordCdnFailure(candidate.id)
                 attempts += OtaCdnAttempt(candidate.label, error.message)
-                android.util.Log.w(
-                    "TVBoxUpdate",
-                    "CDN[${candidate.label}]下载失败: ${logSafeText(error.message)} (${error::class.simpleName})",
-                )
+                TLog.w("TVBoxUpdate") {
+                    "CDN[${candidate.label}]下载失败: ${logSafeText(error.message)} (${error::class.simpleName})"
+                }
                 if (classifyOtaDownloadFailure(error) == OtaCdnFailureKind.Fatal) throw error
                 if (index == candidates.lastIndex) {
                     if (attempts.size > 1) throw IOException(summarizeOtaCdnFailures(attempts), error)
@@ -383,7 +387,7 @@ class DefaultAppUpdateRepository(
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationUri(Uri.fromFile(target)))
         } catch (error: Exception) {
-            android.util.Log.w("TVBoxUpdate", "System downloader unavailable; using app download: ${logSafeText(error.message)} (${error::class.simpleName})")
+            TLog.w("TVBoxUpdate") { "System downloader unavailable; using app download: ${logSafeText(error.message)} (${error::class.simpleName})" }
             0L
         }
         PendingSystemDownload(
@@ -430,7 +434,7 @@ class DefaultAppUpdateRepository(
                         total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)).takeIf { it > 0 } ?: total
                     }
                 } catch (error: Exception) {
-                    android.util.Log.w("TVBoxUpdate", "Cannot observe system download; switching to app download: ${logSafeText(error.message)} (${error::class.simpleName})")
+                    TLog.w("TVBoxUpdate") { "Cannot observe system download; switching to app download: ${logSafeText(error.message)} (${error::class.simpleName})" }
                     // Separate paths prevent an old system job from writing into the fallback file.
                     currentTask = currentTask.copy(id = 0, appDownloader = true, filePath = "${currentTask.filePath}.fallback.apk")
                     downloadMutex.withLock { saveTask(currentTask) }
@@ -469,7 +473,7 @@ class DefaultAppUpdateRepository(
             // DownloadManager / foreground service outlives this UI observer.
             throw cancelled
         } catch (error: Throwable) {
-            android.util.Log.w("TVBoxUpdate", "Update download failed: ${logSafeText(error.message)} (${error::class.simpleName})")
+            TLog.w("TVBoxUpdate") { "Update download failed: ${logSafeText(error.message)} (${error::class.simpleName})" }
             downloadMutex.withLock {
                 // 必须在 IO 上下文中同步清掉失败任务，避免重进时误复用半成品（此处非主线程）。
                 if (readTask()?.filePath == currentTask.filePath) downloadPrefs.edit().remove("task").commit()
@@ -482,17 +486,23 @@ class DefaultAppUpdateRepository(
 
     private suspend fun downloadInApp(task: PendingSystemDownload, onProgress: (Int) -> Unit): File {
         val apk = File(task.filePath)
-        // v1.0.63：不做阻断校验，已落盘的完整包直接复用。
+        // v1.0.63：不做 SHA-256 阻断校验，已落盘的包默认直接复用；
+        // PF-8：但清单声明了大小时必须核对实际字节数，尺寸不符是残包，删除后走重下。
         if (apk.isFile) {
-            onProgress(100)
-            return apk
+            if (task.manifest.apkSize > 0L && apk.length() != task.manifest.apkSize) {
+                TLog.w("TVBoxUpdate") { "已存在安装包大小与清单不符（${apk.length()} != ${task.manifest.apkSize}），删除重下" }
+                runCatching { apk.delete() }
+            } else {
+                onProgress(100)
+                return apk
+            }
         }
         try {
             // T1-10：带上清单 ETag，服务侧据此做断点续传门禁（ETag 不一致时弃 .part 从头下）。
             UpdateDownloadService.start(appContext, task.downloadUrl, task.filePath,
                 task.manifest.apkSize, task.manifest.apkSha256, task.manifest.apkEtag)
         } catch (error: Exception) {
-            android.util.Log.w("TVBoxUpdate", "Unable to start app download service: ${logSafeText(error.message)}")
+            TLog.w("TVBoxUpdate") { "Unable to start app download service: ${logSafeText(error.message)}" }
             throw IOException("无法启动应用下载服务，请返回应用后重试", error)
         }
         var lastProgress = Int.MIN_VALUE
@@ -792,6 +802,28 @@ internal fun isSecureOtaUrl(url: String): Boolean {
 
 private fun requireSecureOtaUrl(url: String, label: String) {
     if (!isSecureOtaUrl(url)) throw IOException("$label 必须使用 HTTPS 地址（仅本机回环允许 HTTP）")
+}
+
+/**
+ * PF-4：OTA 逐跳明文降级守卫。
+ *
+ * OTA client 派生自 HttpClients.default，链路里的 RedirectTrackingInterceptor 已用
+ * `request.url.resolve(location)` 处理过协议相对地址并逐跳调用 chain.proceed；本拦截器
+ * 追加在它之后，因此能看到「每一跳」的最终请求。OTA 首跳地址在发起前已由
+ * [requireSecureOtaUrl] 强制 https（仅本机回环允许 http），所以这里一旦看到非回环
+ * http 请求，只可能是 https→http 的降级跳转——直接抛错拒绝，防中间人借 302 把
+ * 安装包请求引到明文通道替换 APK。
+ */
+internal object OtaCleartextRedirectGuard : okhttp3.Interceptor {
+    override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+        val request = chain.request()
+        if (request.url.scheme.equals("http", ignoreCase = true) &&
+            !isSecureOtaUrl(request.url.toString())
+        ) {
+            throw IOException("更新通道拒绝降级到明文 HTTP 的重定向：${request.url.host}")
+        }
+        return chain.proceed(request)
+    }
 }
 
 internal fun parseAppUpdateManifest(

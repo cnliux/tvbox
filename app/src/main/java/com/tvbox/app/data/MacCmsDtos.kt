@@ -70,8 +70,10 @@ data class CategoryDto(
 
 @Serializable
 data class VodDto(
+    // PE-13：vod_id 用 Long——部分源的 id 超过 int32，Int 反序列化溢出会让
+    // 整包 decodeFromString 抛错、拖挂整个源；单条超界在映射时单独跳过。
     @SerialName("vod_id")
-    val vodId: Int = 0,
+    val vodId: Long = 0L,
     @SerialName("type_id")
     val typeId: Int = 0,
     @SerialName("type_name")
@@ -110,7 +112,10 @@ data class VodDto(
     val vodPlayUrl: String = "",
 ) {
     fun toDomainOrNull(apiLine: ApiLine): Movie? {
-        if (vodId <= 0 || vodName.isBlank()) return null
+        if (vodId <= 0L || vodName.isBlank()) return null
+        // 域模型 id 仍是 Int（UI/历史/详情接口全链路按 Int 索引）：超出 int32 的条目
+        // 无法安全回查，单独跳过该条，而不是让整包解析失败（PE-13）。
+        if (vodId > Int.MAX_VALUE.toLong()) return null
         if (
             isBlockedContent(
                 vodName,
@@ -126,7 +131,7 @@ data class VodDto(
             return null
         }
         return Movie(
-            id = vodId,
+            id = vodId.toInt(),
             apiLineId = apiLine.id,
             apiLineName = apiLine.name,
             name = cleanHtml(vodName),

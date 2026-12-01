@@ -56,6 +56,23 @@ class CrashLogRedactorTest {
     }
 
     @Test
+    fun `PF-10 与 CrashHandler 对齐的键名同样被遮盖`() {
+        val raw = "GET https://idp.example.com/cb?password=hunter2&passwd=p2&pwd=p3&id_token=eyJabc" +
+            "&refresh_token=r3fresh&api_key=AKxyz&apikey=AK2&client_secret=cs1&x-amz-signature=sig1"
+        val out = CrashLogRedactor.redact(raw)
+        listOf(
+            "hunter2", "p2", "p3", "eyJabc", "r3fresh", "AKxyz", "AK2", "cs1", "sig1",
+        ).forEach { secret ->
+            assertFalse("泄漏未脱敏的取值：$secret", out.contains(secret))
+        }
+        // 键名保留、值被遮盖，host/path 不受影响。
+        assertTrue(out.contains("password=***"))
+        assertTrue(out.contains("pwd=***"))
+        assertTrue(out.contains("id_token=***"))
+        assertTrue(out.contains("idp.example.com/cb"))
+    }
+
+    @Test
     fun idempotentAndSafeOnEmptyInput() {
         val once = CrashLogRedactor.redact("?token=abc&key=def")
         assertEquals(once, CrashLogRedactor.redact(once))

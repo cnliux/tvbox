@@ -22,7 +22,9 @@ import kotlinx.serialization.json.Json
  */
 class SearchHistoryStore internal constructor(
     private val prefs: android.content.SharedPreferences,
-    private var ttlDays: Int = DEFAULT_TTL_DAYS,
+    // PE-10：ttlDays 由 ViewModel 线程写入（setTtlDays）、IO 线程读取（load/clearExpired），
+    // 无同步保护，加 @Volatile 保证跨线程可见性。
+    @Volatile private var ttlDays: Int = DEFAULT_TTL_DAYS,
 ) {
     /**
      * 公开构造器：从 Android Context 创建，使用默认 TTL（30天）。
@@ -140,7 +142,9 @@ class SearchHistoryStore internal constructor(
     /**
      * S1-06：访客模式标志；由 TvBoxViewModel 在切换到访客模式时设置。
      * 默认 false，重启 App 后重置为 false。
+     * PE-10：ViewModel 线程写、IO 线程读（add），@Volatile 保证可见性。
      */
+    @Volatile
     var isVisitorMode: Boolean = false
 }
 

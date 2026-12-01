@@ -171,6 +171,12 @@ internal class PlayerChromeState(
 
     fun hide() {
         visible = false
+        // 控制栏隐藏时 PlayerChromeTv（含顶层 remember 的 trigger requester）整体退出
+        // 组合，panelTriggerFocus 引用的焦点节点随之销毁；残留引用会让下次显示时
+        // hasTriggerFocus 恒为 true——playFocus（播放键自动抢焦）被抑制，restore 副作用
+        // 拿到悬垂 requester 静默失败，控制栏可见却没有任何焦点（PA-2）。这里清空触发
+        // 引用，控制栏重现时回到「播放键自动抢焦」的默认行为。
+        panelTriggerFocus = null
         restoreFocus()
     }
 
@@ -1248,11 +1254,33 @@ private fun PlayerChromePanel(
     }
     val pickerFocus = remember(focusSignature) { List(labels.size) { FocusRequester() } }
     val grid = rememberLazyGridState()
+    // PA-4：线路面板按实测延迟重排会让 focusSignature 变化，但这不代表用户换了选中项。
+    // 若每次重排都重新锚定到 selected，会把焦点从用户正在浏览的条目上抢走。
+    // 记录锚定时的 panel/selected：仅首次组合或 selected 真正变化时重新锚定；
+    // 重排导致面板失焦（焦点节点被销毁）时，把焦点交回原 focusedIndex。
+    var anchoredPanel by remember { mutableStateOf<PlayerPanel?>(null) }
+    var anchoredSelected by remember { mutableIntStateOf(-1) }
+    var focusedIndex by remember { mutableIntStateOf(-1) }
+    var panelHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(focusSignature, labels.size) {
-        grid.scrollToItem(selected.coerceIn(0, labels.lastIndex.coerceAtLeast(0)))
-        runCatching { pickerFocus.getOrNull(selected)?.requestFocus() }
+        val firstAnchor = anchoredPanel != panel || anchoredSelected != selected
+        anchoredPanel = panel
+        anchoredSelected = selected
+        val target = when {
+            firstAnchor -> selected
+            !panelHasFocus && focusedIndex in labels.indices -> focusedIndex
+            else -> return@LaunchedEffect
+        }
+        if (firstAnchor) focusedIndex = target
+        grid.scrollToItem(target.coerceIn(0, labels.lastIndex.coerceAtLeast(0)))
+        // PA-5：重排后 pickerFocus 整体重建，requestFocus 可能早于新节点挂载而静默失败，
+        // 与控制栏回焦（上方 restore 副作用）同款逐帧重试。
+        for (attempt in 0..3) {
+            if (runCatching { pickerFocus.getOrNull(target)?.requestFocus() == true }.getOrDefault(false)) break
+            withFrameNanos { }
+        }
     }
-    Surface(modifier.fillMaxHeight(0.6f),
+    Surface(modifier.fillMaxHeight(0.6f).onFocusChanged { panelHasFocus = it.hasFocus },
         color = Color(0xFA202020), contentColor = Color.White, shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1310,7 +1338,8 @@ private fun PlayerChromePanel(
                                     ?.let { actions.onSelectSubtitleTrack(it.id) }
                             }
                             state.closePanel()
-                        }, Modifier.focusRequester(pickerFocus[index]), enabled)
+                        }, Modifier.focusRequester(pickerFocus[index])
+                            .onFocusChanged { if (it.hasFocus) focusedIndex = index }, enabled)
                     }
                 }
             }

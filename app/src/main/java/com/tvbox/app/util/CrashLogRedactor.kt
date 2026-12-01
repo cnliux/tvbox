@@ -8,8 +8,13 @@ package com.tvbox.app.util
  * 保留 scheme/host/path 供排障，不保留任何查询参数值。
  */
 object CrashLogRedactor {
+    // PF-10：键名白名单与 CrashHandler 内置脱敏规则对齐（补齐 password/passwd/pwd、
+    // refresh_token/id_token、api_key/apikey/client_secret、x-amz/x-goog-signature），
+    // 并保留本器独有的 wssecret/wstime/expire/expires/authorization/key。
     private val SECRET_QUERY = Regex(
-        "([?&](?:token|key|sign|signature|secret|wssecret|wstime|session|cookie|expire|expires|auth|authorization|access[_-]?token)=)[^&#\\s]+",
+        "([?&](?:token|key|sign|signature|secret|wssecret|wstime|session|cookie|expire|expires|" +
+            "auth|authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|" +
+            "client[_-]?secret|password|passwd|pwd|x-amz-signature|x-goog-signature)=)[^&#\\s]+",
         RegexOption.IGNORE_CASE,
     )
     private val BEARER = Regex("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{8,}")

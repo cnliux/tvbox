@@ -49,7 +49,6 @@ import com.tvbox.app.data.SharedPlaybackHealthRepository
 import com.tvbox.app.data.SharedPlatformLiveFavoritesRepository
 import com.tvbox.app.data.SharedLiveFavoritesRepository
 import com.tvbox.app.data.SharedSearchHotWordCache
-import com.tvbox.app.util.logSafeText
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.LanResolverGuard
 import com.tvbox.app.domain.LegalTerms
@@ -62,7 +61,6 @@ import com.tvbox.app.ui.TvBoxApp
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.theme.TVBoxTheme
 import java.io.File
-import java.io.IOException
 
 class MainActivity : ComponentActivity() {
     private val viewModel: TvBoxViewModel by viewModels {
@@ -390,55 +388,14 @@ class MainActivity : ComponentActivity() {
         }
         pendingInstallPermissionAction = null
         permissionSettingsOpen = false
-        // 安装前校验签名证书，防止装上异源安装包（v1.0.63：不再做 SHA-256 阻断校验）。
+        // 安装前不做任何阻断校验（SHA-256 已于 v1.0.63 移除，签名比对一并去除）：
+        // 直接拉起系统安装器，签名不兼容由系统自行拒绝。
         lifecycleScope.launch {
-            try {
-                if (!apkSignatureMatchesInstalled(apkFile)) {
-                    throw IOException("安装包签名与当前应用不一致，已拒绝安装")
-                }
-            } catch (error: IOException) {
-                pendingInstallPermissionAction = null
-                viewModel.reportUpdateInstallFailure(
-                    apkFile.absolutePath,
-                    "安装包安装校验失败：${logSafeText(error.message)}",
-                    fileMissing = true,
-                )
-                return@launch
-            }
             // 安装前导出设置（updateExportBeforeInstall=true）：导出失败也继续安装，仅记录明确状态。
             val exportStatus = appUpdateRepository.exportSettingsBeforeInstall()
             CrashHandler.recordOperation("ota.preinstall_export", exportStatus.take(120))
             openSystemInstaller(apkFile)
         }
-    }
-
-    /**
-     * 比对 APK 与当前安装包的签名证书集合；API 28+ 使用 signingInfo，低版本回退到 signatures。
-     * 任一集合为空或不一致都拒绝安装，避免仅靠系统覆盖安装隐式校验。
-     */
-    @Suppress("DEPRECATION")
-    private fun apkSignatureMatchesInstalled(apkFile: File): Boolean {
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
-        } else {
-            PackageManager.GET_SIGNATURES
-        }
-        val installed = runCatching { packageManager.getPackageInfo(packageName, flags) }.getOrNull()
-            ?: return false
-        val candidate = runCatching {
-            packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
-        }.getOrNull() ?: return false
-        val installedCerts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            installed.signingInfo?.apkContentsSigners?.map { it.toCharsString() }.orEmpty()
-        } else {
-            installed.signatures?.map { it.toCharsString() }.orEmpty()
-        }
-        val candidateCerts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            candidate.signingInfo?.apkContentsSigners?.map { it.toCharsString() }.orEmpty()
-        } else {
-            candidate.signatures?.map { it.toCharsString() }.orEmpty()
-        }
-        return installedCerts.isNotEmpty() && installedCerts == candidateCerts
     }
 
     @Suppress("DEPRECATION")

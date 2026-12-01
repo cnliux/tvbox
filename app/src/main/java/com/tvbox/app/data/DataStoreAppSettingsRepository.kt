@@ -1,7 +1,6 @@
 package com.tvbox.app.data
 
 import android.content.Context
-import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
@@ -17,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import com.tvbox.app.util.TLog
 
 /**
  * T6-42 人因合规设置的偏好键。命名沿用 [SettingsStorageKeys] 的 snake_case 约定；
@@ -267,13 +267,13 @@ internal class DataStoreAppSettingsRepository(
                     decodeLegacySpeedLatencies(
                         preferences.rawSpeedLatencies(),
                         json,
-                    ) { message, error -> Log.w(TAG, message, error) }
+                    ) { message, error -> TLog.w(TAG, error) { message } }
                 } else if (migrationMarker.isMigrated()) {
                     // 已完成迁移就不再从旧偏好补测速结果。
                     emptyMap()
                 } else {
                     decodeLegacySpeedLatencies(legacySpeedLatenciesRaw(), json) { message, error ->
-                        Log.w(TAG, message, error)
+                        TLog.w(TAG, error) { message }
                     }
                 }
             }
@@ -283,7 +283,7 @@ internal class DataStoreAppSettingsRepository(
     override suspend fun saveSpeedLatencies(latencies: Map<String, Long?>) = withContext(Dispatchers.IO) {
         writeMutex.withLock {
             if (ensureMigratedLocked() == null) {
-                Log.w(TAG, "设置存储尚未完成迁移，跳过本轮测速结果写入")
+                TLog.w(TAG) { "设置存储尚未完成迁移，跳过本轮测速结果写入" }
                 return@withLock
             }
             dataStore.updateData { current ->
@@ -302,7 +302,7 @@ internal class DataStoreAppSettingsRepository(
         val current = runCatching { dataStore.data.first() }
             .onFailure { error ->
                 if (error is CancellationException) throw error
-                Log.e(TAG, "读取设置存储失败", error)
+                TLog.e(TAG, error) { "读取设置存储失败" }
             }
             .getOrNull()
             ?: return null
@@ -312,14 +312,14 @@ internal class DataStoreAppSettingsRepository(
             // 兼容已迁移但尚无外部标记的旧安装：只补写标记，不触碰旧数据。
             if (!migrationMarker.isMigrated()) {
                 runCatching { migrationMarker.markMigrated() }
-                    .onFailure { error -> Log.e(TAG, "补写迁移完成标记失败", error) }
+                    .onFailure { error -> TLog.e(TAG, error) { "补写迁移完成标记失败" } }
             }
             return current
         }
 
         if (migrationMarker.isMigrated()) {
             // DataStore 被重置/损坏：标记阻止旧设置重放，按当前内容重建 schema 后直接返回。
-            Log.w(TAG, "设置存储缺少 schemaVersion，但迁移标记已存在，跳过旧设置回放")
+            TLog.w(TAG) { "设置存储缺少 schemaVersion，但迁移标记已存在，跳过旧设置回放" }
             return runCatching {
                 dataStore.updateData { stored ->
                     stored.toMutablePreferences().apply {
@@ -331,18 +331,18 @@ internal class DataStoreAppSettingsRepository(
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                Log.e(TAG, "重建设置 schema 失败", error)
+                TLog.e(TAG, error) { "重建设置 schema 失败" }
             }.getOrNull()
         }
 
         val snapshot = runCatching { legacySource.read() }
             .onFailure { error ->
                 if (error is CancellationException) throw error
-                Log.e(TAG, "读取旧设置失败，保留原数据并等待下次重试", error)
+                TLog.e(TAG, error) { "读取旧设置失败，保留原数据并等待下次重试" }
             }
             .getOrNull()
             ?: return null
-        val settings = readLegacySettings(snapshot, json) { message, error -> Log.w(TAG, message, error) }
+        val settings = readLegacySettings(snapshot, json) { message, error -> TLog.w(TAG, error) { message } }
 
         val migrated = runCatching {
             dataStore.updateData { stored ->
@@ -358,19 +358,19 @@ internal class DataStoreAppSettingsRepository(
             }
         }.onFailure { error ->
             if (error is CancellationException) throw error
-            Log.e(TAG, "设置迁移写入失败，未写入 schemaVersion，将保留旧数据重试", error)
+            TLog.e(TAG, error) { "设置迁移写入失败，未写入 schemaVersion，将保留旧数据重试" }
         }.getOrNull() ?: return null
 
         // 标记必须在成功写入之后才落盘；失败保留未标记状态，下次读取可补写重试。
         runCatching { migrationMarker.markMigrated() }
-            .onFailure { error -> Log.e(TAG, "写入迁移完成标记失败，下次读取将补写", error) }
+            .onFailure { error -> TLog.e(TAG, error) { "写入迁移完成标记失败，下次读取将补写" } }
         return migrated
     }
 
     private fun parseSettings(preferences: Preferences): AppSettings {
         val values = preferences.toSettingsValues()
         return readLegacySettings(LegacySettingsSnapshot(values), json) { message, error ->
-            Log.w(TAG, message, error)
+            TLog.w(TAG, error) { message }
         }.withHumanFactorsFrom(values)
     }
 
@@ -379,9 +379,9 @@ internal class DataStoreAppSettingsRepository(
         runCatching { legacySource.read() }
             .onFailure { error ->
                 if (error is CancellationException) throw error
-                Log.e(TAG, "迁移未完成且旧设置不可读，回退默认设置", error)
+                TLog.e(TAG, error) { "迁移未完成且旧设置不可读，回退默认设置" }
             }
-            .map { snapshot -> readLegacySettings(snapshot, json) { message, error -> Log.w(TAG, message, error) } }
+            .map { snapshot -> readLegacySettings(snapshot, json) { message, error -> TLog.w(TAG, error) { message } } }
             .getOrDefault(AppSettings())
 
     private suspend fun legacySpeedLatenciesRaw(): String? =

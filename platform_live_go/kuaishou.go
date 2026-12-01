@@ -40,6 +40,18 @@ var (
 	kuaishouRoomIDPattern      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 
+// 分类树请求预算：原实现 8 个父分类各翻最多 100 页、串行无退避，首开最坏
+// 上百请求，易触发快手风控。收敛为两级预算：
+//   - kuaishouCategoryMaxPagesPerParent=20：每页 30 个子分类，20 页=600 个，
+//     远超快手单父分类实际子分类规模（数十个），正常分类仍在末页提前 break；
+//   - kuaishouCategoryTotalRequestBudget=100：8×20=160 仍可能偏高，全局封顶
+//     100 次保证一次建树的请求量落在风控阈值内；超预算即停，返回已收集结果
+//     （父分类列表是静态表，不耗请求，仍全部登记，UI 结构不受影响）。
+const (
+	kuaishouCategoryMaxPagesPerParent  = 20
+	kuaishouCategoryTotalRequestBudget = 100
+)
+
 // kuaishouQualityKey 画质分组键：level（py 的 inherited_sort）+ 清晰度名。
 type kuaishouQualityKey struct {
 	level int64
@@ -182,11 +194,22 @@ func (r *kuaishouResolver) getJSON(rawURL string, params url.Values, referer str
 func (r *kuaishouResolver) GetCategoryTree() ([]LiveParentCategory, []LiveCategory, error) {
 	var parents []LiveParentCategory
 	var categories []LiveCategory
+	requests := 0
+	budgetExhausted := false
 	for _, parent := range kuaishouParentCategories {
 		parentID := parent[0]
 		parentName := parent[1]
 		parents = append(parents, LiveParentCategory{ID: parentID, Name: parentName})
-		for page := int64(1); page <= 100; page++ {
+		if budgetExhausted {
+			// 父分类来自静态表、不耗请求：照常登记保持 UI 结构，只跳过翻页拉取。
+			continue
+		}
+		for page := int64(1); page <= kuaishouCategoryMaxPagesPerParent; page++ {
+			if requests >= kuaishouCategoryTotalRequestBudget {
+				budgetExhausted = true
+				break
+			}
+			requests++
 			parameters := url.Values{}
 			parameters.Set("type", parentID)
 			parameters.Set("page", strconv.FormatInt(page, 10))

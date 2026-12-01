@@ -226,7 +226,9 @@ class DefaultMovieRepository(
                             // 不能误吞（否则会影响外层 withTimeoutOrNull 的取消状态）。
                             try {
                                 if (line.id == apiLineId) {
-                                    loadPrimaryDetail(line.id, movieId) ?: findSameMovie(line, movieName)
+                                    // PE-5：探测的单源预算同样下沉到每个镜像尝试，慢主镜像不再独占。
+                                    loadPrimaryDetail(line.id, movieId, budgetMs = DETAIL_SOURCE_TIMEOUT_MS)
+                                        ?: findSameMovie(line, movieName)
                                 } else {
                                     findSameMovie(line, movieName)
                                 }
@@ -286,16 +288,27 @@ class DefaultMovieRepository(
                 val startedAtMs = nowMs()
                 try {
                     withContext(Dispatchers.IO) {
-                        loadMovies(line = line, page = requestedPage, keyword = keyword).movies
+                        // PE-5：搜索的单源预算（fan-out 外层 withTimeoutOrNull）下沉到
+                        // withFallback 的每个 baseUrl 尝试，首镜像挂起不再独占整个预算。
+                        loadMovies(
+                            line = line,
+                            page = requestedPage,
+                            keyword = keyword,
+                            budgetMs = sourceTimeoutMs,
+                        ).movies
                     }.also { sourceHealth.recordSuccess(line.id, nowMs() - startedAtMs) }
                 } catch (error: CancellationException) {
                     // 页面退出 / 发起新搜索导致的取消必须原样上抛，不能被当成源失败。
                     throw error
                 } catch (error: Throwable) {
-                    // 搜索失败只记日志、不计入冷却：避免把慢/临时抖动的源从后续搜索里踢掉，
-                    // 这正是“多个源只搜到 1~2 个”的根因之一（尾源被权重超时踢出后又进冷却）。
+                    // 搜索失败不计入冷却：避免把慢/临时抖动的源从后续搜索里踢掉，
+                    // 这正是「多个源只搜到 1~2 个」的根因之一（尾源被权重超时踢出后又进冷却）。
                     Log.w(TAG, "search source failed: lineId=${line.id}, type=${error::class.simpleName}")
-                    emptyList<Movie>()
+                    // PE-8：不再吞成 emptyList——那会让 FanOut 把失败源记成「成功且 0 结果」，
+                    // value=null 的失败语义被抹掉（日志 ok=true、isSuccess 误报）。上抛交给
+                    // FanOut 计失败；非 Exception 的 Throwable 包装后上抛，维持失败隔离，
+                    // 不让 Error 冒泡击穿整条 fan-out 流。
+                    throw error as? Exception ?: IOException("搜索源失败：${error::class.simpleName}", error)
                 }
             }
         }
@@ -354,8 +367,20 @@ class DefaultMovieRepository(
     }
 
     override fun getDetailProgressively(apiLineId: String, id: Int): Flow<MovieDetailUpdate> = channelFlow {
-        val primary = withContext(Dispatchers.IO) {
-            loadPrimaryDetail(apiLineId = apiLineId, id = id)
+        // 主源失败有两种形态：返回 null（请求成功但查无此片/被内容过滤）与抛异常
+        // （无源、全部 baseUrl 不可达等网络型失败——withFallback 会抛 lastError，
+        // requireLine 无源时抛 IOException）。异常若不在此捕获，channelFlow 直接以
+        // 异常终止，下方降级 error 信号永远发不出（PE-2）：UI 走不到统一「获取失败」
+        // 文案，只能靠 ViewModel 的 runCatching 兜底，与 searchProgressively 的
+        // 无源兜底（吞异常返回空流）语义不一致。取消必须重抛。
+        val primary = try {
+            withContext(Dispatchers.IO) {
+                loadPrimaryDetail(apiLineId = apiLineId, id = id)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            null
         }
         if (primary == null) {
             // 主源失败：不再静默结束（否则 UI 永久 loading），发一个降级 error 信号，
@@ -478,16 +503,53 @@ class DefaultMovieRepository(
 
     private suspend fun <T> withFallback(
         line: ApiLine,
+        /**
+         * PE-5：调用方的单次超时预算。>0 时下沉到每个 baseUrl 的尝试上
+         * （按镜像数均分、带下限），首镜像挂起不再吃光整个遍历的预算；
+         * 0 表示不加内层超时，维持既有行为（列表/分类等无调用方预算的路径）。
+         */
+        budgetMs: Long = 0L,
         block: suspend (MacCmsApi) -> T,
     ): T {
         var lastError: Throwable? = null
-        for (baseUrl in line.baseUrls) {
-            try {
-                return block(apiFactory(baseUrl))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                lastError = error
+        val mirrors = line.baseUrls
+        val perAttemptMs = if (budgetMs > 0L && mirrors.size > 1) {
+            (budgetMs / mirrors.size).coerceAtLeast(MIN_MIRROR_ATTEMPT_MS)
+        } else {
+            budgetMs
+        }
+        for (baseUrl in mirrors) {
+            // PE-5：用 withTimeoutOrNull + 结果包装实现「每镜像独立超时」，而不是
+            // withTimeout 抛 TimeoutCancellationException——TCE 属于 CancellationException，
+            // 调用方普遍「取消原样上抛」，内外超时同值竞态时无法可靠区分「镜像超时」与
+            // 「协程取消」（误吞破坏取消语义，误抛让详情流整体失败）。withTimeoutOrNull
+            // 只吞自身超时并返回 null，外层取消会原样抛出，天然保留取消语义；
+            // block 合法返回 null（详情查无此片）与超时用包装类型区分。
+            val attempt: MirrorAttempt<T>? = if (perAttemptMs > 0L) {
+                withTimeoutOrNull(perAttemptMs) {
+                    try {
+                        MirrorOk(block(apiFactory(baseUrl)))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        MirrorFailed(error)
+                    }
+                }
+            } else {
+                try {
+                    MirrorOk(block(apiFactory(baseUrl)))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    MirrorFailed(error)
+                }
+            }
+            when (attempt) {
+                is MirrorOk -> return attempt.value
+                // 保持既有「失败换下一个镜像、记录 lastError」语义。
+                is MirrorFailed -> lastError = attempt.error
+                // null：本层镜像自身超时（外层取消走上方 rethrow，不会到这里被误吞）。
+                null -> lastError = IOException("镜像请求超时（${perAttemptMs}ms）：$baseUrl")
             }
         }
         throw lastError ?: IllegalStateException("线路不可用：${line.name}")
@@ -495,7 +557,8 @@ class DefaultMovieRepository(
 
     private suspend fun findSameMovie(line: ApiLine, movieName: String): Movie? {
         val normalizedName = normalizeTitle(movieName)
-        val candidates = withFallback(line) { api ->
+        // PE-5：详情/探测路径的调用方预算是 DETAIL_SOURCE_TIMEOUT_MS，按镜像均分下沉。
+        val candidates = withFallback(line, budgetMs = DETAIL_SOURCE_TIMEOUT_MS) { api ->
             api.getVod(action = "videolist", page = 1, keyword = movieName)
                 .list
                 .mapNotNull { it.toDomainOrNull(line) }
@@ -504,7 +567,7 @@ class DefaultMovieRepository(
             ?: candidates.firstOrNull { candidate -> isCloseTitleMatch(normalizeTitle(candidate.name), normalizedName) }
             ?: return null
 
-        return withFallback(line) { api ->
+        return withFallback(line, budgetMs = DETAIL_SOURCE_TIMEOUT_MS) { api ->
             api.getVod(action = "videolist", ids = matched.id.toString())
                 .list
                 .firstOrNull()
@@ -569,11 +632,12 @@ class DefaultMovieRepository(
         page: Int,
         typeId: Int? = null,
         keyword: String? = null,
+        budgetMs: Long = 0L,
     ): PagedMovies {
         val normalizedKeyword = keyword?.trim().orEmpty()
         val key = "movies:${line.id}:${page.coerceAtLeast(1)}:${typeId ?: "all"}:$normalizedKeyword"
         moviesCache.get(key, nowMs())?.let { return it }
-        val result = withFallback(line) { api ->
+        val result = withFallback(line, budgetMs = budgetMs) { api ->
             api.getVod(
                 action = "videolist",
                 page = page.coerceAtLeast(1),
@@ -585,11 +649,11 @@ class DefaultMovieRepository(
         return result
     }
 
-    private suspend fun loadPrimaryDetail(apiLineId: String, id: Int): Movie? {
+    private suspend fun loadPrimaryDetail(apiLineId: String, id: Int, budgetMs: Long = 0L): Movie? {
         val line = requireLine(apiLineId)
         val key = "detail:${line.id}:$id"
         detailsCache.get(key, nowMs())?.let { return it }
-        val detail = withFallback(line) { api ->
+        val detail = withFallback(line, budgetMs = budgetMs) { api ->
             api.getVod(action = "videolist", ids = id.toString())
                 .list
                 .firstOrNull()
@@ -679,11 +743,23 @@ class DefaultMovieRepository(
         const val MAX_PROBE_PARALLEL_SOURCES = 3
         const val SEARCH_TIMEOUT_MS = 6_000L
         const val DETAIL_SOURCE_TIMEOUT_MS = 4_000L
+        /** PE-5：镜像均分预算后的单次尝试下限，避免镜像过多时每跳只剩几百毫秒。 */
+        const val MIN_MIRROR_ATTEMPT_MS = 1_000L
         const val SPEED_TEST_TIMEOUT_MS = 10_000L
         const val MOVIES_CACHE_TTL_MS = 5 * 60_000L
         const val DETAIL_CACHE_TTL_MS = 30 * 60_000L
     }
 }
+
+/**
+ * PE-5：withFallback 单次镜像尝试的结果包装。withTimeoutOrNull 返回 null 表示超时，
+ * 而 block 本身可能合法返回 null（如详情查无此片），用包装类型区分两者。
+ */
+private sealed class MirrorAttempt<out T>
+
+private class MirrorOk<T>(val value: T) : MirrorAttempt<T>()
+
+private class MirrorFailed(val error: Throwable) : MirrorAttempt<Nothing>()
 
 private class TimedLruCache<T>(
     private val maxEntries: Int,

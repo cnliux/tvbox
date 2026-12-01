@@ -39,10 +39,11 @@ type bilibiliResolver struct {
 	session *httpSession
 	cookie  string
 
-	wbiKeys       [2]string
-	wbiKeysLoaded bool
-	buvid         [2]string
-	buvidLoaded   bool
+	wbiKeys          [2]string
+	wbiKeysLoaded    bool
+	wbiKeysFetchedAt int64 // 首次/刷新拿到密钥时的 r.now()（Unix 秒）
+	buvid            [2]string
+	buvidLoaded      bool
 
 	// cacheLock 保护 wbiKeys/buvid 的 check-then-act：gomobile 全局单例可能被
 	// 多路 IO 线程并发调用，裸的先读后写会让并发方拿到未填充的空值。
@@ -620,10 +621,15 @@ func bilibiliAnchorName(roomInfo map[string]interface{}) string {
 	return Text(bilibiliFirstTruthy(anchor["uname"], anchor["username"]), "")
 }
 
+// bilibiliWbiKeysMaxAge 秒。B 站 WBI 密钥实际按天轮换：永久缓存一旦过期，
+// signedGet 每次都要「签名请求失败 → 裸参重试」双发；12h 短于轮换周期，
+// 保证密钥最多过期半天就会被主动重取，同时长到多数播放会话只取一次。
+const bilibiliWbiKeysMaxAge int64 = 12 * 60 * 60
+
 func (r *bilibiliResolver) getWbiKeys() (string, string, error) {
 	r.cacheLock.Lock()
 	defer r.cacheLock.Unlock()
-	if r.wbiKeysLoaded {
+	if r.wbiKeysLoaded && r.now()-r.wbiKeysFetchedAt < bilibiliWbiKeysMaxAge {
 		return r.wbiKeys[0], r.wbiKeys[1], nil
 	}
 	payload, err := r.getJSON("https://api.bilibili.com/x/web-interface/nav", nil)
@@ -646,6 +652,7 @@ func (r *bilibiliResolver) getWbiKeys() (string, string, error) {
 	}
 	r.wbiKeys = [2]string{imgKey, subKey}
 	r.wbiKeysLoaded = true
+	r.wbiKeysFetchedAt = r.now()
 	return imgKey, subKey, nil
 }
 

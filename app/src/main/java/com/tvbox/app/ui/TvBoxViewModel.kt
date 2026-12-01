@@ -85,6 +85,7 @@ import com.tvbox.app.domain.resetAutoSwitchThrottle
 import com.tvbox.app.domain.mergeMoviesBySourceAndId
 import com.tvbox.app.domain.buildSearchFlow
 import com.tvbox.app.domain.SearchEmission
+import com.tvbox.app.domain.searchErrorForEmission
 import com.tvbox.app.domain.SearchRelevanceRanker
 import com.tvbox.app.domain.otaFailureReason
 import com.tvbox.app.domain.nextRotatedPlatformLiveCandidate
@@ -620,8 +621,10 @@ class TvBoxViewModel(
                             .onCompletion { cause ->
                                 // 正常跑完（所有源已返回/无源）才复位 loading；
                                 // 取消（新查询接管）由新查询自己置位，避免旧流复位误闪 loading。
+                                // PD-3：这里不清 searchError——错误由 collect 分支按最终快照写入，
+                                // 流结束时清空会吞掉最后一次发射携带的错误态。
                                 if (cause == null) {
-                                    _state.update { it.copy(searchLoading = false, searchError = null) }
+                                    _state.update { it.copy(searchLoading = false) }
                                 }
                             }
                             .map<SearchEmission, SearchEmission?> { emission ->
@@ -662,7 +665,9 @@ class TvBoxViewModel(
                                 searchCompletedSources = emission.completedSources,
                                 searchTotalSources = emission.totalSources,
                                 searchLoading = false,
-                                searchError = null,
+                                // PD-3：按快照失败数写错误态——全部失败进错误页，
+                                // 部分失败给横幅提示且仍展示其余来源结果。
+                                searchError = searchErrorForEmission(emission),
                             )
                         }
                     }
@@ -2131,6 +2136,10 @@ class TvBoxViewModel(
         historyResumeJob?.cancel()
         detailJob?.cancel()
         detailSourceTestJob?.cancel()
+        // 续播同样记录请求身份：详情失败后「重试」靠 lastDetailRequest 复现同一请求。
+        // 不记录的话，重试会打开本会话上一次 openDetail 的影片；若续播是本会话首个
+        // 详情动作，lastDetailRequest 为 null，重试按钮完全无响应。
+        lastDetailRequest = item.movieId to item.apiLineId
         _state.update {
             it.copy(
                 screen = TvScreen.Detail,
@@ -2655,6 +2664,9 @@ class TvBoxViewModel(
             "General" -> current.copy(
                 deviceMode = d.deviceMode,
                 themeAccent = d.themeAccent,
+                // PF-6：字号在 GeneralDetail 展示并计入偏离统计，
+                // 不随本组重置就永远清不掉这条偏离项。
+                fontScale = d.fontScale,
                 updateChannel = d.updateChannel,
                 crashLogLocalOnly = d.crashLogLocalOnly,
             )
@@ -5070,7 +5082,14 @@ class TvBoxViewModel(
                             }
                             ).filter { movie -> movie.typeName !in blocked },
                         page = result.page,
-                        pageCount = result.pageCount,
+                        pageCount = if (!reset && result.movies.isEmpty() && result.pageCount <= 0) {
+                            // PD-4：服务端不返回总页数（pageCount<=0）且翻到空页时，把试探
+                            // 收敛为「已到末页」——否则 canLoadMore 恒真，footer 的
+                            // LaunchedEffect 每 ~800ms 重复请求同一页，直到离开首页。
+                            maxOf(result.page, it.page)
+                        } else {
+                            result.pageCount
+                        },
                         total = result.total,
                         homeLoading = false,
                         loadingMore = false,
@@ -5249,17 +5268,30 @@ class TvBoxViewModel(
 
     /** 设置变更后既落盘又同步内存态；收敛原先 33 处相同的两行样板。 */
     private fun commitSettings(settings: AppSettings) {
-        saveSettings(settings)
+        val previous = _state.value.appSettings
+        saveSettings(settings, rollbackTo = previous)
         _state.update { it.copy(appSettings = settings) }
     }
 
-    private fun saveSettings(settings: AppSettings) {
+    private fun saveSettings(settings: AppSettings, rollbackTo: AppSettings? = null) {
         val previous = settingsWriteJob
         settingsWriteJob = viewModelScope.launch {
             previous?.join()
             runCatching { appSettingsRepository.saveSettings(settings) }
                 .onFailure {
-                    _state.update { state -> state.copy(settingsSaveError = "设置保存失败") }
+                    // PF-12：落盘失败时把内存态回滚到本次提交前的值，避免 UI 继续显示
+                    // 一个从未保存成功的设置。仅当内存态仍是本次提交值时才回滚；
+                    // 用户已继续改过则交给后续提交自己的回滚处理。
+                    _state.update { state ->
+                        state.copy(
+                            settingsSaveError = "设置保存失败",
+                            appSettings = if (rollbackTo != null && state.appSettings == settings) {
+                                rollbackTo
+                            } else {
+                                state.appSettings
+                            },
+                        )
+                    }
                 }
         }
     }

@@ -311,6 +311,84 @@ class MovieRepositoryTest {
         assertEquals(1, released.get())
     }
 
+    /**
+     * PE-5：多镜像线路首镜像挂起时，超时预算已下沉到每个 baseUrl——
+     * 首镜像只吃掉均分的一份（sourceTimeoutMs/2），其余镜像仍能在调用方预算内被尝试。
+     */
+    @Test
+    fun firstMirrorHangingStillFallsThroughToSecondMirror() = runBlocking {
+        val dual = ApiLine(
+            id = "dual",
+            name = "dual",
+            baseUrls = listOf(
+                "https://m1.test/api.php/provide/vod/",
+                "https://m2.test/api.php/provide/vod/",
+            ),
+        )
+        val repo = repository(listOf(dual), mapOf(
+            "https://m1.test/api.php/provide/vod/" to fakeApi { _, _, _, _, _, _ ->
+                delay(60_000)
+                response()
+            },
+            "https://m2.test/api.php/provide/vod/" to fakeApi { _, _, _, _, _, _ ->
+                response(vod(1, "镜像二影片"))
+            },
+        ))
+
+        val startedAt = System.currentTimeMillis()
+        val updates = withTimeout(10_000) {
+            repo.searchProgressively("dual", page = 1, keyword = "影片").toList()
+        }
+        val elapsedMs = System.currentTimeMillis() - startedAt
+
+        assertEquals(listOf("镜像二影片"), updates.last().movies.map { it.name })
+        assertEquals(1, updates.last().completedSources)
+        // 修复前首镜像挂起吃满 6s 单源预算，第二镜像永远轮不到；
+        // 现在应在「均分预算(3s) + 第二镜像快速返回」量级内完成，且明显小于整源预算。
+        assertTrue("首镜像挂起应被独立超时切断（elapsed=${elapsedMs}ms）", elapsedMs < 5_500)
+    }
+
+    /** PE-8：失败源按 FanOut 契约计失败（value=null），非 Exception 的 Error 也不得击穿整条流。 */
+    @Test
+    fun progressiveSearchSurvivesNonExceptionSourceFailure() = runBlocking {
+        val primary = line("primary")
+        val broken = line("broken")
+        val repo = repository(listOf(primary, broken), mapOf(
+            primary.baseUrls.single() to fakeApi { _, _, _, _, _, _ ->
+                response(vod(1, "可用源影片"))
+            },
+            broken.baseUrls.single() to fakeApi { _, _, _, _, _, _ ->
+                throw OutOfMemoryError("simulated non-exception failure")
+            },
+        ))
+
+        val updates = repo.searchProgressively("primary", page = 1, keyword = "影片").toList()
+        val finalUpdate = updates.last()
+
+        // 进度语义不变：失败源仍计入「已完成」，进度能走到终点。
+        assertEquals(2, finalUpdate.completedSources)
+        assertEquals(2, finalUpdate.totalSources)
+        assertEquals(listOf("可用源影片"), finalUpdate.movies.map { it.name })
+    }
+
+    /** PE-13：单条 vod_id 超 int32 不再炸整包 decodeFromString；该条在映射时单独跳过。 */
+    @Test
+    fun oversizedVodIdDoesNotBreakWholePayload() {
+        val raw = """{"code":1,"list":[
+            {"vod_id":9007199254740993,"vod_name":"超界片"},
+            {"vod_id":7,"vod_name":"正常片"}
+        ]}"""
+
+        val decoded = kotlinx.serialization.json.Json.decodeFromString(
+            MacCmsResponse.serializer(), raw,
+        )
+        assertEquals("整包必须解析成功，坏条目只影响自身", 2, decoded.list.size)
+
+        val movies = decoded.list.mapNotNull { it.toDomainOrNull(line("x")) }
+        assertEquals(listOf("正常片"), movies.map { it.name })
+        assertEquals(7, movies.single().id)
+    }
+
     private fun repository(
         lines: List<ApiLine>,
         apiByBaseUrl: Map<String, MacCmsApi>,
@@ -361,7 +439,7 @@ class MovieRepositoryTest {
         episodeUrl: String = "",
     ): VodDto {
         return VodDto(
-            vodId = id,
+            vodId = id.toLong(),
             vodName = name,
             vodYear = year,
             typeName = "剧情",
@@ -376,7 +454,7 @@ class MovieRepositoryTest {
             "第%02d集\$https://example.test/$id/$ep.m3u8".format(ep)
         }
         return VodDto(
-            vodId = id,
+            vodId = id.toLong(),
             vodName = name,
             vodYear = "2026",
             typeName = "剧情",

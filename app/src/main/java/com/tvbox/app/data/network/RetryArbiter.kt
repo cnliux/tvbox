@@ -8,6 +8,8 @@ import kotlin.random.Random
 enum class RetryKind {
     /** 源探活/测速。 */
     PROBE,
+    /** 内容接口（搜索/列表/详情 GET）。与 PROBE 分离预算：探活重试不应抢占内容容错（PE-3）。 */
+    CONTENT,
     /** 播放失败换源。 */
     PLAYBACK,
     /** OTA 下载：最严，见 P2-17。 */
@@ -82,6 +84,7 @@ class RetryArbiter(
 
         val DEFAULT_LIMITS: Map<RetryKind, Int> = mapOf(
             RetryKind.PROBE to 2,
+            RetryKind.CONTENT to 2,
             RetryKind.PLAYBACK to 3,
             RetryKind.OTA to 2,
         )

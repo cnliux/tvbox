@@ -208,9 +208,18 @@ fun PlayerScreen(
         saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0)
         actions.goBack()
     }
-    BindPlaybackSession(session, player) {
-        saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0)
-    }
+    BindPlaybackSession(
+        session = session,
+        player = player,
+        // 手机端「仅音频/画中画」后台模式放行 ON_PAUSE/ON_STOP（PA-3）：否则 BindPlaybackSession
+        // 的无条件暂停抢在下方模式 observer 之前执行，audio 模式必被暂停、pip 可能从未真正进入。
+        // TV 端没有 Home 退后台的语义，恒为 false。
+        onInterrupted = {
+            saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0)
+        },
+        backgroundPlaybackAllowed = !isTelevision &&
+            (backgroundPlaybackMode == "audio" || backgroundPlaybackMode == "pip"),
+    )
     // 强制硬解无可用硬解并回落时，四个播放页共用同一段一次性提示。
     HardwareDecoderFallbackToast()
     // 控件状态收敛到共享层：visible / panel / 自动隐藏 / 焦点恢复 / 锁屏由 PlayerChromeState 统一管理。
@@ -307,6 +316,9 @@ fun PlayerScreen(
         mutableStateOf(false)
     }
     val overlayRetryFocus = remember { FocusRequester() }
+    // 播完卡（Finished）的「返回详情」焦点锚：TV 端卡片出现且控制栏隐藏后，焦点否则
+    // 落在根节点，遥控 OK 只会唤出控制栏盖在卡片上，最显眼的操作反而不可直达（PA-1）。
+    val finishedBackFocus = remember { FocusRequester() }
     var bufferingPlaybackKey by remember { mutableStateOf<String?>(null) }
     var bufferingCheckNonce by remember { mutableIntStateOf(0) }
     var failedSourceIndexes by remember(movie.apiLineId, movie.id) {
@@ -806,6 +818,14 @@ fun PlayerScreen(
             runCatching { overlayRetryFocus.requestFocus() }
         }
     }
+    LaunchedEffect(playbackFinished, chrome.visible) {
+        // 播完卡出现或控制栏自动隐藏时，TV 端把焦点交给「返回详情」——它是 Finished
+        // 卡片里最显眼且唯一的操作；面板打开时不抢焦（与失败卡同规则，关面板后由
+        // 面板回焦逻辑接管）。手机端 touchMode 不需要遥控焦点。
+        if (isTelevision && playbackFinished && !chrome.visible && chrome.panel == PlayerPanel.None) {
+            runCatching { finishedBackFocus.requestFocus() }
+        }
+    }
     // 首包超时自动换线：reconnectAttempts=0 关闭；正数按次数上限；-1 持续（受可用线路数约束）。
     LaunchedEffect(firstFrameFailure, firstFrameFailureNonce) {
         val failure = firstFrameFailure ?: return@LaunchedEffect
@@ -1142,7 +1162,22 @@ fun PlayerScreen(
                 }
             }
         },
-        onTopSwipeBack = { exitPlayer() },
+        // PA-6：顶部下滑返回与 BACK 键走同一套层级：先关面板 / 收控件，
+        // 无可收起时才退出播放器；锁定时手势层已拦截，这里不响应。
+        onTopSwipeBack = {
+            when (playerChromeBackAction(
+                locked = chrome.locked,
+                panel = chrome.panel,
+                extraLayerOpen = false,
+                visible = chrome.visible,
+                dismissControls = true,
+            )) {
+                PlayerChromeBackAction.ClosePanel -> chrome.closePanel()
+                PlayerChromeBackAction.HideControls -> chrome.hide()
+                PlayerChromeBackAction.Exit -> exitPlayer()
+                else -> Unit
+            }
+        },
     )
     touchController.capabilities = touchCapabilities()
     touchController.doubleTapSeekMs = playbackSettings.fastSeekStepSeconds.toLong() * 1_000L
@@ -1252,6 +1287,7 @@ fun PlayerScreen(
             },
             modifier = Modifier.align(Alignment.Center),
             retryFocusRequester = if (isTelevision) overlayRetryFocus else null,
+            finishedBackFocusRequester = if (isTelevision) finishedBackFocus else null,
             onFinishedBack = { exitPlayer() },
         )
         val currentEpisodeIndex = player.currentMediaItemIndex.coerceIn(0, source.episodes.lastIndex)

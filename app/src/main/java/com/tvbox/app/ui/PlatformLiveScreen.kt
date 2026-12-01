@@ -126,6 +126,7 @@ import com.tvbox.app.util.logSafeHeaderNames
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.util.logSafeUrl
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlatformLiveScreen(
@@ -904,6 +905,14 @@ private fun PlatformLivePlayerScreen(
     // Go 桥接可能耗时或阻塞，必须在 IO 线程启动，避免 Compose 主线程卡死/ANR。
     // #19 连续代理启动失败标记：回退直连可能周期性缓冲，向用户提示一次（房间维度记忆）。
     var proxyFallback by remember(room.id) { mutableStateOf(false) }
+    // PC-4：需要包代理但句柄尚未产出 = 「启动中」。启动期间 playbackUrl 保持 null
+    // （页面显示「正在解析」加载态），避免先直连再切代理造成双建连。
+    val proxyCandidateUrl = stream?.activeCandidateOrNull?.url.orEmpty()
+    val shouldWrapProxy = stream != null &&
+        FlvContinuityProxy.shouldWrap(room.site, stream.protocol, proxyCandidateUrl)
+    var proxyStarting by remember(
+        room.id, stream?.url, stream?.safeActiveCandidateIndex, stream?.protocol,
+    ) { mutableStateOf(shouldWrapProxy) }
     val continuityProxyState = androidx.compose.runtime.produceState<com.tvbox.app.data.live.LiveProxyHandle?>(
         initialValue = null,
         key1 = room.id,
@@ -921,6 +930,7 @@ private fun PlatformLivePlayerScreen(
         ) {
             value = null
             proxyFallback = false
+            proxyStarting = false
             return@produceState
         }
         val handle = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -937,6 +947,7 @@ private fun PlatformLivePlayerScreen(
             )
         }
         value = handle
+        proxyStarting = false
         if (handle == null) {
             // #19/#21 连续代理启动失败：回退直连可能周期性缓冲，记录退化原因到统一日志并提示。
             CrashHandler.recordOperation(
@@ -947,11 +958,26 @@ private fun PlatformLivePlayerScreen(
         } else {
             proxyFallback = false
         }
-        awaitDispose { handle?.close() }
+        awaitDispose {
+            // close() 是同步 JNI 调用且 Go 侧最多阻塞 2s 等 run 协程退出：换房/退出/
+            // 切线路时在主线程（组合 apply 线程）执行会明显掉帧甚至 ANR（PC-2）。
+            // 启动路径已刻意走 IO，关闭也对齐——produceState 取消后全局 scope 存活，
+            // 挂起的 close 会正常完成；句柄已换新时旧 handle 独立关闭，无引用竞争。
+            val staleHandle = handle
+            if (staleHandle != null) {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    runCatching { staleHandle.close() }
+                }
+            }
+        }
     }
     val continuityProxy = continuityProxyState.value
     val lifecycleOwner = LocalLifecycleOwner.current
-    val playbackUrl = continuityProxy?.localUrl() ?: stream?.activeCandidateOrNull?.url
+    // PC-4：代理启动中不回退直连（保持 null，复用「正在解析」加载态）；
+    // 代理启动失败（proxyStarting 已清、handle 为 null）才回退直连。
+    // 换房 / 句柄销毁走 key 变化路径，不受本逻辑影响。
+    val playbackUrl = continuityProxy?.localUrl()
+        ?: stream?.activeCandidateOrNull?.url?.takeUnless { proxyStarting }
     val context = androidx.compose.ui.platform.LocalContext.current
     // #19 代理失败提示：与项目现有提示（解码切换/线路提示）一致的 Toast 通道。
     // TV 横幅可在后续批次升级为 PlayerChrome 通知条，本轮先保证双端可感知。
@@ -1191,6 +1217,14 @@ private fun PlatformLivePlayerScreen(
         mutableStateOf(com.tvbox.app.domain.AnrConservativePolicy.danmakuEnabled(
             com.tvbox.app.crash.AnrWatchdog.isConservativeMode,
         ))
+    }
+    // 弹幕开关联动连接生命周期（PC-3）：danmakuEnabled 只控制 overlay 渲染，连接本身
+    // 必须跟随开关——关 = close()（停 WebSocket/心跳/重连，弱盒不再白养长连接），
+    // 开 = start()（close 后同实例可重启，接口 KDoc 保证）。danmakuClient 换房重建时
+    // 按当前开关对齐；start() 自身幂等（已连接时直接返回），重复调用安全。
+    LaunchedEffect(danmakuClient, danmakuEnabled) {
+        val client = danmakuClient ?: return@LaunchedEffect
+        if (danmakuEnabled) client.start() else client.close()
     }
 
     // 播放器监听器只在 player 变化时重建，但日志里要记录当前的线路/URL/画面模式；
@@ -1904,7 +1938,7 @@ private fun PlatformLivePlayerScreen(
                 onCastingStarted = { player?.let { session.pause(it) } },
             )
         }
-        if (state.platformLiveResolving) {
+        if (state.platformLiveResolving || proxyStarting) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,

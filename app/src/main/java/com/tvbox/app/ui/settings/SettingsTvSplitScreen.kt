@@ -96,6 +96,8 @@ import com.tvbox.app.domain.PLAYER_SPEED_STEPS
 import com.tvbox.app.domain.PlayerControlLayout
 import com.tvbox.app.domain.PlayerSurface
 import com.tvbox.app.domain.ParentalLock
+import com.tvbox.app.domain.effectiveKidsLockPinHash
+import com.tvbox.app.domain.migrateLegacyParentalLockPin
 import com.tvbox.app.domain.PerSourceTimeout
 import com.tvbox.app.domain.QuantitySetting
 import com.tvbox.app.domain.QuantitySettings
@@ -485,7 +487,7 @@ private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         TvSettingsRow(
             icon = Icons.Default.Info,
             title = "更新渠道",
-            subtitle = "后台下载 → SHA-256 → 系统安装器 · 当前 ${state.appSettings.updateChannel.displayName}",
+            subtitle = "后台下载 → 系统安装器校验安装 · 当前 ${state.appSettings.updateChannel.displayName}",
             trailing = {
                 TvChoiceChips(
                     options = UpdateChannel.entries,
@@ -893,7 +895,14 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     // T6-42 少儿锁 PIN 设置弹窗（开启后未设置 PIN 时自动弹出；「更换」入口随时可用）。
     var showKidsLockSetup by remember { mutableStateOf(false) }
-    val kidsLockConfigured = ParentalLock.isConfigured(state.appSettings.parentalLockPin)
+    // PF-5：双端 PIN 统一到 kidsLockPinHash；进入本页时把旧 parentalLockPin 一次性迁移过去
+    // （纯函数幂等，迁移完成后条件不再成立）。
+    LaunchedEffect(state.appSettings.parentalLockPin, state.appSettings.kidsLockPinHash) {
+        if (state.appSettings.parentalLockPin.isNotBlank() && state.appSettings.kidsLockPinHash.isBlank()) {
+            actions.updateAppSettings { migrateLegacyParentalLockPin(it) }
+        }
+    }
+    val kidsLockConfigured = ParentalLock.isConfigured(state.appSettings.effectiveKidsLockPinHash())
     // 弹窗触发控件的回焦锚点（V7）：PIN 盘关闭后把焦点还给「设置/更换」按钮，
     // 否则焦点残留在已销毁的弹窗焦点树上，遥控 OK/方向键全部失灵。
     val kidsLockBtnFocus = remember { FocusRequester() }
@@ -1061,7 +1070,7 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         )
         SettingsGroupDivider()
         // T6-42 人因合规：少儿锁开关行。开启后遥控数字 4/5（电视直播/平台直播）入口需 PIN。
-        // PIN 只存 SHA-256 摘要（parentalLockPin），绝不存明文；开启但尚未设置 PIN 时引导立即设置。
+        // PIN 只存 SHA-256 摘要（统一字段 kidsLockPinHash），绝不存明文；开启但尚未设置 PIN 时引导立即设置。
         TvSettingsRow(
             icon = Icons.Default.PlayArrow,
             title = "少儿锁",
@@ -1171,9 +1180,10 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     if (showKidsLockSetup) {
         PinPadDialog(
             mode = PinPadMode.Setup,
-            storedHash = state.appSettings.parentalLockPin,
+            storedHash = state.appSettings.effectiveKidsLockPinHash(),
             onPinHashSaved = { hash ->
-                actions.updateAppSettings { s -> s.copy(parentalLockPin = hash) }
+                // PF-5：写唯一字段 kidsLockPinHash，并清空旧字段防止回退复活。
+                actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "") }
                 showKidsLockSetup = false
             },
             onDismiss = { showKidsLockSetup = false },

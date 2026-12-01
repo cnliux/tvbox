@@ -34,11 +34,21 @@ class RemoteKeyMatrixTest {
             val panel = LiveRemoteState(uiState = UIState.CHANNEL_LIST)
             val label = "${profile.device}（${profile.note}）"
 
+            // PB-4：L2（二级分类）的 BACK 先退回 L1，不整体关闭浮层。
+            val l2 = panel.copy(channelPanelAtL2 = true)
+            val firstUp = router.handle(profile.backKey, KeyEventType.KeyUp, l2)
+            assertEquals(
+                "$label：L2 按 BACK 应先退回 L1 分类",
+                listOf(LiveRemoteEffect.BackToGroupList),
+                firstUp?.effects,
+            )
+            assertEquals("$label：退回 L1 后浮层不应关闭", UIState.CHANNEL_LIST, firstUp?.state?.uiState)
+
             val down = router.handle(profile.backKey, KeyEventType.KeyDown, panel)
             assertEquals("$label：BACK 按下不应立即弹栈", panel, down?.state)
 
             val up = router.handle(profile.backKey, KeyEventType.KeyUp, panel)
-            assertEquals("$label：BACK 抬起应回到全屏", UIState.FULLSCREEN, up?.state?.uiState)
+            assertEquals("$label：L1 按 BACK 应回到全屏", UIState.FULLSCREEN, up?.state?.uiState)
             assertEquals("$label：动作序列错误", listOf(LiveRemoteEffect.ClosePanel), up?.effects)
         }
     }

@@ -7,6 +7,7 @@ import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import kotlinx.coroutines.CancellationException
@@ -16,6 +17,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.EventListener
 import okhttp3.Interceptor
+import okio.buffer
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -68,9 +70,12 @@ object HttpClients {
      */
     val default: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .addInterceptor(cleartextGuard)
             // T1-03：手动跟进所有跳转，拦截每一跳以便 classify / mustWarn / mustRecomputeUa。
+            // PE-6：必须先于 cleartextGuard 注册——应用拦截器按注册顺序入链，跳转拦截器
+            // 跟进每一跳都经 chain.proceed 重新走后续链；若 guard 在前，只有首跳经过计数/
+            // 拦截，HTTPS→HTTP 降级后的明文请求会绕过守卫（含内置域明文拦截与统计）。
             .addInterceptor(RedirectTrackingInterceptor(onRedirect = redirectTracker::recordHop))
+            .addInterceptor(cleartextGuard)
             .followRedirects(false)          // 禁止 OkHttp 自动跟随，交给上方拦截器手工跟进。
             .followSslRedirects(false)
             // T1-05/06：分层 DNS。默认 NetworkPolicy 三档全关，直接委托 Dns.SYSTEM，
@@ -86,6 +91,17 @@ object HttpClients {
     val probe: OkHttpClient by lazy {
         default.newBuilder()
             .applyBudget(Timeouts.forScenario(Timeouts.Scenario.PROBE))
+            .build()
+    }
+
+    /**
+     * PE-4：内容接口专用（不可信源 JSON：搜索/详情/列表）——在 default 之上接线
+     * [NetworkPolicy.maxBodyBytes] 响应体上限。不能直接挂在 default 上：OTA 下载
+     * （AppUpdateRepository）基于 default 构建，27MB APK 会超过 20MiB 上限被误杀。
+     */
+    val content: OkHttpClient by lazy {
+        default.newBuilder()
+            .addNetworkInterceptor(BodySizeCapInterceptor(NetworkPolicies.default.maxBodyBytes))
             .build()
     }
 
@@ -159,8 +175,10 @@ data class NetworkRetryPolicy(
     companion object {
         val None = NetworkRetryPolicy(maxRetries = 0, baseDelayMs = 0L)
 
-        /** 内容接口：最多重试 2 次（400ms、800ms）。 */
-        val IdempotentGet = NetworkRetryPolicy(maxRetries = 2, baseDelayMs = 400L)
+        /** 内容接口：最多重试 2 次（400ms、800ms）。kind 必须显式指定 CONTENT：
+         *  默认 PROBE 会与源探活共用每 host 每 60s 2 次的重试预算——探活先耗尽预算时，
+         *  同 host 的搜索/详情失败直接抛「重试预算已用尽」，弱网容错被静默归零（PE-3）。 */
+        val IdempotentGet = NetworkRetryPolicy(maxRetries = 2, baseDelayMs = 400L, kind = RetryKind.CONTENT)
 
         /** OTA：预算最严，见 P2-17。 */
         val OtaDownload = NetworkRetryPolicy(maxRetries = 2, baseDelayMs = 800L, kind = RetryKind.OTA)
@@ -212,7 +230,14 @@ suspend fun OkHttpClient.executeCancellable(
 private suspend fun OkHttpClient.executeOnce(request: Request): Response =
     suspendCancellableCoroutine { continuation ->
         val call = newCall(request)
-        continuation.invokeOnCancellation { runCatching { call.cancel() } }
+        // PE-7：原子登记已交给续体的响应。协程恰在「isActive 检查通过」与「resume 交付」
+        // 之间取消时，resume 静默失败、Response 永不关闭（连接泄漏）；这里让取消回调与
+        // onResponse 二者之一负责关闭，堵住竞态窗口。close 幂等，双保险无副作用。
+        val handedOffResponse = AtomicReference<Response?>(null)
+        continuation.invokeOnCancellation {
+            runCatching { call.cancel() }
+            runCatching { handedOffResponse.getAndSet(null)?.close() }
+        }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (continuation.isActive) {
@@ -226,7 +251,14 @@ private suspend fun OkHttpClient.executeOnce(request: Request): Response =
                     return
                 }
                 if (response.isSuccessful) {
-                    continuation.resume(response)
+                    // 先登记再交付：协程恰在「isActive 检查」与「resume 交付」之间取消时，
+                    // resume 不生效并回调 onCancellation，这里补关 Response；交付成功则解除
+                    // 登记，关闭责任移交给调用方（invokeOnCancellation 不会再触发）。
+                    handedOffResponse.set(response)
+                    continuation.resume(response) {
+                        runCatching { handedOffResponse.getAndSet(null)?.close() }
+                    }
+                    handedOffResponse.compareAndSet(response, null)
                 } else {
                     val code = response.code
                     response.close()
@@ -364,11 +396,17 @@ class RedirectTrackingInterceptor(
             if (response.code !in setOf(301, 302, 303, 307, 308)) return response
             val location = response.header("Location")
             if (location.isNullOrBlank()) return response
-            val hop = RedirectPolicy.Hop(request.url.toString(), location)
+            // Location 允许是协议相对（`//host/path`）或相对引用（`/path`），必须先按当前请求
+            // URL 解析成绝对地址。直接传给 Request.Builder.url() 时，无 scheme 的 `//host`
+            // 会抛 IllegalArgumentException——且发生在 OkHttp Dispatcher 线程上，非 IOException
+            // 兜不住，直接崩进程（v1.0.63/v1.0.69 平台直播虎牙/斗鱼跳转崩溃根因）。
+            val resolved = request.url.resolve(location) ?: return response
+            val target = resolved.toString()
+            val hop = RedirectPolicy.Hop(request.url.toString(), target)
             onRedirect(hop)
             // 环检测/最后一跳都要返回未关闭的响应给上层判定，不能在 close 后返回。
-            if (!visited.add(location) || hopIndex == maxHops - 1) return response
-            val nextBuilder = request.newBuilder().url(location)
+            if (!visited.add(target) || hopIndex == maxHops - 1) return response
+            val nextBuilder = request.newBuilder().url(resolved)
             // T1-03：跨子域/跨站/降级后按目标 host 重算 UA 并写回请求头，
             // 否则分域 UA 在跳转后失效，或把自定义 UA 带到保留域。
             if (RedirectPolicy.mustRecomputeUa(hop)) {
@@ -384,5 +422,39 @@ class RedirectTrackingInterceptor(
         }
         // maxHops<=0 时兜底；正常情况下循环内已 return。
         return lastResponse ?: chain.proceed(request)
+    }
+}
+
+/**
+ * PE-4：响应体大小上限。挂在 networkInterceptor 层（桥接解压之后的流），
+ * Content-Length 与流式累计都按解压后字节数计；带 Content-Length 超限直接拒，
+ * 无长度声明（chunked/gzip）时边读边计数超限中止——防恶意源超大响应体在弱盒 OOM。
+ */
+private class BodySizeCapInterceptor(private val maxBytes: Long) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val response = chain.proceed(request)
+        val declared = response.header("Content-Length")?.toLongOrNull()
+        if (declared != null && declared > maxBytes) {
+            response.close()
+            throw IOException("响应体超出上限（Content-Length=$declared > $maxBytes bytes）：${request.url.host}")
+        }
+        val body = response.body ?: return response
+        val capped = object : okio.ForwardingSource(body.source()) {
+            var total = 0L
+            override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                val read = super.read(sink, byteCount)
+                if (read > 0) {
+                    total += read
+                    if (total > maxBytes) {
+                        throw IOException("响应体超出上限（已读 $total > $maxBytes bytes）：${request.url.host}")
+                    }
+                }
+                return read
+            }
+        }
+        return response.newBuilder()
+            .body(okhttp3.ResponseBody.create(body.contentType(), body.contentLength(), capped.buffer()))
+            .build()
     }
 }

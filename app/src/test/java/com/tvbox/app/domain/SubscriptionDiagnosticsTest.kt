@@ -48,6 +48,26 @@ class SubscriptionDiagnosticsTest {
         )
     }
 
+    /** PE-14：storeHouse 订阅（源仓库格式）不得被误判「缺少可识别字段」。 */
+    @Test
+    fun storeHouseSubscriptionIsNotInvalidSchema() {
+        val payload = """{"storeHouse":[{"sourceName":"聚合","sourceUrl":"https://hub.example/1.json"}]}"""
+        assertEquals(
+            SubscriptionErrorKind.Unknown,
+            classifySubscriptionError("parse failed", payload = payload).kind,
+        )
+    }
+
+    /** 仅含 sourceUrl 键（无 storeHouse 外壳）同样放行。 */
+    @Test
+    fun sourceUrlOnlyPayloadIsNotInvalidSchema() {
+        val payload = """{"name":"x","sourceUrl":"https://hub.example/1.json"}"""
+        assertEquals(
+            SubscriptionErrorKind.Unknown,
+            classifySubscriptionError("parse failed", payload = payload).kind,
+        )
+    }
+
     @Test
     fun failureKeepsPreviousConfig() {
         assertTrue(classifySubscriptionError("timeout").keepPreviousConfig)

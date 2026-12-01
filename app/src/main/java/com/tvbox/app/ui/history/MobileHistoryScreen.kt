@@ -161,7 +161,27 @@ internal fun MobileHistoryScreen(
     val decorCache = remember(filteredHistoryItems, pulseEnabled) {
         filteredHistoryItems.associateWith { it.toCoverDecor(pulseEnabled) }
     }
-    val firstNewIndex = remember(filteredHistoryItems) { filteredHistoryItems.firstNewIndex() }
+    // PD-8：基准列表必须是渲染顺序（sortedHistoryItems）——分组 sections 即由它展开，
+    // 用未排序的 filteredHistoryItems 求下标会跳错条目。
+    val firstNewIndex = remember(sortedHistoryItems) { sortedHistoryItems.firstNewIndex() }
+    // PD-8：把「列表内下标」换算成 LazyColumn 真实 item 下标——沉浸式 Header 占 1 个 item，
+    // 每个分组头再占 1 个 item；直接用列表下标会少滚若干条，为 0 时甚至滚回顶部。
+    val firstNewListItemIndex = remember(sections, firstNewIndex) {
+        if (firstNewIndex < 0) -1 else run {
+            var consumed = 0
+            var offset = 1 // 顶部沉浸式 Header
+            var target = -1
+            for (section in sections) {
+                if (firstNewIndex < consumed + section.items.size) {
+                    target = offset + 1 + (firstNewIndex - consumed) // +1：分组头 item
+                    break
+                }
+                consumed += section.items.size
+                offset += section.items.size + 1
+            }
+            target
+        }
+    }
 
     fun toggleSelection(item: WatchHistoryItem) {
         val key = historyItemKey(item)
@@ -261,7 +281,12 @@ internal fun MobileHistoryScreen(
                 title = "还没有观看记录",
                 subtitle = "在首页选择影片开始观看，进度会自动记录在这里",
                 actionLabel = "去豆瓣热播",
-                onAction = null,
+                // PD-7：此前 onAction=null 使 EmptyState 判定无动作、按钮永不渲染；
+                // 补上真实动作——切首页 Feed 到豆瓣热播并回到首页 Tab。
+                onAction = {
+                    actions.selectDoubanHot()
+                    actions.openHome()
+                },
             )
         } else {
             PullToRefreshBox(
@@ -458,9 +483,11 @@ internal fun MobileHistoryScreen(
 
                                     HistoryCardRow(
                                         item = entry,
+                                        // PD-10：把预计算的 decor 传进去复用，卡片内部不再重算
+                                        // （此前 decorCache 从未被使用，且内部 remember 缺 pulseEnabled 键）。
+                                        decor = decor,
                                         multiSelectMode = multiSelectMode,
                                         selected = historyItemKey(entry) in selectedKeys,
-                                        pulseEnabled = pulseEnabled,
                                         onClick = {
                                             if (multiSelectMode) toggleSelection(entry)
                                             else actions.resumeHistory(entry, TvScreen.History)
@@ -490,7 +517,7 @@ internal fun MobileHistoryScreen(
                     }
 
                     // 跳未读悬浮钮
-                    if (showJumpBtn && firstNewIndex >= 0) {
+                    if (showJumpBtn && firstNewListItemIndex >= 0) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -505,7 +532,7 @@ internal fun MobileHistoryScreen(
                                     contentDescription = "跳到 ${newCount} 部有更新的记录"
                                 }
                                 .clickable {
-                                    scope.launch { listState.animateScrollToItem(firstNewIndex) }
+                                    scope.launch { listState.animateScrollToItem(firstNewListItemIndex) }
                                     showJumpBtn = false
                                 },
                             contentAlignment = Alignment.Center,

@@ -226,6 +226,7 @@ data class AppSettings(
     /**
      * 少儿锁 PIN 摘要（SHA-256 前 16 位十六进制），空串表示未设置/已关闭。
      * 绝不保存明文 PIN；校验统一走 [KidsLockPolicy.matches]。
+     * PF-5：双端（手机端设置页 / TV 端遥控 4/5 门禁）唯一的 PIN 存储字段。
      */
     val kidsLockPinHash: String = "",
     /** 使用时长就寝锁：单次连续使用上限（分钟）；0 表示无限制。 */
@@ -242,9 +243,38 @@ data class AppSettings(
      * T6-42 少儿锁 PIN 摘要：SHA-256 前 16 位十六进制（Argon2id 对 4 位数字 PIN 过重，
      * 且 4 位 PIN 本身仅 1 万种组合，SHA-256 摘要足够）。
      * 只存摘要、绝不存明文；空串表示未设置。校验统一走 [ParentalLock.verifyPin]。
+     *
+     * PF-5：已废弃的旧 TV 端字段——与 [kidsLockPinHash] 同法摘要，统一后不再写入，
+     * 仅保留字段以兼容旧版本序列化数据；读取一律走 [effectiveKidsLockPinHash]，
+     * 落盘清理由 [migrateLegacyParentalLockPin] 完成。
      */
     val parentalLockPin: String = "",
 )
+
+/**
+ * PF-5 统一读取：少儿锁 PIN 摘要的唯一来源。
+ *
+ * [AppSettings.kidsLockPinHash] 为空但旧 [AppSettings.parentalLockPin] 非空时回退到旧字段
+ * （旧版本 TV 端只写过 parentalLockPin，两字段同为 SHA-256 前 16 位十六进制，摘要可直接互认），
+ * 保证一次性迁移完成前门禁不因字段拆分而失效。
+ */
+internal fun AppSettings.effectiveKidsLockPinHash(): String =
+    kidsLockPinHash.ifBlank { parentalLockPin }
+
+/**
+ * PF-5 一次性迁移（纯函数，便于单测）：把旧 TV 端 [AppSettings.parentalLockPin] 摘要并入
+ * [AppSettings.kidsLockPinHash] 并清空旧字段。仅当新字段为空且旧字段非空时搬移
+ * （新字段已有时以新字段为准，不覆盖）；幂等，重复调用无副作用。
+ */
+internal fun migrateLegacyParentalLockPin(settings: AppSettings): AppSettings =
+    if (settings.kidsLockPinHash.isBlank() && settings.parentalLockPin.isNotBlank()) {
+        settings.copy(
+            kidsLockPinHash = settings.parentalLockPin,
+            parentalLockPin = "",
+        )
+    } else {
+        settings
+    }
 
 /**
  * 自定义 User-Agent 的默认值、清洗规则与常用预设。

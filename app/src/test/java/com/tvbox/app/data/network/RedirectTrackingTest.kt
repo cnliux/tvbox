@@ -28,12 +28,13 @@ class RedirectTrackingTest {
             .body("".toResponseBody())
             .build()
 
-    /** 假网络：第一次请求返回 302 到 [redirectTo]，后续请求返回 200，并记录每次请求的 UA。 */
+    /** 假网络：第一次请求返回 302 到 [redirectTo]，后续请求返回 200，并记录每次请求的 UA 与 URL。 */
     private fun clientWithRedirect(
         tracker: RedirectTracker,
         redirectTo: String,
         uaForHost: (String) -> String = { "RECOMPUTED" },
         seenUas: MutableList<String>,
+        seenUrls: MutableList<String> = mutableListOf(),
     ): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(
             RedirectTrackingInterceptor(
@@ -47,6 +48,7 @@ class RedirectTrackingTest {
             override fun intercept(chain: Interceptor.Chain): Response {
                 val request = chain.request()
                 seenUas.add(request.header("User-Agent").orEmpty())
+                seenUrls.add(request.url.toString())
                 return if (first) {
                     first = false
                     fakeResponse(request, 302, redirectTo)
@@ -140,5 +142,112 @@ class RedirectTrackingTest {
         assertEquals(1, stats.crossSiteHops)
         assertFalse(stats.warningCount == 3)
         assertTrue(stats.recomputeUaCount == 3)
+    }
+
+    /**
+     * v1.0.63/v1.0.69 平台直播崩溃回归：虎牙/斗鱼 CDN 的 302 Location 为协议相对地址
+     * （`//tx.flv...`）。修复前直接传给 Request.Builder.url() 抛 IllegalArgumentException。
+     */
+    @Test
+    fun `协议相对Location按当前请求解析为绝对地址后继续跟进`() {
+        val tracker = RedirectTracker()
+        val seenUas = mutableListOf<String>()
+        val seenUrls = mutableListOf<String>()
+        val client = clientWithRedirect(tracker, "//cdn.other.net/b", seenUas = seenUas, seenUrls = seenUrls)
+
+        val response = client.newCall(
+            Request.Builder().url("https://a.example.com/a").header("User-Agent", "ORIGINAL").build(),
+        ).execute()
+
+        assertEquals(200, response.code)
+        response.close()
+        assertEquals(listOf("https://a.example.com/a", "https://cdn.other.net/b"), seenUrls)
+        val stats = tracker.snapshot()
+        assertEquals(1, stats.totalHops)
+        assertEquals(1, stats.crossSiteHops)
+    }
+
+    @Test
+    fun `相对路径Location解析为同域绝对地址`() {
+        val tracker = RedirectTracker()
+        val seenUas = mutableListOf<String>()
+        val seenUrls = mutableListOf<String>()
+        val client = clientWithRedirect(tracker, "/b", seenUas = seenUas, seenUrls = seenUrls)
+
+        val response = client.newCall(
+            Request.Builder().url("https://a.example.com/a").header("User-Agent", "ORIGINAL").build(),
+        ).execute()
+
+        assertEquals(200, response.code)
+        response.close()
+        assertEquals(listOf("https://a.example.com/a", "https://a.example.com/b"), seenUrls)
+        val stats = tracker.snapshot()
+        assertEquals(1, stats.totalHops)
+        assertEquals(0, stats.warningCount)
+        assertEquals(0, stats.recomputeUaCount)
+    }
+
+    @Test
+    fun `无法解析的Location原样返回3xx不崩溃`() {
+        val tracker = RedirectTracker()
+        val seenUas = mutableListOf<String>()
+        val client = clientWithRedirect(tracker, "javascript:alert(1)", seenUas = seenUas)
+
+        val response = client.newCall(
+            Request.Builder().url("https://a.example.com/a").header("User-Agent", "ORIGINAL").build(),
+        ).execute()
+
+        assertEquals(302, response.code)
+        response.close()
+        assertEquals(0, tracker.snapshot().totalHops)
+    }
+
+    /**
+     * PE-6：HttpClients.default 中 RedirectTrackingInterceptor 必须先于 CleartextGuard 注册——
+     * 应用拦截器按注册顺序入链，跳转拦截器每一跳经 chain.proceed 重新走后续链，
+     * 顺序颠倒会让降级后的明文请求绕过守卫计数/拦截。
+     */
+    @Test
+    fun `默认客户端跳转拦截器先于明文守卫注册`() {
+        val interceptors = HttpClients.default.interceptors
+        val redirectIndex = interceptors.indexOfFirst { it is RedirectTrackingInterceptor }
+        val guardIndex = interceptors.indexOfFirst { it is CleartextGuard }
+        assertTrue("default 链必须同时包含跳转与守卫拦截器", redirectIndex >= 0 && guardIndex >= 0)
+        assertTrue(
+            "PE-6：RedirectTrackingInterceptor 必须排在 CleartextGuard 之前（实际 $redirectIndex vs $guardIndex）",
+            redirectIndex < guardIndex,
+        )
+    }
+
+    /** 按 default 的注册顺序组链：HTTPS→HTTP 降级跟进的后续请求也必须经过守卫计数。 */
+    @Test
+    fun `降级跳转的每一跳重新经过明文守卫计数`() {
+        val guard = CleartextGuard()
+        val tracker = RedirectTracker()
+        var first = true
+        val client = OkHttpClient.Builder()
+            .addInterceptor(RedirectTrackingInterceptor(onRedirect = tracker::recordHop))
+            .addInterceptor(guard)
+            .addInterceptor(Interceptor { chain ->
+                val request = chain.request()
+                if (first) {
+                    first = false
+                    fakeResponse(request, 302, "http://192.168.1.5/live.m3u")
+                } else {
+                    fakeResponse(request, 200)
+                }
+            })
+            .build()
+
+        val response = client.newCall(
+            Request.Builder().url("https://a.example.com/a").build(),
+        ).execute()
+        assertEquals(200, response.code)
+        response.close()
+
+        val stats = guard.snapshot()
+        assertEquals(1, stats.tls)
+        assertEquals("PE-6：降级后的明文跳必须被守卫计数", 1, stats.cleartext)
+        assertEquals(1, tracker.snapshot().downgradeHops)
     }
 }

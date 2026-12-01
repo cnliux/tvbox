@@ -93,6 +93,14 @@ internal fun LiveChannelOverlayPanel(
     onClose: () -> Unit,
     onChannelPicked: (Int) -> Unit,
     onInteraction: () -> Unit,
+    /**
+     * PB-4：两级导航的当前层级（0=L1 分类层，1=L2 频道层）由页面持有，
+     * 根节点路由要按它裁决 BACK 是「退回 L1」还是「整体关闭」——
+     * 根 onPreviewKeyEvent 会先消费 BACK，面板内 BackHandler 收不到事件，
+     * stage 留在面板内部时「L2 回分类」永远不生效。
+     */
+    stage: Int,
+    onStageChange: (Int) -> Unit,
     onPreview: LiveChannelPreview = {},
 ) {
     val channels = state.liveChannels
@@ -100,8 +108,6 @@ internal fun LiveChannelOverlayPanel(
     // L1 列表 = "全部" + 各分组名；L2 列表 = 选中分组的频道（"全部"时 = 全部频道）。
     val groups = remember(channels) { channels.map { it.groupName }.distinct() }
 
-    // stage：0=L1 分类层，1=L2 频道层。进入浮层默认 L1（与 showLivePanelGroups 语义一致）。
-    var stage by remember { mutableIntStateOf(0) }
     // L1 焦点：0="全部"，1..groups.size=各分组。
     var focusedGroupIndex by remember(channels) { mutableIntStateOf(0) }
     // L2 焦点：在 groupChannels 内的下标。
@@ -124,10 +130,10 @@ internal fun LiveChannelOverlayPanel(
             groups.map { g -> g.ifBlank { "未分组" } to channels.count { it.groupName == g } }
     }
 
-    // 浮层在场时注册局部返回处理器：L2 时一次 BACK 退回 L1，L1 时收起浮层，
-    // 不再透传到 LiveScreen 的退出逻辑。
+    // 浮层在场时注册局部返回处理器（兜底路径：根路由消费 BACK 时不会走到这里，
+    // 但若键事件穿透到 OnBackPressedDispatcher 仍需保持同样的两级弹栈语义）。
     BackHandler(enabled = stage == 1) {
-        stage = 0
+        onStageChange(0)
         onPreview(null)
     }
     BackHandler(enabled = stage == 0) { onClose() }
@@ -194,7 +200,7 @@ internal fun LiveChannelOverlayPanel(
                     // v1.0.66：点击遮罩与返回键同层级——L2 先回 L1，L1 才关闭浮层。
                     onInteraction()
                     if (stage == 1) {
-                        stage = 0
+                        onStageChange(0)
                         onPreview(null)
                     } else {
                         onClose()
@@ -262,11 +268,17 @@ internal fun LiveChannelOverlayPanel(
                                     val playing = channels.getOrNull(state.liveChannelIndex)
                                     val startIdx = target.indexOfFirst { it.value === playing }
                                     focusedGroupIndex = indexInGroups
-                                    stage = 1
+                                    onStageChange(1)
                                     focusedChannelIndex = if (startIdx >= 0) startIdx else 0
                                     onInteraction()
                                 },
-                                onFocused = { focusedGroupIndex = indexInGroups },
+                                onFocused = {
+                                    focusedGroupIndex = indexInGroups
+                                    // 方向键浏览也计入「交互」：否则 6s 自动收起计时器只认
+                                    // 点击，遥控浏览列表超过 6 秒浮层会被突然关闭、焦点被
+                                    // 抽回播放器（PB-3，v1.0.69 行级真实焦点后必现）。
+                                    onInteraction()
+                                },
                                 // 切级首焦锚点：LaunchedEffect(stage) 会请求该行聚焦。
                                 modifier = if (indexInGroups == focusedGroupIndex) {
                                     Modifier.focusRequester(groupInitialFocus)
@@ -312,7 +324,11 @@ internal fun LiveChannelOverlayPanel(
                                 hasEpg = !state.liveEpgByChannel[channel.tvgId].isNullOrEmpty() ||
                                     !state.liveEpgByChannel[channel.name].isNullOrEmpty(),
                                 onClick = { onChannelPicked(entry.index) },
-                                onFocused = { focusedChannelIndex = indexInList },
+                                onFocused = {
+                                    focusedChannelIndex = indexInList
+                                    // 同上：频道行焦点移动续期 6s 自动收起计时器（PB-3）。
+                                    onInteraction()
+                                },
                                 // 切级首焦锚点：LaunchedEffect(stage) 会请求该行聚焦。
                                 modifier = if (indexInList == focusedChannelIndex) {
                                     Modifier.focusRequester(channelInitialFocus)
@@ -869,7 +885,9 @@ internal fun LiveLineOverlay(
         // 返回键会优先进到这里收起浮层，不依赖浮层当前焦点落在哪个子节点。
         BackHandler { onClose() }
         // 线路列表为空时 lastIndex = -1，coerceIn(0, -1) 会抛异常；钳到 0 后由空列表兜底。
-        var pickedIndex by remember { mutableIntStateOf(state.liveLineIndex.coerceIn(0, channel.lines.lastIndex.coerceAtLeast(0))) }
+        // PB-10：浮层打开期间后台自动换台（容错切台）会带入新频道，remember 必须按频道重建，
+        // 否则 pickedIndex 仍是旧频道下标，新频道线路更少时确认键静默无效。
+        var pickedIndex by remember(channel) { mutableIntStateOf(state.liveLineIndex.coerceIn(0, channel.lines.lastIndex.coerceAtLeast(0))) }
         Column(
             modifier = Modifier
                 .width(420.dp)

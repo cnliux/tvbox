@@ -217,6 +217,9 @@ private fun LivePlayerScreen(
     val playbackWatchdog = remember { PlaybackWatchdog() }
     var channelListVisible by remember { mutableStateOf(false) }
     var channelListInteraction by remember { mutableIntStateOf(0) }
+    // PB-4：频道浮层当前层级（0=L1 分类，1=L2 频道）。必须提升到页面级，
+    // 根节点路由才能按层级裁决 BACK「先回 L1 再关闭」；面板重建时复位到 L1。
+    var channelPanelStage by remember { mutableIntStateOf(0) }
     // 浮层内遥控焦点移动时的"预览频道"：只驱动 EPG 卡，不改变播放目标（确认键才切台）。
     var previewChannel by remember { mutableStateOf<LiveChannel?>(null) }
 
@@ -270,6 +273,7 @@ private fun LivePlayerScreen(
 
     fun showChannelList() {
         showLineControl = false
+        channelPanelStage = 0
         channelListVisible = true
         bumpBars()
         channelListInteraction++
@@ -702,11 +706,16 @@ private fun LivePlayerScreen(
         uiState = when {
             channelNumberInput.isNotEmpty() -> UIState.FULLSCREEN
             channelListVisible -> UIState.CHANNEL_LIST
+            // PB-9：查看播放地址浮层是全屏模态，等同面板态——方向/确认键放行给浮层，
+            // 不再穿透到背景换台或打开看不见的面板；BACK 走 ClosePanel 收起浮层。
+            showUrlOverlay -> UIState.CONTROLLER
             showLineControl -> UIState.CONTROLLER
             else -> UIState.FULLSCREEN
         },
         numberInput = channelNumberInput,
         numberInputNonce = channelNumberNonce,
+        // PB-4：频道浮层处于 L2 时，路由 BACK 先退回 L1 而不是整体关闭。
+        channelPanelAtL2 = channelListVisible && channelPanelStage == 1,
     )
     val remoteDirectionMapping = state.appSettings.liveRemoteDirectionMapping
     val remoteKeyBindings = state.appSettings.remoteKeyBindings
@@ -765,10 +774,18 @@ private fun LivePlayerScreen(
             }
             LiveRemoteEffect.ClosePanel -> {
                 showLineControl = false
+                // PB-9：URL 浮层与线路/频道浮层共用 ClosePanel 收起语义。
+                showUrlOverlay = false
                 channelListVisible = false
+                channelPanelStage = 0
                 previewChannel = null
                 bumpBars()
                 if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+            }
+            // PB-4：频道浮层 L2 → BACK 退回 L1 分类层，浮层保持打开；
+            // 面板内 LaunchedEffect(stage) 会把首焦移回分类行并清空 EPG 预览。
+            LiveRemoteEffect.BackToGroupList -> {
+                channelPanelStage = 0
             }
             is LiveRemoteEffect.NumberChanged -> {
                 channelNumberInput = effect.value
@@ -1096,6 +1113,9 @@ private fun LivePlayerScreen(
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
                 },
                 onInteraction = ::keepChannelListVisibleWhileBrowsing,
+                // PB-4：面板层级状态由页面持有，供根路由 BACK 分级裁决。
+                stage = channelPanelStage,
+                onStageChange = { channelPanelStage = it },
                 onPreview = { previewChannel = it },
             )
         }

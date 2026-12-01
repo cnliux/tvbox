@@ -204,6 +204,7 @@ internal fun PlaybackStatusOverlay(
     onNext: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     retryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    finishedBackFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     /** 点播"已播完"时的返回详情出口；为空时按钮只关闭提示。 */
     onFinishedBack: (() -> Unit)? = null,
 ) {
@@ -291,7 +292,16 @@ internal fun PlaybackStatusOverlay(
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                 )
-                ControlButton("返回详情", onFinishedBack ?: {}, primary = true)
+                ControlButton(
+                    "返回详情",
+                    onFinishedBack ?: {},
+                    modifier = if (finishedBackFocusRequester != null) {
+                        Modifier.focusRequester(finishedBackFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                    primary = true,
+                )
             }
         }
     }

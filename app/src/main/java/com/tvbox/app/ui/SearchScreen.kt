@@ -113,8 +113,12 @@ private val FallbackSearchHotWords = listOf(
     "三体",
 )
 
-/** 窄屏一体化搜索网格里，结果卡片之前的全宽 item 数（搜索框 + 结果状态区）。 */
+/** 窄屏一体化搜索网格里，结果卡片之前的固定全宽 item 数（搜索框 + 结果状态区）。 */
 private const val SEARCH_RESULT_LEADING_ITEMS = 2
+
+/** PD-9：搜索历史非空时，窄屏网格在结果卡前还多一条 search-history item，恢复映射须计入。 */
+private fun searchResultLeadingItems(hasHistory: Boolean) =
+    SEARCH_RESULT_LEADING_ITEMS + if (hasHistory) 1 else 0
 
 @Composable
 fun SearchScreen(
@@ -256,7 +260,7 @@ fun SearchScreen(
                 grid,
                 (alphaMovies ?: state.searchResults).mapIndexed { index, item ->
                     "${item.apiLineId}:${item.id}" to (
-                        index + if (wideLayout) 0 else SEARCH_RESULT_LEADING_ITEMS
+                        index + if (wideLayout) 0 else searchResultLeadingItems(state.searchHistory.isNotEmpty())
                         )
                 },
             )

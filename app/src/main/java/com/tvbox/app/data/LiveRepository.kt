@@ -182,11 +182,11 @@ internal fun readLimitedLiveSourceText(
         out.write(buffer, 0, read)
     }
     val data = out.toByteArray()
-    return if (data.size >= 3 && data[0].toInt() == 0xEF && data[1].toInt() == 0xBB && data[2].toInt() == 0xBF) {
-        String(data.sliceArray(3 until data.size), Charsets.UTF_8)
-    } else {
-        String(data, Charsets.UTF_8)
-    }
+    // PB-8：与 EPG 同口径的编码兼容解码（XML 声明优先 → UTF-8 严格 → GB18030 回退），
+    // 修复 GBK/GB2312 直播订阅固定按 UTF-8 解码导致的频道名乱码。
+    // 顺带修正旧实现的 BOM 判定：Byte 有符号，`data[0].toInt() == 0xEF` 恒为 false，
+    // 旧 BOM 分支从未生效；decodeTextCompat 内按无符号比较正确跳过 BOM。
+    return decodeTextCompat(data)
 }
 
 /**

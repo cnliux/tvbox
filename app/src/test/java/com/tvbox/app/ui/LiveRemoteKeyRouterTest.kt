@@ -74,6 +74,37 @@ class LiveRemoteKeyRouterTest {
         assertEquals(listOf(LiveRemoteEffect.ExitLive), exit?.effects)
     }
 
+    // PB-4：频道浮层两级结构——L2 的 BACK 先退回 L1，L1 才整体关闭。
+    @Test
+    fun backFromChannelPanelL2ReturnsToGroupListFirst() {
+        val l2 = LiveRemoteState(uiState = UIState.CHANNEL_LIST, channelPanelAtL2 = true)
+
+        // DOWN 只消费不执行（与其余 BACK 弹栈语义一致）。
+        val down = router.handle(AndroidKeyEvent.KEYCODE_BACK, KeyEventType.KeyDown, l2)
+        assertEquals(l2, down?.state)
+        assertTrue(down?.effects.isNullOrEmpty())
+
+        val up = router.handle(AndroidKeyEvent.KEYCODE_BACK, KeyEventType.KeyUp, l2)
+        assertEquals(listOf(LiveRemoteEffect.BackToGroupList), up?.effects)
+        assertEquals(false, up?.state?.channelPanelAtL2)
+        // 退回 L1 后浮层仍在 CHANNEL_LIST 态，不是整体关闭。
+        assertEquals(UIState.CHANNEL_LIST, up?.state?.uiState)
+
+        // 回到 L1 后再按 BACK 才收起整个面板。
+        val l1 = up?.state ?: LiveRemoteState(uiState = UIState.CHANNEL_LIST)
+        val close = router.handle(AndroidKeyEvent.KEYCODE_BACK, KeyEventType.KeyUp, l1)
+        assertEquals(listOf(LiveRemoteEffect.ClosePanel), close?.effects)
+        assertEquals(UIState.FULLSCREEN, close?.state?.uiState)
+    }
+
+    // PB-4：L1 态（channelPanelAtL2=false）的 BACK 行为保持不变，仍一步关闭。
+    @Test
+    fun backFromChannelPanelL1StillClosesPanel() {
+        val l1 = LiveRemoteState(uiState = UIState.CHANNEL_LIST, channelPanelAtL2 = false)
+        val up = router.handle(AndroidKeyEvent.KEYCODE_BACK, KeyEventType.KeyUp, l1)
+        assertEquals(listOf(LiveRemoteEffect.ClosePanel), up?.effects)
+    }
+
     @Test
     fun sourceSwitchCarriesContinuityHintForHuyaDouyu() {
         val huya = LiveRemoteKeyRouter(isContinuitySource = { true })

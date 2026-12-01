@@ -181,7 +181,9 @@ fun MobileLiveScreen(
     // 列表层的返回出口：只在非播放态生效。播放层内部有 PlayerChromeBackHandler
     // （面板 → 控件 → 退出）分层处理 BACK，播放态下必须禁用本层，否则外层 BackHandler
     // 会抢先消费 BACK，导致打开「信息/地址」面板按返回时整层退出、丢失播放现场。
-    BackHandler(enabled = !playerOpen) {
+    // 仅在残留数字选台 selection 时消费（重置残留状态）；列表页（selection=-1）
+    // 必须放行 BACK 给外层导航，否则返回键在列表页被空消费、无法回上一 Tab/退出。
+    BackHandler(enabled = !playerOpen && selectedChannelNumber >= 0) {
         selectedChannelNumber = -1
     }
 
@@ -1493,7 +1495,13 @@ private fun MobileLivePlayerScreen(
                     .fillMaxWidth()
                     .weight(1f),
             ) {
-                itemsIndexed(epgPrograms, key = { _, program -> program.startMs }) { index, program ->
+                // PB-7：畸形 XMLTV 同频道可能出现 startMs 相同、title 不同的两条节目，
+                // key 只用 startMs 会重复导致 LazyColumn 崩溃；改用 startMs+stopMs+title
+                // 组合并追加下标兜底，保证唯一。
+                itemsIndexed(
+                    epgPrograms,
+                    key = { index, program -> "${program.startMs}|${program.stopMs}|${program.title}|$index" },
+                ) { index, program ->
                     val isCurrent = index == currentEpgIndex
                     val minutes = (program.stopMs - program.startMs) / 60_000L
                     // 整行合并成一条播报：时间 + 节目名 + 时长，当前节目补「正在播放」，

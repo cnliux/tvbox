@@ -14,7 +14,7 @@
 | 唯一官方源码/发布渠道 | `https://github.com/cnliux/tvbox`（Release 资产名 `juhe-video-v*.apk`） |
 | 包名（applicationId） | `com.tvbox.app` |
 | 签名指纹校验 | 以 GitHub Release 描述置顶的 SHA-256 前 8 字节为准；本地可用 `apksigner verify --print-certs <apk>` 核对 |
-| 官方 OTA 清单 | `https://github.com/cnliux/tvbox` 仓库根目录 `update.json`（校验 SHA-256，缺失即拒绝安装） |
+| 官方 OTA 清单 | `https://github.com/cnliux/tvbox` 仓库根目录 `update.json`（仅 HTTPS 首跳 + 清单记录 SHA-256；安装完整性由系统安装器校验兜底） |
 
 > 本项目是 `cnliux/tvbox` fork，不再使用上游 `ZxxXinI/tvbox` 的分发渠道。
 > 任何要求你「关闭校验 / 装另一个签名包 / 先转账再给订阅」的渠道都不是官方渠道。
@@ -38,7 +38,8 @@
   主源不可用时自动尝试备用源。
 - **平台直播**：哔哩哔哩、抖音、快手、网易 CC、猫耳 FM、SHOWROOM、
   映客、微博，统一提供平台 → 一级分类 → 二级分类 → 直播间 → 播放器流程。
-- **OTA 更新**：后台下载 APK，校验 SHA-256 后调用系统安装器。
+- **OTA 更新**：后台下载 APK（拒绝 HTTPS→HTTP 降级跳转），下载完成后调用系统安装器，
+  完整性与签名由系统安装器校验兜底。
 - **设备模式与主题**：电视 / 手机模式本机记忆并优先于系统识别；统一默认主题，字号可单独调节。
 
 ## 遥控器快捷键

@@ -59,7 +59,9 @@ object MacCmsNetwork {
                         com.tvbox.app.data.network.GlobalUserAgent.value.takeIf { it.isNotBlank() }
                             ?.let { header("User-Agent", it) }
                     }.build()
-                    return HttpClients.default
+                    // PE-4：内容接口走带响应体上限的 client（20MiB），恶意/被劫持源返回
+                    // 超大响应体不再全量读入内存（default 无 cap，OTA 下载依赖它）。
+                    return HttpClients.content
                         .executeCancellable(request, NetworkRetryPolicy.IdempotentGet)
                         .use { response ->
                             parseNetworkPayload { json.decodeFromString<MacCmsResponse>(response.body.string()) }

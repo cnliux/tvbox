@@ -13,6 +13,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 
 interface EpgRepository {
@@ -147,7 +151,7 @@ internal fun isGzipEpgPayload(data: ByteArray): Boolean =
         (data[1].toInt() and 0xFF) == 0x8B
 
 /**
- * 应用层 gzip 解压 + 去 UTF-8 BOM，返回 XMLTV 明文。
+ * 应用层 gzip 解压 + 编码兼容解码，返回 XMLTV 明文（PB-8：与直播源共用 [decodeTextCompat]）。
  *
  * 解压后的明文 XMLTV 才是真正进内存的内容，与下载阶段的 [MAX_PAYLOAD_BYTES]
  * 同口径保护——`.gz` 是压缩格式，下载侧上限只约束压缩字节，解压会内存放大，
@@ -155,16 +159,47 @@ internal fun isGzipEpgPayload(data: ByteArray): Boolean =
  */
 internal fun decodeEpgPayload(data: ByteArray): String {
     val decompressed = if (isGzipEpgPayload(data)) gunzipEpgPayload(data) else data
-    // 去 UTF-8 BOM：用 (offset,length) 构造字符串，避免 copyOfRange 再全量拷贝
-    // 一份 40MB 数组（低端盒子峰值内存可省约 40MB）。BOM 三字节同样要按无符号比较。
-    val hasBom = decompressed.size >= 3 &&
-        (decompressed[0].toInt() and 0xFF) == 0xEF &&
-        (decompressed[1].toInt() and 0xFF) == 0xBB &&
-        (decompressed[2].toInt() and 0xFF) == 0xBF
-    return if (hasBom) {
-        String(decompressed, 3, decompressed.size - 3, Charsets.UTF_8)
-    } else {
-        String(decompressed, Charsets.UTF_8)
+    return decodeTextCompat(decompressed)
+}
+
+private val XML_DECLARATION_ENCODING_REGEX =
+    Regex("<\\?xml[^>]*?encoding\\s*=\\s*[\"']?([A-Za-z][A-Za-z0-9_.:-]*)", RegexOption.IGNORE_CASE)
+
+/** GB18030 是 GBK/GB2312 的超集，作为非 UTF-8 中文源的统一回退字符集。 */
+private val GB18030_CHARSET: Charset = Charset.forName("GB18030")
+
+/**
+ * PB-8：不可信源正文的编码兼容解码（EPG 与直播订阅共用）：
+ * 1. UTF-8 BOM 先行跳过（按 offset 解码，不整数组拷贝）；
+ * 2. XML 头部声明 `encoding="GBK/GB2312/..."` 优先——只看前 128 字节的 ISO-8859-1
+ *    前缀（字节保真），命中受支持字符集就直接按其解码；
+ * 3. 否则 UTF-8 严格解码（CharsetDecoder REPORT，非法序列即判定「不是 UTF-8」），
+ *    失败回退 GB18030——修复 GBK/GB2312 源固定按 UTF-8 解码产生的整页乱码。
+ */
+internal fun decodeTextCompat(data: ByteArray): String {
+    if (data.isEmpty()) return ""
+    // BOM 三字节按无符号比较（Kotlin Byte 有符号，0xEF 直接比较恒为 false）。
+    val hasBom = data.size >= 3 &&
+        (data[0].toInt() and 0xFF) == 0xEF &&
+        (data[1].toInt() and 0xFF) == 0xBB &&
+        (data[2].toInt() and 0xFF) == 0xBF
+    val offset = if (hasBom) 3 else 0
+    val length = data.size - offset
+    if (length <= 0) return ""
+    val head = String(data, offset, minOf(128, length), Charsets.ISO_8859_1)
+    val declared = XML_DECLARATION_ENCODING_REGEX.find(head)?.groupValues?.get(1)?.lowercase(Locale.ROOT)
+    if (declared != null && declared != "utf-8" && declared != "utf8") {
+        runCatching { Charset.forName(declared) }.getOrNull()?.let { charset ->
+            return String(data, offset, length, charset)
+        }
+    }
+    val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+    return try {
+        decoder.decode(java.nio.ByteBuffer.wrap(data, offset, length)).toString()
+    } catch (_: CharacterCodingException) {
+        String(data, offset, length, GB18030_CHARSET)
     }
 }
 

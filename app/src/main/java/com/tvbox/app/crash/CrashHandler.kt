@@ -143,7 +143,8 @@ object CrashHandler {
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             // 完整堆栈保留在日志里，但先脱敏再输出，避免 logcat 直接泄漏 token/URL。
             logError("=== Uncaught exception on ${thread.name} ===", throwable)
-            writeCrashLog(thread, throwable)
+            // fatal：限时 2.5s 等待崩溃日志落盘（PF-7），超时仍交还默认处理器。
+            writeCrashLog(thread, throwable, awaitCompletionMs = 2_500)
             // 交给系统默认处理器（会弹 ANR/强制关闭），或 null 则直接退出
             defaultHandler?.uncaughtException(thread, throwable)
         }
@@ -222,17 +223,28 @@ object CrashHandler {
             null
         }
 
-    fun writeCrashLog(thread: Thread, throwable: Throwable) {
+    fun writeCrashLog(thread: Thread, throwable: Throwable, awaitCompletionMs: Long = 0L) {
+        // fatal 异常路径（uncaughtException）需要限时等待落盘：默认处理器接手后进程立即
+        // 死亡，纯异步排队可能来不及写 → 崩溃日志间歇性丢失（PF-7）。协程异常等非 fatal
+        // 路径（默认 0）照旧异步，不阻塞调用方。超时也要放行——宁可丢日志不卡 crash 流程。
+        val latch = if (awaitCompletionMs > 0L) java.util.concurrent.CountDownLatch(1) else null
         writerExecutor.execute {
-            // 文件写入本身也在锁内完成，和 install()/clearCrashLogs() 的清理互不干扰。
-            val path = try {
-                synchronized(writeLock) { writeCrashReportLocked(thread, throwable) }
-            } catch (e: Exception) {
-                logError("Failed to write crash log", e)
-                null
+            try {
+                // 文件写入本身也在锁内完成，和 install()/clearCrashLogs() 的清理互不干扰。
+                val path = try {
+                    synchronized(writeLock) { writeCrashReportLocked(thread, throwable) }
+                } catch (e: Exception) {
+                    logError("Failed to write crash log", e)
+                    null
+                }
+                if (path != null) logInfo("Crash log written: $path")
+                purgeStaleLogs()
+            } finally {
+                latch?.countDown()
             }
-            if (path != null) logInfo("Crash log written: $path")
-            purgeStaleLogs()
+        }
+        if (latch != null) {
+            runCatching { latch.await(awaitCompletionMs, TimeUnit.MILLISECONDS) }
         }
     }
 

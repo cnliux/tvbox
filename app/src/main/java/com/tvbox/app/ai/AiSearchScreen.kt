@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -28,9 +26,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -83,6 +84,11 @@ fun AiSearchScreen(
     // 语音结果默认回填输入框；调用方通常传入「回填 + 立即提交」的组合回调。
     val requestVoice = rememberVoiceSearchRequest(onVoiceResult ?: onQueryChange)
     val error = state.errorMessage
+    // PD-11：屏幕键盘拼接走本地同步状态（同 SearchScreen 的 fieldValue 方案）。
+    // 直接读 VM 快照 state.query 时，同一帧内连按两键会拿到未回写的旧值而丢字符；
+    // VM 状态回写后（含语音回填等外部变化）再同步回本地。
+    var localQuery by remember { mutableStateOf(state.query) }
+    LaunchedEffect(state.query) { localQuery = state.query }
     // TV 端不能依赖软键盘：输入框只读 + 屏幕键盘 + 显式搜索键，与普通搜索页保持一致。
     val tvMode = !LocalTouchMode.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
@@ -163,9 +169,18 @@ fun AiSearchScreen(
                     Text("搜索", style = MaterialTheme.typography.labelLarge)
                 }
                 SearchKeyboard(
-                    onKey = { key -> onQueryChange(state.query + key) },
-                    onDelete = { onQueryChange(state.query.dropLast(1)) },
-                    onClear = { onQueryChange("") },
+                    onKey = { key ->
+                        localQuery += key
+                        onQueryChange(localQuery)
+                    },
+                    onDelete = {
+                        localQuery = localQuery.dropLast(1)
+                        onQueryChange(localQuery)
+                    },
+                    onClear = {
+                        localQuery = ""
+                        onQueryChange("")
+                    },
                 )
             }
 
@@ -177,18 +192,9 @@ fun AiSearchScreen(
                 )
             }
 
-            if (state.suggestions.isNotEmpty()) {
-                Text(
-                    text = "你可以这样问",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TvColors.TextSecondary,
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.suggestions, key = { it }) { suggestion ->
-                        SuggestionChip(text = suggestion, onClick = { onSubmit(suggestion) })
-                    }
-                }
-            }
+            // PD-12：原「你可以这样问」建议区渲染分支已移除——AiSearchUiState.suggestions
+            // 从未被 ViewModel 填充（恒为空列表），整段是永不显示的死代码。
+            // VM 侧字段保留不动，未来接入建议数据时再恢复 UI。
 
             AiActionButton(
                 text = if (state.loading) "请求中…" else "AI 找片",
@@ -306,23 +312,6 @@ private fun AiCandidateCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SuggestionChip(text: String, onClick: () -> Unit) {
-    TvFocusableSurface(
-        shape = RoundedCornerShape(18.dp),
-        onClick = onClick,
-        focusedContainerColor = TvColors.Accent,
-        idleContainerColor = TvColors.SurfaceRaised,
-        focusedContentColor = TvColors.Background,
-        idleContentColor = TvColors.TextSecondary,
-        containerMinHeight = 44.dp,
-        contentPadding = PaddingValues(horizontal = 14.dp),
-        descriptionText = "使用建议：$text",
-    ) {
-        Text(text = text, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
     }
 }
 

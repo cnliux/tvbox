@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import androidx.core.content.ContextCompat
 import com.tvbox.app.MainActivity
 import com.tvbox.app.crash.CrashHandler
@@ -33,6 +32,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+import com.tvbox.app.util.TLog
 
 internal data class AppDownloadStatus(
     val received: Long = 0,
@@ -57,7 +57,10 @@ class UpdateDownloadService : Service() {
     private var activeStartId = 0
     // APK 下载是流式长请求：连接/读两段取 T1-09 的 OTA 档（[Timeouts.OTA]，connect 5s + read 15s 无进度），
     // 整次调用上限仍放宽到 10 分钟，避免大包下载被 20s 的 call 预算截断（T1-10 起断点续传由本服务按 Range 负责）。
+    // PF-4：OTA 下载链路逐跳拒绝 https→http 降级重定向（自动重定向已由 HttpClients.default 禁用，
+    // 跳转由链内 RedirectTrackingInterceptor 跟进，本守卫挂在其后看到每一跳的最终请求）。
     private val client = HttpClients.default.newBuilder()
+        .addInterceptor(OtaCleartextRedirectGuard)
         .connectTimeout(Timeouts.OTA.connectMs, TimeUnit.MILLISECONDS)
         .readTimeout(Timeouts.OTA.readMs, TimeUnit.MILLISECONDS)
         .callTimeout(OTA_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -198,15 +201,21 @@ class UpdateDownloadService : Service() {
                     if (rangeRetried) throw IOException("更新包断点续传失败，请稍后重试")
                     rangeRetried = true
                 }
+                // PF-8：清单声明了大小就核对落盘字节数，不符即残包——删 .part 报错，
+                // 绝不把不完整的包改名成交付安装的目标文件。
+                if (size > 0L && partial.length() != size) {
+                    runCatching { partial.delete() }
+                    throw IOException("更新下载不完整，请重试")
+                }
                 if (!partial.renameTo(target)) throw IOException("无法保存已下载的安装包")
             }
             states[path] = AppDownloadStatus(target.length(), target.length(), complete = true)
-            Log.i("TVBoxUpdate", "Fallback download completed")
+            TLog.i("TVBoxUpdate") { "Fallback download completed" }
         } catch (cancelled: CancellationException) {
             if (states[path]?.error == null) states[path] = AppDownloadStatus(error = "下载已中断，请重试")
             throw cancelled
         } catch (error: Exception) {
-            Log.e("TVBoxUpdate", "Fallback download failed: ${logSafeText(error.message)} (${error::class.simpleName})")
+            TLog.e("TVBoxUpdate") { "Fallback download failed: ${logSafeText(error.message)} (${error::class.simpleName})" }
             states[path] = AppDownloadStatus(error = error.message ?: "更新下载失败，请重试")
         } finally {
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
@@ -307,7 +316,7 @@ class UpdateDownloadService : Service() {
             startForeground(NOTIFICATION_ID, notification)
             true
         } catch (error: Exception) {
-            Log.e("TVBoxUpdate", "Unable to start foreground download", error)
+            TLog.e("TVBoxUpdate", error) { "Unable to start foreground download" }
             states[path] = AppDownloadStatus(error = "无法启动后台下载，请回到应用后重试")
             stopSelf(startId)
             false

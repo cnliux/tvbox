@@ -24,8 +24,11 @@ fun classifySubscriptionError(
     // "**" 是订阅 Base64 加密壳前缀，不应被误判为「非 JSON」。
     val notJson = body != null && body.isNotEmpty() &&
         !body.startsWith("{") && !body.startsWith("[") && !body.contains("**")
+    // PE-14：storeHouse 订阅（TVBox 源仓库格式）只有 storeHouse/sourceUrl 键，
+    // 此前判定只认 sites/api/url，会被误报「缺少可识别字段」。
     val invalidSchema = body != null && body.startsWith("{") &&
-        !body.contains("\"sites\"") && !body.contains("\"api\"") && !body.contains("\"url\"")
+        !body.contains("\"sites\"") && !body.contains("\"api\"") && !body.contains("\"url\"") &&
+        !body.contains("\"storeHouse\"") && !body.contains("\"sourceUrl\"")
     return when {
         text.contains("unable to resolve host") || text.contains("dns") || text.contains("unknownhost") ->
             SubscriptionError(SubscriptionErrorKind.Dns, "域名解析失败，请检查订阅地址或网络")

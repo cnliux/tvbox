@@ -9,6 +9,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.Inet4Address
@@ -74,11 +81,16 @@ data class RemoteManageRequest(
  *
  * 服务始终监听内网（0.0.0.0）并展示检测到的内网 IP 地址。因为是纯局域网应用，
  * 不再做 token 鉴权，手机端用电视上展示的网址即可直接管理视频源、直播源等。
+ * 写操作（POST）带 [RemoteManagePolicy.isPostOriginAllowed] 的 CSRF 防护：
+ * 浏览器跨站表单提交的 Origin/Referer 与 Host 不符会被拒绝，局域网工具类客户端不受影响。
  */
 class RemoteManageServer(
     private val snapshot: () -> RemoteManageSnapshot,
     private val onSubmit: suspend (RemoteManageRequest) -> String?,
 ) {
+    /** blocked-categories.json 的编解码器：pretty 输出保持与旧手工拼接一致的可读格式。 */
+    private val jsonCodec = Json { prettyPrint = true }
+
     @Volatile
     private var serverSocket: ServerSocket? = null
     private val activeClients = AtomicInteger(0)
@@ -177,9 +189,18 @@ class RemoteManageServer(
                 val method = parts.getOrNull(0).orEmpty()
                 val target = parts.getOrNull(1).orEmpty()
                 val headers = mutableMapOf<String, String>()
+                var headerLines = 0
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isEmpty()) break
+                    // PF-3：单行超长或头部行数超限直接 400 并断开，防超大头部洪泛耗尽内存。
+                    headerLines++
+                    if (line.length > RemoteManagePolicy.MAX_HEADER_LINE_CHARS ||
+                        headerLines > RemoteManagePolicy.MAX_HEADER_LINES
+                    ) {
+                        writeHtmlResponse(socket, "请求头部超限，已拒绝。", status = "400 Bad Request")
+                        return
+                    }
                     val separator = line.indexOf(':')
                     if (separator > 0) {
                         headers[line.substring(0, separator).trim().lowercase()] =
@@ -196,6 +217,17 @@ class RemoteManageServer(
                             writeHtmlResponse(socket, page(queryValue(target, "message")))
                     }
                     "POST" -> {
+                        // PF-2 CSRF：浏览器跨站表单 POST 必带 Origin/Referer，host 与请求 Host
+                        // 不一致一律 403；不带浏览器头的局域网工具类客户端仍按原样放行。
+                        if (!RemoteManagePolicy.isPostOriginAllowed(
+                                origin = headers["origin"],
+                                referer = headers["referer"],
+                                host = headers["host"],
+                            )
+                        ) {
+                            writeHtmlResponse(socket, "跨站请求已拒绝。", status = "403 Forbidden")
+                            return
+                        }
                         val declaredLength = headers["content-length"]?.toLongOrNull() ?: 0L
                         if (declaredLength < 0) {
                             writeHtmlResponse(socket, "请求体长度不合法，已拒绝。", status = "400 Bad Request")
@@ -277,13 +309,15 @@ class RemoteManageServer(
         out.flush()
     }
 
+    /** PF-11：用 kotlinx.serialization 生成，换行等控制字符由序列化器正确转义，不再手工拼 JSON。 */
     private fun blockedCategoriesJson(): String {
         val categories = safeSnapshot().blockedVideoCategories
-        val items = categories.joinToString(", ") { category ->
-            "\"" + category.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        val payload = buildJsonObject {
+            put("version", 1)
+            put("updatedAtMs", System.currentTimeMillis())
+            putJsonArray("categories") { categories.forEach { add(JsonPrimitive(it)) } }
         }
-        return "{\n  \"version\": 1,\n  \"updatedAtMs\": ${System.currentTimeMillis()},\n" +
-            "  \"categories\": [$items]\n}\n"
+        return jsonCodec.encodeToString<JsonObject>(payload) + "\n"
     }
 
     private fun writeRedirect(socket: Socket, location: String) {

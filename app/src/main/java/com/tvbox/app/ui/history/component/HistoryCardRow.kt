@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +37,6 @@ import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.history.CoverBadgeState
 import com.tvbox.app.ui.history.CoverDecor
 import com.tvbox.app.ui.history.firstNewIndex
-import com.tvbox.app.ui.history.toCoverDecor
 import com.tvbox.app.ui.history.HistoryTokens
 
 /**
@@ -52,15 +50,19 @@ import com.tvbox.app.ui.history.HistoryTokens
 @Composable
 fun HistoryCardRow(
     item: WatchHistoryItem,
+    /**
+     * PD-10：封面装饰由调用方（decorCache）传入复用。此前卡片内部
+     * `remember(item)` 重算且 key 缺 pulseEnabled——呼吸动画开关切换后
+     * decor 滞留旧值，直到 item 变化才刷新。
+     */
+    decor: CoverDecor,
     multiSelectMode: Boolean,
     selected: Boolean,
-    pulseEnabled: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val decor = remember(item) { item.toCoverDecor(pulseEnabled) }
     val haptics = LocalHapticFeedback.current
 
     Row(

@@ -1,9 +1,11 @@
 package com.tvbox.app.domain
 
+import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -13,6 +15,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,6 +75,9 @@ class SearchFlowBuilderTest {
         // 手机端按源分组快照：line1 两条、line2 一条，互不干扰。
         assertEquals(2, final.resultsBySource["line1"]?.size)
         assertEquals(1, final.resultsBySource["line2"]?.size)
+        // 无失败：failedSources 为 0，快照不产生错误文案。
+        assertEquals(0, final.failedSources)
+        assertNull(searchErrorForEmission(final))
     }
 
     /** 拼音首字母扩展出多个候选：主候选出结果后，低可信候选增量被忽略，不稀释主结果。 */
@@ -177,6 +184,70 @@ class SearchFlowBuilderTest {
         // 搜索流正常跑完；空结果是正常空态，不是错误。
         assertEquals(1, emissions.size)
         assertTrue(emissions.single().results.isEmpty())
+    }
+
+    /** PD-3：搜索流抛异常 → 最终快照结果为空、failedSources>0，错误文案非空。 */
+    @Test
+    fun buildSearchFlow_allSourcesFail_reportsError() = runTest {
+        val emissions = buildSearchFlow(
+            query = "abc",
+            selectedApiLineId = "line1",
+            expandInitials = { _, _ -> emptyList() },
+            suggestionCount = 5,
+            search = { _, _, _ -> flow { throw IOException("network down") } },
+        ).toList()
+        val final = emissions.last()
+        assertTrue(final.results.isEmpty())
+        assertTrue(final.failedSources > 0)
+        assertNotNull(searchErrorForEmission(final))
+    }
+
+    /** PD-3：主候选搜索流正常结束但一个回包都没有（无可用源）→ 同样计为失败。 */
+    @Test
+    fun buildSearchFlow_noUpdatesAtAll_reportsError() = runTest {
+        val emissions = buildSearchFlow(
+            query = "abc",
+            selectedApiLineId = "line1",
+            expandInitials = { _, _ -> emptyList() },
+            suggestionCount = 5,
+            search = { _, _, _ -> emptyFlow() },
+        ).toList()
+        val final = emissions.last()
+        assertTrue(final.results.isEmpty())
+        assertTrue(final.failedSources > 0)
+        assertNotNull(searchErrorForEmission(final))
+    }
+
+    /** PD-3：部分失败仍保留结果展示，只给横幅文案；failedSources 仅计抛异常的候选。 */
+    @Test
+    fun buildSearchFlow_partialFailureKeepsResults() = runTest {
+        val search: suspend (String, Int, String) -> Flow<MultiSourceSearchUpdate> = { _, _, keyword ->
+            when (keyword) {
+                "A" -> flowOf(
+                    MultiSourceSearchUpdate(
+                        movies = listOf(movie("line1", 1, "A")),
+                        completedSources = 1,
+                        totalSources = 1,
+                        moviesBySource = mapOf("line1" to listOf(movie("line1", 1, "A"))),
+                    ),
+                )
+                else -> flow { throw IOException("次候选超时") }
+            }
+        }
+        val emissions = buildSearchFlow(
+            query = "xyj",
+            selectedApiLineId = "line1",
+            expandInitials = { _, _ -> listOf("A", "B") },
+            suggestionCount = 5,
+            search = search,
+        ).toList()
+        val final = emissions.last()
+        // 主候选结果保留，次候选失败计数但不清空结果。
+        assertEquals(listOf("A"), final.results.map { it.name })
+        assertEquals(1, final.failedSources)
+        val error = searchErrorForEmission(final)
+        assertNotNull(error)
+        assertTrue(error!!.contains("已展示其余来源结果"))
     }
 
     private fun movie(apiLineId: String, id: Int, name: String): Movie = Movie(

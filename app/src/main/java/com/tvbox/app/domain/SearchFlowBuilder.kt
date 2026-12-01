@@ -1,5 +1,8 @@
 package com.tvbox.app.domain
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -18,7 +21,27 @@ data class SearchEmission(
     val resultsBySource: Map<String, List<Movie>>,
     val completedSources: Int,
     val totalSources: Int,
+    /**
+     * 本轮失败的来源数：搜索流抛异常，或主候选一个回包都没有（无可用源）。
+     * 部分失败仍按已有结果展示，仅「无结果且有失败」时才进入错误态。
+     */
+    val failedSources: Int = 0,
 )
+
+/**
+ * 把搜索快照翻译成用户可读的错误文案；无失败返回 null。
+ *
+ * 仓库层会把单源失败折叠成空列表，无法区分「没有结果」和「全部失败」，
+ * 失败信号只能来自搜索流本身（异常 / 零回包），在这里统一翻译。
+ */
+fun searchErrorForEmission(emission: SearchEmission): String? {
+    if (emission.failedSources <= 0) return null
+    return if (emission.results.isEmpty()) {
+        "所有视频源搜索失败（${emission.failedSources} 个来源未返回），请检查网络后重试"
+    } else {
+        "${emission.failedSources} 个视频源搜索失败，已展示其余来源结果"
+    }
+}
 
 /**
  * 把「单个查询词」构建成可取消的冷搜索流（S5-27）。
@@ -26,7 +49,9 @@ data class SearchEmission(
  * 职责（与旧 ViewModel.submitSearch 内联逻辑等价，但提升为纯 Flow）：
  * 1. 拼音首字母（如 xclf）先扩展为候选中文片名，多候选并行搜索以缩短总延迟；
  * 2. 主候选（可信度最高）一旦产出结果，忽略其余低可信候选的增量，避免稀释主结果；
- * 3. 增量结果按 (apiLineId, movieId) 去重合并后逐个发射。
+ * 3. 增量结果按 (apiLineId, movieId) 去重合并后逐个发射；
+ * 4. 来源失败（搜索流异常或主候选零回包）计入 failedSources，
+ *    供 UI 区分「没有结果」与「全部失败」（PD-3）。
  *
  * 关键点：返回的是**冷流且可取消**。上游 `flatMapLatest` 在 query 变化时会取消本流，
  * 从而保证「输 a → 立刻改 ab → 立刻改 abc」三个并发搜索中，旧搜索的迟到回包不会
@@ -48,33 +73,64 @@ fun buildSearchFlow(
     var mergedResults: List<Movie> = emptyList()
     var mergedBySource: Map<String, List<Movie>> = emptyMap()
     var totalSources = 0
-    val foundResults = BooleanArray(keywords.size)
+    var lastCompletedSources = 0
+    // PE-9：主候选是否已产出结果。AtomicBoolean 显式保证跨协程可见性，
+    // 不再依赖 BooleanArray 元素写入恰好被其他线程看到。
+    val primaryFound = AtomicBoolean(false)
+    val failedSources = AtomicInteger(0)
     // 多候选 launch 会并发 collect；合并状态必须在同一把锁内 read-modify-write，
     // 否则在 Default/IO 调度器上会丢失回包。持锁只生成快照，send 在锁外挂起。
     val mergeMutex = Mutex()
     coroutineScope {
         keywords.forEachIndexed { index, keyword ->
             launch {
-                search(selectedApiLineId, 1, keyword).collect { update ->
-                    if (foundResults[0] && index > 0) return@collect
-                    val emission = mergeMutex.withLock {
-                        totalSources = maxOf(totalSources, update.totalSources)
-                        if (update.movies.isNotEmpty() && index == 0) foundResults[0] = true
-                        mergedResults = mergeMoviesBySourceAndId(mergedResults, update.movies)
-                        mergedBySource = mergeMoviesBySourceMap(mergedBySource, update.moviesBySource)
-                        SearchEmission(
-                            results = mergedResults,
-                            resultsBySource = mergedBySource,
-                            completedSources = update.completedSources,
-                            totalSources = maxOf(totalSources, update.completedSources),
-                        )
+                var updates = 0
+                try {
+                    search(selectedApiLineId, 1, keyword).collect { update ->
+                        updates++
+                        if (index > 0 && primaryFound.get()) return@collect
+                        val emission = mergeMutex.withLock {
+                            totalSources = maxOf(totalSources, update.totalSources)
+                            lastCompletedSources = maxOf(lastCompletedSources, update.completedSources)
+                            if (update.movies.isNotEmpty() && index == 0) primaryFound.set(true)
+                            mergedResults = mergeMoviesBySourceAndId(mergedResults, update.movies)
+                            mergedBySource = mergeMoviesBySourceMap(mergedBySource, update.moviesBySource)
+                            SearchEmission(
+                                results = mergedResults,
+                                resultsBySource = mergedBySource,
+                                completedSources = update.completedSources,
+                                totalSources = maxOf(totalSources, update.completedSources),
+                                failedSources = failedSources.get(),
+                            )
+                        }
+                        // channelFlow 允许多个 launch 子协程并发 send；外层取消时自动关闭通道，
+                        // 这正是 flatMapLatest 切换 query 时取消旧搜索的语义来源。
+                        send(emission)
                     }
-                    // channelFlow 允许多个 launch 子协程并发 send；外层取消时自动关闭通道，
-                    // 这正是 flatMapLatest 切换 query 时取消旧搜索的语义来源。
-                    send(emission)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Throwable) {
+                    // PD-3：仓库层把单源失败折叠成空列表，异常是这里唯一的失败信号。
+                    failedSources.incrementAndGet()
+                    return@launch
                 }
+                // 主候选一个回包都没有：视为「无可用源」，同样计入失败。
+                if (index == 0 && updates == 0) failedSources.incrementAndGet()
             }
         }
+    }
+    // 全部候选结束后若存在失败，补发最终快照，让 UI 拿到 failedSources 判定错误态。
+    val failed = failedSources.get()
+    if (failed > 0) {
+        send(
+            SearchEmission(
+                results = mergedResults,
+                resultsBySource = mergedBySource,
+                completedSources = lastCompletedSources,
+                totalSources = totalSources,
+                failedSources = failed,
+            )
+        )
     }
 }
 

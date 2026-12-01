@@ -126,18 +126,21 @@ private val EPG_SPACES_REGEX = Regex("\\s+")
  * 空或非法值跟随设备默认时区。带显式偏移的时间戳不受影响。
  */
 fun parseXmltvEpg(raw: String, timezoneId: String = ""): Map<String, List<EpgProgram>> {
+    // EPG-1：先按体积上限截断再做 strip/扫描。stripXmlCommentsAndCdata 会对输入产生
+    // 一到两份全量副本，超大源在截断前复制会把峰值内存翻倍；DTD/ENTITY 声明位于文档
+    // 头部，截掉尾部不影响 XXE 判定，超限内容本来也不参与解析。
+    val text = if (raw.length > EPG_MAX_TEXT_CHARS) raw.substring(0, EPG_MAX_TEXT_CHARS) else raw
     // 入口即拒绝 DTD 内部子集与 ENTITY：二者才是 XXE / billion laughs 的载体，
     // 绝不展开实体，避免在后续正则匹配中造成回溯爆炸。
     // L5：扫描前先剥离 XML 注释与 CDATA——注释里提到 `<!DOCTYPE`、CDATA 中出现 `<!DOCTYPE`
     // 字面属正常内容，不应触发整份拒绝；真实 DTD 声明仍在正文，XXE 防护不变。
     // 兼容性：仅带外部 DTD（`<!DOCTYPE tv SYSTEM "xmltv.dtd">`，无内部子集、无 ENTITY）的
     // 真实 EPG 源（如 51zmt）放行——正则解析既不联网取 DTD 也不展开实体，无 XXE 风险。
-    val dtdScanText = stripXmlCommentsAndCdata(raw)
+    val dtdScanText = stripXmlCommentsAndCdata(text)
     if (EPG_DOCTYPE_INTERNAL_SUBSET_REGEX.containsMatchIn(dtdScanText)) return emptyMap()
     if (EPG_ENTITY_REGEX.containsMatchIn(dtdScanText)) return emptyMap()
     val channelsById = linkedMapOf<String, MutableList<String>>()
     val programmes = linkedMapOf<String, MutableList<EpgProgram>>()
-    val text = if (raw.length > EPG_MAX_TEXT_CHARS) raw.substring(0, EPG_MAX_TEXT_CHARS) else raw
     // 嵌套深度防护：`<channel>`/`<programme>` 在 XMLTV 里不允许自嵌套，超过 2 层即视为畸形源，
     // 截断到首个异常嵌套位置，保留前面已合法的部分（与「超大文本截断」同风格）。
     val safeText = truncateEpgByDepth(text)

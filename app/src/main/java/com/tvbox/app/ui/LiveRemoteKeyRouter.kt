@@ -45,6 +45,11 @@ data class LiveRemoteState(
     val uiState: UIState = UIState.FULLSCREEN,
     val numberInput: String = "",
     val numberInputNonce: Int = 0,
+    /**
+     * PB-4：频道浮层是否处于 L2（二级分类频道层）。
+     * 由页面把面板 stage 状态接入路由；CHANNEL_LIST 态下 BACK 要先退回 L1，L1 才整体关闭。
+     */
+    val channelPanelAtL2: Boolean = false,
 )
 
 sealed interface LiveRemoteEffect {
@@ -54,6 +59,8 @@ sealed interface LiveRemoteEffect {
     data object NextSource : LiveRemoteEffect
     data object OpenController : LiveRemoteEffect
     data object OpenChannelList : LiveRemoteEffect
+    /** PB-4：频道浮层 L2 → 退回 L1 分类层（不关闭浮层）。 */
+    data object BackToGroupList : LiveRemoteEffect
     data object ClosePanel : LiveRemoteEffect
     data object ExitLive : LiveRemoteEffect
     data object CommitNumber : LiveRemoteEffect
@@ -121,6 +128,22 @@ class LiveRemoteKeyRouter(
                 state.uiState == UIState.CHANNEL_LIST
             if (!hasLocalOverlay && !exitLiveOnBackInFullscreen) return null
             return if (up) onBack(state) else LiveRemoteResult(state)
+        }
+
+        // 菜单键的开关判定先于状态隔离：CHANNEL_LIST 态下菜单键 = 收起频道列表。
+        // 若留在下方绑定翻译里则不可达——非 FULLSCREEN 态在下方已全部放行，
+        // 菜单键就只有「开」没有「关」（PB-6）。仅当菜单键确实绑定 Menu 语义时生效，
+        // 用户自定义键位（菜单键映射其它动作）保持原放行行为。
+        if (
+            action == AndroidKeyEvent.KEYCODE_MENU &&
+            state.uiState == UIState.CHANNEL_LIST &&
+            bindings.actionsFor(action).any { it == RemoteKeyAction.Menu }
+        ) {
+            if (!up) return LiveRemoteResult(state)
+            return LiveRemoteResult(
+                state.copy(uiState = UIState.FULLSCREEN),
+                listOf(LiveRemoteEffect.ClosePanel),
+            )
         }
 
         // 状态隔离：面板打开时除 BACK 外全部放行，由面板焦点链处理。
@@ -243,7 +266,22 @@ class LiveRemoteKeyRouter(
             )
             LiveRemoteResult(cleared, listOf(LiveRemoteEffect.NumberChanged("")))
         }
-        state.uiState == UIState.CONTROLLER || state.uiState == UIState.CHANNEL_LIST -> {
+        // PB-4：频道浮层是两级结构（L1 分类 → L2 频道）。BACK 在 L2 时先退回 L1，
+        // 到 L1 才整体关闭；此前一步 ClosePanel 会让面板内「L2 退回 L1」的语义完全失效。
+        state.uiState == UIState.CHANNEL_LIST -> {
+            if (state.channelPanelAtL2) {
+                LiveRemoteResult(
+                    state.copy(channelPanelAtL2 = false),
+                    listOf(LiveRemoteEffect.BackToGroupList),
+                )
+            } else {
+                LiveRemoteResult(
+                    state.copy(uiState = UIState.FULLSCREEN),
+                    listOf(LiveRemoteEffect.ClosePanel),
+                )
+            }
+        }
+        state.uiState == UIState.CONTROLLER -> {
             LiveRemoteResult(
                 state.copy(uiState = UIState.FULLSCREEN),
                 listOf(LiveRemoteEffect.ClosePanel),
@@ -452,6 +490,7 @@ fun LivePlayerRemoteShell(
                     LiveRemoteEffect.OpenController,
                     LiveRemoteEffect.OpenChannelList,
                     LiveRemoteEffect.ClosePanel,
+                    LiveRemoteEffect.BackToGroupList,
                     is LiveRemoteEffect.NumberChanged,
                     is LiveRemoteEffect.NumberMove,
                     LiveRemoteEffect.TogglePlayback,

@@ -111,6 +111,7 @@ import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.HistoryPolicy
 import com.tvbox.app.domain.KidsLockPolicy
 import com.tvbox.app.domain.LiveInfoBannerDuration
+import com.tvbox.app.domain.effectiveKidsLockPinHash
 import com.tvbox.app.domain.metrics
 import com.tvbox.app.domain.PLAYER_SPEED_STEPS
 import com.tvbox.app.domain.PerSourceTimeout
@@ -538,6 +539,8 @@ private fun categoryDeviationCount(category: MobileSettingCategory, settings: Ap
         MobileSettingCategory.General -> listOf(
             settings.deviceMode != d.deviceMode,
             settings.themeAccent != d.themeAccent,
+            // TV 端独有的字号设置也纳入统计，避免 TV 调过字号后手机端仍显示「已全部默认」。
+            settings.fontScale != d.fontScale,
             settings.updateChannel != d.updateChannel,
             settings.crashLogLocalOnly != d.crashLogLocalOnly,
         ).count { it }
@@ -673,7 +676,7 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         SettingsRow(
             icon = Icons.Default.Info,
             title = "更新渠道",
-            subtitle = "后台下载 → SHA-256 → 系统安装器 · 当前 ${state.appSettings.updateChannel.displayName}",
+            subtitle = "后台下载 → 系统安装器校验安装 · 当前 ${state.appSettings.updateChannel.displayName}",
             stackedTrailing = true,
             trailing = {
                 ChoiceChips(
@@ -1942,7 +1945,8 @@ private fun BoolSettingRow(
 private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    val enabled = KidsLockPolicy.isEnabled(state.appSettings.kidsLockPinHash)
+    // PF-5：统一读 kidsLockPinHash（旧 parentalLockPin 迁移前经回退等效可读）。
+    val enabled = KidsLockPolicy.isEnabled(state.appSettings.effectiveKidsLockPinHash())
     SettingsRow(
         icon = Icons.Default.Settings,
         title = "少儿锁",
@@ -1981,7 +1985,8 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                             error = "请输入 4~6 位数字 PIN"
                         } else {
                             val hash = KidsLockPolicy.hashPin(draft)
-                            actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash) }
+                            // PF-5：写唯一字段并清空旧 TV 端字段，防止回退复活旧 PIN。
+                            actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "") }
                             draft = ""
                             error = null
                         }
@@ -1990,7 +1995,8 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                     TextButton(
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
-                        actions.updateAppSettings { s -> s.copy(kidsLockPinHash = "") }
+                        // PF-5：关闭锁必须连旧字段一起清空，否则回退读取会让旧 TV 端 PIN「复活」。
+                        actions.updateAppSettings { s -> s.copy(kidsLockPinHash = "", parentalLockPin = "") }
                         draft = ""
                         error = null
                     },

@@ -71,4 +71,46 @@ class KidsLockPolicyTest {
         assertFalse(KidsLockPolicy.isScreenTimeLimitActive(settings.screenTimeLimitMinutes))
         assertFalse(KidsLockPolicy.shouldRestrictInteraction(settings.drivingMode, true))
     }
+
+    // ── PF-5：双端 PIN 统一到 kidsLockPinHash 的迁移与回退读取 ──
+
+    @Test
+    fun `legacy parental pin migrates into kids lock hash and clears old field`() {
+        val legacy = AppSettings(parentalLockPin = ParentalLock.hashPin("1234"))
+        val migrated = migrateLegacyParentalLockPin(legacy)
+        assertEquals(legacy.parentalLockPin, migrated.kidsLockPinHash)
+        assertEquals("", migrated.parentalLockPin)
+        // 两端同为 SHA-256 前 16 位十六进制：迁移后手机端策略与电视端校验都能直接命中。
+        assertTrue(KidsLockPolicy.matches("1234", migrated.kidsLockPinHash))
+        assertTrue(ParentalLock.verifyPin("1234", migrated.kidsLockPinHash))
+    }
+
+    @Test
+    fun `migration keeps existing kids hash and is idempotent`() {
+        val kidsHash = KidsLockPolicy.hashPin("246810")
+        val both = AppSettings(kidsLockPinHash = kidsHash, parentalLockPin = ParentalLock.hashPin("1234"))
+        val migrated = migrateLegacyParentalLockPin(both)
+        // 新字段已有值时以新字段为准，旧摘要不覆盖、也不被误清。
+        assertEquals(kidsHash, migrated.kidsLockPinHash)
+        assertEquals(both.parentalLockPin, migrated.parentalLockPin)
+        // 幂等：重复迁移无副作用。
+        assertEquals(migrated, migrateLegacyParentalLockPin(migrated))
+        assertEquals(AppSettings(), migrateLegacyParentalLockPin(AppSettings()))
+    }
+
+    @Test
+    fun `effective hash prefers kids field and falls back to legacy`() {
+        assertEquals("", AppSettings().effectiveKidsLockPinHash())
+        val kidsHash = KidsLockPolicy.hashPin("123456")
+        assertEquals(
+            kidsHash,
+            AppSettings(kidsLockPinHash = kidsHash, parentalLockPin = ParentalLock.hashPin("1234"))
+                .effectiveKidsLockPinHash(),
+        )
+        val legacy = AppSettings(parentalLockPin = ParentalLock.hashPin("1234"))
+        assertEquals(legacy.parentalLockPin, legacy.effectiveKidsLockPinHash())
+        // 统一读取与迁移结果在迁移前等价：门禁不因字段拆分失效。
+        assertTrue(KidsLockPolicy.isEnabled(legacy.effectiveKidsLockPinHash()))
+        assertTrue(ParentalLock.isConfigured(legacy.effectiveKidsLockPinHash()))
+    }
 }

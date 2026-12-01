@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.nio.charset.Charset
 import java.util.zip.GZIPOutputStream
 
 /**
@@ -79,5 +80,31 @@ class RemoteEpgRepositoryTest {
         assertEquals(sampleXmltv, decoded)
         val programs = parseXmltvEpg(decoded)
         assertEquals(1, programs["CCTV1"].orEmpty().size)
+    }
+
+    // ---- PB-8：GBK/GB2312 源编码兼容回归 ----
+
+    @Test
+    fun gbkDeclaredXmltvDecodesViaDeclaredCharset() {
+        val xml = """<?xml version="1.0" encoding="GBK"?><tv><channel id="1">""" +
+            """<display-name>央视中文</display-name></channel></tv>"""
+        val gbkBytes = xml.toByteArray(Charset.forName("GBK"))
+        val decoded = decodeEpgPayload(gbkBytes)
+        assertTrue("声明 GBK 的正文必须按声明编码解码", decoded.contains("央视中文"))
+    }
+
+    @Test
+    fun gbkBytesWithoutDeclarationFallBackToGb18030() {
+        // 无 encoding 声明的 GBK 正文：严格 UTF-8（REPORT）解码失败 → GB18030 回退不乱码。
+        val text = "中文频道测试一二三"
+        val decoded = decodeEpgPayload(text.toByteArray(Charset.forName("GBK")))
+        assertEquals(text, decoded)
+    }
+
+    @Test
+    fun utf8PayloadStillDecodesCleanly() {
+        // 纯 UTF-8 内容不受回退逻辑影响。
+        val text = "纯 UTF-8 节目单 English only 123"
+        assertEquals(text, decodeEpgPayload(text.toByteArray(Charsets.UTF_8)))
     }
 }

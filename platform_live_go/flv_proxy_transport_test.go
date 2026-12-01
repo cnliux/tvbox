@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -428,4 +429,119 @@ func TestStreamLoopUsesPlannedHandover(t *testing.T) {
 	}
 	t.Fatalf("4 秒内未发生计划内交接（会话数=%d，统计=%s）",
 		atomic.LoadInt64(&sessions), proxy.statsJSON())
+}
+
+// proxyHasEvent 在 recentEvents 环形缓冲里查找包含指定子串的事件。
+func proxyHasEvent(proxy *flvProxy, needle string) bool {
+	proxy.statsMu.Lock()
+	defer proxy.statsMu.Unlock()
+	for _, event := range proxy.recentEvents {
+		if strings.Contains(event, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// leakProbeWriter 在「预备连接已就绪后的第一次写出」时断开播放器：
+// consume 恰在该次写出后检查交接信号并返回 errHandover，streamLoop 随即
+// 把交接来的 preparedNext 挂上，再从循环条件（无客户端）退出——
+// 这正是 PC-6 的泄漏窗口。
+type leakProbeWriter struct {
+	buf     bytes.Buffer
+	proxy   *flvProxy
+	dropped atomic.Bool
+}
+
+func (f *leakProbeWriter) Header() http.Header { return http.Header{} }
+func (f *leakProbeWriter) WriteHeader(int)     {}
+func (f *leakProbeWriter) Flush()              {}
+func (f *leakProbeWriter) Write(b []byte) (int, error) {
+	if f.proxy != nil && proxyHasEvent(f.proxy, "prepareReady") && !f.dropped.Swap(true) {
+		f.proxy.dropClient()
+	}
+	return f.buf.Write(b)
+}
+
+// PC-6 回归：播放器断开导致 streamLoop 退出时，未被消费的计划内交接连接
+// （preparedNext，已被 take()、20s hold timeout 不再兜底）必须被关闭。
+// 旧实现泄漏 1 条上游 CDN 连接直到整个代理销毁；修复后退出即关。
+func TestStreamLoopClosesUnusedPreparedOnExit(t *testing.T) {
+	var active int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&active, 1)
+		defer atomic.AddInt64(&active, -1)
+		w.Header().Set("Content-Type", "video/x-flv")
+		_, _ = w.Write([]byte{'F', 'L', 'V', 0x01, 0x05, 0, 0, 0, 9, 0, 0, 0, 0})
+		flusher, _ := w.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		ticker := time.NewTicker(30 * time.Millisecond)
+		defer ticker.Stop()
+		ts := int64(0)
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				var frame bytes.Buffer
+				writeTestFLVEx(&frame, []testFrame{{ts: ts, video: true, keyframe: true}})
+				_, _ = w.Write(frame.Bytes()[flvProxyHeaderSize+flvProxyPrevTagSizeLen:])
+				if flusher != nil {
+					flusher.Flush()
+				}
+				ts += 30
+			}
+		}
+	}))
+	defer upstream.Close()
+
+	service := &Service{byID: map[string]Adapter{
+		"huya": &fakeProxyAdapter{streamURL: upstream.URL},
+	}}
+	downstream := &leakProbeWriter{}
+	proxy := &flvProxy{
+		service:    service,
+		site:       "huya",
+		tuning:     siteTuningFor("huya"),
+		roomID:     "1001",
+		httpClient: &http.Client{Transport: &http.Transport{DisableCompression: true}},
+		client:     &flvProxyClient{writer: downstream, flusher: downstream, done: make(chan struct{})},
+	}
+	downstream.proxy = proxy
+	// 极小标称/提前量加速预建（白盒测试，绕过 setter 钳制，与既有用例同款手法）。
+	huyaPlannedRefreshLeadOverride.Store(60)
+	huyaNominalSessionOverride.Store(200)
+	defer resetHuyaTuning()
+	proxy.ctx, proxy.cancel = context.WithCancel(context.Background())
+	defer proxy.cancel()
+
+	loopDone := make(chan struct{})
+	go func() {
+		proxy.streamLoop()
+		close(loopDone)
+	}()
+
+	select {
+	case <-loopDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("断开播放器后 streamLoop 未退出，统计=%s", proxy.statsJSON())
+	}
+
+	// 场景守卫：必须确实发生过交接（preparedNext 在退出时处于「已就位未消费」状态），
+	// 否则本用例没有覆盖泄漏窗口。
+	if !proxyHasEvent(proxy, "plannedHandover") {
+		t.Fatalf("未发生计划内交接，用例未覆盖泄漏窗口，统计=%s", proxy.statsJSON())
+	}
+
+	// p.ctx 仍存活（代理在等重连）：修复后交接连接应随 streamLoop 退出被关闭。
+	idleDeadline := time.Now().Add(2 * time.Second)
+	for atomic.LoadInt64(&active) > 0 {
+		if time.Now().After(idleDeadline) {
+			t.Fatalf("streamLoop 退出后上游连接未关闭，仍活跃 %d 条，统计=%s",
+				atomic.LoadInt64(&active), proxy.statsJSON())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
