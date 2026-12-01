@@ -625,13 +625,23 @@ class TvBoxViewModel(
                                 // 让标题最相关、刚看过的结果排在前面。扁平结果用于 TV，
                                 // 每源分组各自排序用于手机端的按源展示。源健康度留作后续学习闭环的钩子。
                                 // v1.0.67：只取最近 20 条作为「最近观看」加权，避免全部历史都算“最近”。
+                                // v1.0.68：先做相关度过滤（剔除标题零命中的模糊召回，借鉴 webhtv
+                                // 精准命中优先；全不命中时原样返回保召回），再排序。
                                 val recentKeys = SearchRelevanceRanker.watchKeys(
                                     _state.value.historyItems.take(20),
                                 )
                                 emission.copy(
-                                    results = SearchRelevanceRanker.rank(query, emission.results, recentKeys),
+                                    results = SearchRelevanceRanker.rank(
+                                        query,
+                                        SearchRelevanceRanker.filterRelevant(query, emission.results),
+                                        recentKeys,
+                                    ),
                                     resultsBySource = emission.resultsBySource.mapValues { (_, list) ->
-                                        SearchRelevanceRanker.rank(query, list, recentKeys)
+                                        SearchRelevanceRanker.rank(
+                                            query,
+                                            SearchRelevanceRanker.filterRelevant(query, list),
+                                            recentKeys,
+                                        )
                                     },
                                 )
                             }

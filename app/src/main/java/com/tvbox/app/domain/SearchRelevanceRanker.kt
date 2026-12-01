@@ -10,6 +10,9 @@ import com.tvbox.app.data.PinyinInitialsMatcher
  * 更相关的片不会稳定地排在前面。这里在 ViewModel 写回 UI 前加一道纯排序：
  *
  * - 标题匹配度：精确(==) > 前缀(startsWith) > 子串(contains) > 拼音首字母 > 其它；
+ *   比较前对两侧做空白归一化（去掉全部空白字符），带空格的源标题也能命中；
+ * - 相关度过滤：[filterRelevant] 剔除标题与查询词零命中的模糊召回（借鉴 webhtv/
+ *   FongMi「精准命中优先」），全部不命中时原样返回保召回；
  * - 最近观看：在 [recentWatchKeys] 中的条目叠加 [RECENCY_BONUS]（"刚看过的排前面"）；
  * - 源健康度：可选 [sourceHealthBonus] 按 apiLineId 加权（快/成功的源略高，留作后续接
  *   站点健康学习闭环的钩子；轻量版默认不传，不影响标题+最近观看排序）。
@@ -22,10 +25,16 @@ import com.tvbox.app.data.PinyinInitialsMatcher
  */
 object SearchRelevanceRanker {
 
-    private const val EXACT = 100
-    private const val PREFIX = 60
-    private const val SUBSTRING = 30
-    private const val PINYIN = 15
+    /** 标题匹配档位分值：精确 > 前缀 > 子串 > 拼音首字母 > 不相关(0)。公开供测试断言。 */
+    const val EXACT_TIER = 100
+    const val PREFIX_TIER = 60
+    const val SUBSTRING_TIER = 30
+    const val PINYIN_TIER = 15
+
+    private const val EXACT = EXACT_TIER
+    private const val PREFIX = PREFIX_TIER
+    private const val SUBSTRING = SUBSTRING_TIER
+    private const val PINYIN = PINYIN_TIER
 
     /**
      * 最近观看叠加分。刻意取得比档内最小分差（SUBSTRING 30 → PINYIN 15 = 15）还小，
@@ -39,18 +48,45 @@ object SearchRelevanceRanker {
      * [sourceHealthBonus] 不在这里加，交给 [rank] 统一处理，便于单独测试标题分。
      */
     fun score(query: String, movie: Movie, recentWatchKeys: Set<String>): Int {
-        val q = query.trim()
-        val name = movie.name.trim()
+        if (query.trim().isEmpty() || movie.name.trim().isEmpty()) return 0
+        val recency = if (watchKey(movie) in recentWatchKeys) RECENCY_BONUS else 0
+        return titleTier(query, movie.name) + recency
+    }
+
+    /**
+     * 标题匹配档位：精确(100) > 前缀(60) > 子串(30) > 拼音首字母(15) > 不相关(0)。
+     * 比较前对查询与标题做空白归一化（去掉全部空白字符）：很多源的标题/简介带空格
+     * 或间隔号（如「庆 余年」），不做归一化会把本该命中的结果判成不相关。
+     */
+    internal fun titleTier(query: String, title: String): Int {
+        val q = query.trim().removeWhitespace()
+        val name = title.trim().removeWhitespace()
         if (q.isEmpty() || name.isEmpty()) return 0
-        val titleTier = when {
+        return when {
             name.equals(q, ignoreCase = true) -> EXACT
             name.startsWith(q, ignoreCase = true) -> PREFIX
             name.contains(q, ignoreCase = true) -> SUBSTRING
             PinyinInitialsMatcher.matches(name, q) -> PINYIN
             else -> 0
         }
-        val recency = if (watchKey(movie) in recentWatchKeys) RECENCY_BONUS else 0
-        return titleTier + recency
+    }
+
+    private fun String.removeWhitespace(): String = buildString(length) {
+        for (c in this@removeWhitespace) if (!c.isWhitespace()) append(c)
+    }
+
+    /**
+     * 相关度过滤（借鉴 webhtv/FongMi「精准命中优先」的搜索展示）：
+     * 只保留标题与查询词有命中（档位 > 0）的结果，剔除标题完全不沾边的
+     * 模糊召回（多源聚合时各源自带的松散匹配）。全部不命中时原样返回，
+     * 保证搜索召回不丢失——宁可通过，也不把整个结果区清空。
+     *
+     * 与 [rank] 配套使用：先过滤再排序，UI 上“搜索结果 N 个”即为相关命中数。
+     */
+    fun filterRelevant(query: String, results: List<Movie>): List<Movie> {
+        if (results.size <= 1 || query.isBlank()) return results
+        val relevant = results.filter { titleTier(query, it.name) > 0 }
+        return if (relevant.isEmpty()) results else relevant
     }
 
     /**

@@ -108,4 +108,41 @@ class SearchRelevanceRankerTest {
         )
         assertEquals(setOf("ruyi:42"), SearchRelevanceRanker.watchKeys(listOf(item)))
     }
+
+    @Test
+    fun filterRelevantDropsZeroHitResults() {
+        // 标题与查询词零命中的模糊召回被剔除；命中的保持原相对顺序。
+        val results = listOf(
+            movie("三体", 1),
+            movie("庆余年", 2),
+            movie("狂飙", 3),
+            movie("庆余年2", 4),
+        )
+        val filtered = SearchRelevanceRanker.filterRelevant("庆余年", results)
+        assertEquals(listOf("庆余年", "庆余年2"), idsOf(filtered))
+    }
+
+    @Test
+    fun filterRelevantKeepsAllWhenNothingMatches() {
+        // 全部不命中时原样返回：宁可保留模糊召回，也不把结果区清空。
+        val results = listOf(movie("三体", 1), movie("狂飙", 2))
+        assertTrue(SearchRelevanceRanker.filterRelevant("庆余年", results) === results)
+    }
+
+    @Test
+    fun filterRelevantPassesThroughBlankQueryOrSingleItem() {
+        val two = listOf(movie("三体", 1), movie("狂飙", 2))
+        assertTrue(SearchRelevanceRanker.filterRelevant("  ", two) === two)
+        val single = listOf(movie("三体", 1))
+        assertTrue(SearchRelevanceRanker.filterRelevant("三体", single) === single)
+    }
+
+    @Test
+    fun whitespaceInTitleOrQueryStillMatches() {
+        // 源标题/查询词带空格：归一化后仍按精确/前缀/子串命中。
+        assertEquals(SearchRelevanceRanker.EXACT_TIER, SearchRelevanceRanker.titleTier("庆余年", "庆 余年"))
+        assertEquals(SearchRelevanceRanker.PREFIX_TIER, SearchRelevanceRanker.titleTier("庆 余年", "庆余年2"))
+        assertEquals(SearchRelevanceRanker.SUBSTRING_TIER, SearchRelevanceRanker.titleTier("庆余年", "大宋之庆余年"))
+        assertEquals(0, SearchRelevanceRanker.titleTier("庆余年", "三体"))
+    }
 }

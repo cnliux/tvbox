@@ -138,11 +138,17 @@ fun SearchScreen(
     // 候选词（热门/搜索记录）区焦点：搜索结果为空时，遥控器从搜索框下键落到这里，
     // 避免 moveToResults 空转导致焦点“卡死”、遥控器无法继续操作。
     val candidatesFocus = rememberTvFocusRequest()
+    // v1.0.68 修复「下键进不了结果卡」：resultsFocus.anchor 只在 returnFocus.lastKey == null
+    // 时挂在第一张卡上（从详情返回后就不再挂载），request() 会静默失败，焦点卡死在输入框。
+    // 依次回退：结果锚点 → 第一张卡的 ReturnFocus 请求器 → 焦点系统 moveFocus(Down)。
+    val focusManager = LocalFocusManager.current
     val moveToResults: () -> Unit = {
-        if (state.searchResults.isNotEmpty()) {
-            resultsFocus.request()
-        } else {
-            candidatesFocus.request()
+        when {
+            state.searchResults.isEmpty() -> candidatesFocus.request()
+            resultsFocus.request() -> Unit
+            state.searchResults.firstOrNull()
+                ?.let { returnFocus.request("${it.apiLineId}:${it.id}") } == true -> Unit
+            else -> focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
         }
     }
     // 离开搜索页（点进详情/播放、切底部 Tab、按返回）时把关键词与结果一起清掉。
