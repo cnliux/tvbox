@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.67/20067",
-  "versionCode": 20067,
-  "versionName": "1.0.67",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.67/juhe-video-v1.0.67.apk",
-  "apkSha256": "dd90d0fbd2939c8a2e82c878f85d971955100ce995610041e588fa66942a141d",
+   "createdBy": "1.0.68/20068",
+  "versionCode": 20068,
+  "versionName": "1.0.68",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.68/juhe-video-v1.0.68.apk",
+  "apkSha256": "e0a13a14b70839e9dca39064c5fc4c9a423363343c0ace2514341e9f41dae09e",
   "apkSize": 27029808,
   "force": false,
   "changelog": [],
-  "release_highlights": ["手机搜索结果的「投屏」胶囊现在是独立可点击、可聚焦的无障碍按钮，TalkBack 能单独读到；点投屏后 500ms 内不会再误进影片详情；", "TV 设置里「遥控器快捷键 / 键位绑定 / 第三方代理 / 开源许可 / 隐私政策」弹窗关闭后，焦点会回到刚才的按钮，遥控器不再需要重新从上往下找；", "平台直播出现失败卡时，OK 键会优先给卡上的焦点按钮，不会被全局路由抢去打开节目列表；搜索「刚看过」加权只取最近 20 条历史。"],
+  "release_highlights": ["搜索结果不再混入大量不相关影片：标题与关键词完全不沾边的模糊召回会被剔除，只保留精确/前缀/子串/拼音命中的结果；全部不命中时仍完整展示，不会误杀召回；", "遥控器在搜索框按「下」现在稳定进入结果列表：从详情返回后、以及手机布局下也都能进去，不再出现焦点卡死在输入框；", "带空格的源标题（如「庆 余年」）现在也能被搜索命中。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.67/juhe-video-v1.0.67.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.67/juhe-video-v1.0.67.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.68/juhe-video-v1.0.68.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.68/juhe-video-v1.0.68.apk"
   ]
 }
