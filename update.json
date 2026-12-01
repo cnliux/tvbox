@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.68/20068",
-  "versionCode": 20068,
-  "versionName": "1.0.68",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.68/juhe-video-v1.0.68.apk",
-  "apkSha256": "e0a13a14b70839e9dca39064c5fc4c9a423363343c0ace2514341e9f41dae09e",
+   "createdBy": "1.0.69/20069",
+  "versionCode": 20069,
+  "versionName": "1.0.69",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.69/juhe-video-v1.0.69.apk",
+  "apkSha256": "2f61d66b854c9103b84e6680d5ea53f2257ed1e1736cc327e5bb872c6a4a70a6",
   "apkSize": 27029808,
   "force": false,
   "changelog": [],
-  "release_highlights": ["搜索结果不再混入大量不相关影片：标题与关键词完全不沾边的模糊召回会被剔除，只保留精确/前缀/子串/拼音命中的结果；全部不命中时仍完整展示，不会误杀召回；", "遥控器在搜索框按「下」现在稳定进入结果列表：从详情返回后、以及手机布局下也都能进去，不再出现焦点卡死在输入框；", "带空格的源标题（如「庆 余年」）现在也能被搜索命中。"],
+  "release_highlights": ["电视直播频道菜单的二级分类（频道层）现在每一行都能被遥控器真正聚焦、按 OK 直接点击/播放：方向键按视觉顺序在行间移动，高亮与实际焦点不再脱节，也不会再出现「菜单打开了却按不动」的情况；触屏/鼠标现在也能直接点选分类与频道；", "菜单浏览更流畅：只有焦点行滚出屏幕时才滚动列表，快速连按方向键不再掉帧；", "手机端播放器按钮全部按 TV 端点播按钮重新设计：样式与 TV 完全同款（透明底文字按钮，播放/暂停为白底胶囊），传输排为 播放/暂停→上一集→下一集，功能按钮按「投屏→选集→线路→收藏→倍速→音轨→字幕→画面→跳过→信息→地址→设置」排列，双端一致；±10s 快进退移除（进度条拖动已覆盖）；"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.68/juhe-video-v1.0.68.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.68/juhe-video-v1.0.68.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.69/juhe-video-v1.0.69.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.69/juhe-video-v1.0.69.apk"
   ]
 }
