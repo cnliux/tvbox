@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -42,10 +43,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
@@ -67,10 +72,12 @@ import androidx.compose.ui.input.key.Key as ComposeKey
 /**
  * 电视直播页浮层：半透明频道菜单（左 340dp）+ 线路浮层。
  *
- * 交互模型（沿用项目 onPreviewKeyEvent 按键通道，不引入新框架）：
- * 浮层根节点持有唯一焦点，方向键由根节点统一解释后落到「频道行下标」，
- * 行高亮直接由下标驱动。相比多焦点区域互相抢焦点，这种单向解释
- * 在「上下选频道」的移动下不会出现焦点丢失。
+ * 交互模型（v1.0.69 重构为「真实焦点」）：
+ * 分类行 / 频道行本身可聚焦（focusable + clickable），方向键由 Compose
+ * 默认焦点遍历在行间移动，焦点变化回写下标驱动高亮；面板根用 focusGroup
+ * 把遍历约束在面板内，方向键不再逃逸到背景播放器。相比此前「根节点持有
+ * 唯一焦点 + 按键解释下标」的虚拟焦点模型，行级真实焦点彻底消除
+ * 「视觉高亮与实际焦点脱节」导致的二级分类无法聚焦/点击的问题。
  *
  * v1.0.63：频道列表改为 DIYP 式平铺——不再按源 group-title 分类
  * （无分组胶囊 / 左右切分组 / 确认折叠）；左右键被消费但不切分组。
@@ -127,20 +134,50 @@ internal fun LiveChannelOverlayPanel(
 
     val groupListState = rememberLazyListState()
     val channelListState = rememberLazyListState()
-    // F-04：面板首焦复用统一焦点请求（60ms 延迟 + 每帧重试，低端机目标节点晚进组合时不丢焦）。
-    val panelFocus = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 2)
+    // 切级首焦：进入 L1/L2 时把真实焦点放到当前高亮行（先等列表完成首帧布局再聚焦，
+    // 低端机目标行晚进组合时逐帧重试，避免首焦静默失败后整个浮层失去响应）。
+    val groupInitialFocus = remember { FocusRequester() }
+    val channelInitialFocus = remember { FocusRequester() }
 
-    // L1 焦点分类滚进可视区。
+    // L1 焦点分类滚进可视区：只在焦点行滚出可视区时才滚动，
+    // 避免此前每按一次键都无条件 scrollToItem 造成的掉帧。
     LaunchedEffect(stage, focusedGroupIndex) {
-        if (stage == 0) groupListState.scrollToItem(focusedGroupIndex.coerceAtMost(groups.size))
+        if (stage == 0 && groupRows.isNotEmpty()) {
+            val target = focusedGroupIndex.coerceIn(0, groupRows.lastIndex)
+            if (groupListState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                groupListState.scrollToItem(target)
+            }
+        }
     }
-    // L2 焦点频道滚进可视区 + 节目单预览：用「立即滚动」替代动画滚动，快速按方向键不卡顿。
+    // L2 焦点频道滚进可视区 + 节目单预览：同样只在滚出可视区时滚动。
     LaunchedEffect(stage, focusedChannelIndex, groupChannels) {
         if (stage == 1 && groupChannels.isNotEmpty()) {
-            channelListState.scrollToItem(focusedChannelIndex.coerceIn(0, groupChannels.lastIndex))
+            val target = focusedChannelIndex.coerceIn(0, groupChannels.lastIndex)
+            if (channelListState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                channelListState.scrollToItem(target)
+            }
             onPreview(groupChannels.getOrNull(focusedChannelIndex)?.value)
         } else {
             onPreview(null)
+        }
+    }
+    // 切级首焦：等新一级列表完成首帧布局后，把焦点放到当前高亮行。
+    LaunchedEffect(stage) {
+        withFrameNanos { }
+        var attempt = 0
+        while (attempt <= 2) {
+            val ok = if (stage == 0 && groupRows.isNotEmpty()) {
+                groupListState.scrollToItem(focusedGroupIndex.coerceIn(0, groupRows.lastIndex))
+                runCatching { groupInitialFocus.requestFocus() }.getOrDefault(false)
+            } else if (stage == 1 && groupChannels.isNotEmpty()) {
+                channelListState.scrollToItem(focusedChannelIndex.coerceIn(0, groupChannels.lastIndex))
+                runCatching { channelInitialFocus.requestFocus() }.getOrDefault(false)
+            } else {
+                true
+            }
+            if (ok) break
+            withFrameNanos { }
+            attempt++
         }
     }
 
@@ -165,67 +202,14 @@ internal fun LiveChannelOverlayPanel(
                 },
         )
         // DIYP 双栏结构：左侧频道列表 + 右侧当前频道节目单（节目指南）。
+        // focusGroup 把方向键焦点遍历约束在面板内：分类行/频道行本身可聚焦，
+        // 方向键在行间按视觉顺序移动，边界处焦点不逃逸到背景播放器。
         Row(
             modifier = Modifier
                 .fillMaxHeight()
                 .background(LiveTvPanelBg)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .then(panelFocus.anchor)
-                .onPreviewKeyEvent { event ->
-                    // 浮层打开期间方向键全部由本节点解释，避免外层再触发换台。
-                    // 问题 17：方向键 KeyDown/KeyUp 两段都消费——此前 KeyDown 放行，Compose 默认焦点
-                    // 移动会在「子节点不可聚焦 + 虚拟焦点」模型上尝试挪焦点，低端机或首按方向键时
-                    // 可能失焦/高亮漂移；虚拟焦点移动仍执行在 KeyUp，与外层遥控键路由时序保持一致。
-                    when (event.key) {
-                        ComposeKey.DirectionUp, ComposeKey.DirectionDown -> {
-                            if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent true
-                            when (event.key) {
-                                ComposeKey.DirectionUp -> {
-                                    if (stage == 0) focusedGroupIndex = (focusedGroupIndex - 1).coerceAtLeast(0)
-                                    else focusedChannelIndex = (focusedChannelIndex - 1).coerceAtLeast(0)
-                                    onInteraction()
-                                }
-                                ComposeKey.DirectionDown -> {
-                                    if (stage == 0) {
-                                        focusedGroupIndex = (focusedGroupIndex + 1).coerceAtMost(groups.size)
-                                    } else {
-                                        focusedChannelIndex = (focusedChannelIndex + 1).coerceAtMost(groupChannels.lastIndex)
-                                    }
-                                    onInteraction()
-                                }
-                            }
-                            true
-                        }
-                        ComposeKey.DirectionLeft, ComposeKey.DirectionRight -> {
-                            // 两级导航用上下 + 确认；左右键被消费但不切分类。
-                            if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent true
-                            true
-                        }
-                        ComposeKey.DirectionCenter, ComposeKey.Enter ->
-                            if (event.type == KeyEventType.KeyUp) {
-                                when (stage) {
-                                    // L1 确认 → 展开该分类频道（进入 L2）；正在播放的频道在此分类内则定位到它。
-                                    0 -> {
-                                        val playing = channels.getOrNull(state.liveChannelIndex)
-                                        val startIdx = groupChannels.indexOfFirst { it.value === playing }
-                                        stage = 1
-                                        focusedChannelIndex = if (startIdx >= 0) startIdx else 0
-                                        onInteraction()
-                                    }
-                                    // L2 确认 → 选中当前聚焦频道（全局下标回写）。
-                                    else -> {
-                                        val picked = groupChannels.getOrNull(focusedChannelIndex)
-                                        if (picked != null) onChannelPicked(picked.index) else onInteraction()
-                                    }
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        else -> false
-                    }
-                }
-                .focusable(),
+                .focusGroup(),
         ) {
             // ── 左栏：频道列表 ────────────────────────────────────────────
             Column(
@@ -267,6 +251,28 @@ internal fun LiveChannelOverlayPanel(
                                 title = row.first,
                                 count = row.second,
                                 isFocused = focusedGroupIndex == indexInGroups,
+                                onClick = {
+                                    // 触屏点击可能发生在焦点同步重组之前，捕获的 groupChannels
+                                    // 可能仍是上一个分类的列表——这里按行下标直接计算目标分类频道，
+                                    // 保证「确认展开」永远展开被点中的那一行。
+                                    val g = if (indexInGroups == 0) null else groups.getOrNull(indexInGroups - 1)
+                                    val target = channels.withIndex().filter {
+                                        g == null || it.value.groupName == g
+                                    }
+                                    val playing = channels.getOrNull(state.liveChannelIndex)
+                                    val startIdx = target.indexOfFirst { it.value === playing }
+                                    focusedGroupIndex = indexInGroups
+                                    stage = 1
+                                    focusedChannelIndex = if (startIdx >= 0) startIdx else 0
+                                    onInteraction()
+                                },
+                                onFocused = { focusedGroupIndex = indexInGroups },
+                                // 切级首焦锚点：LaunchedEffect(stage) 会请求该行聚焦。
+                                modifier = if (indexInGroups == focusedGroupIndex) {
+                                    Modifier.focusRequester(groupInitialFocus)
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                     }
@@ -306,6 +312,13 @@ internal fun LiveChannelOverlayPanel(
                                 hasEpg = !state.liveEpgByChannel[channel.tvgId].isNullOrEmpty() ||
                                     !state.liveEpgByChannel[channel.name].isNullOrEmpty(),
                                 onClick = { onChannelPicked(entry.index) },
+                                onFocused = { focusedChannelIndex = indexInList },
+                                // 切级首焦锚点：LaunchedEffect(stage) 会请求该行聚焦。
+                                modifier = if (indexInList == focusedChannelIndex) {
+                                    Modifier.focusRequester(channelInitialFocus)
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                     }
@@ -353,7 +366,13 @@ internal fun LiveChannelOverlayPanel(
                     )
                 }
             } else {
-                val focusedEntry = groupChannels.getOrNull(focusedChannelIndex.coerceIn(0, groupChannels.lastIndex))
+                // v1.0.69：修复崩溃——L2 期间频道列表刷新为空（或该分类消失）时
+                // lastIndex=-1，coerceIn(0, -1) 会抛 IllegalArgumentException；空列表时直接给空节目单。
+                val focusedEntry = if (groupChannels.isNotEmpty()) {
+                    groupChannels.getOrNull(focusedChannelIndex.coerceIn(0, groupChannels.lastIndex))
+                } else {
+                    null
+                }
                 LiveEpgGuideGrid(
                     channels = if (focusedEntry != null) listOf(focusedEntry) else emptyList(),
                     focusedIndex = 0,
@@ -557,6 +576,10 @@ private fun formatGuideTime(ms: Long): String {
 /**
  * 浮层频道行（44dp）：焦点行左侧 3dp 红竖条 + 红 0.12 底 + 放大 1.02；
  * 当前播放行红 0.05 底 + 频道名加粗。
+ *
+ * v1.0.69：行本身 focusable + clickable——遥控方向键真实落在行上、
+ * 确认键直接触发 onClick，触屏/鼠标点击同样可用；焦点变化经
+ * [onFocused] 回写下标，保证「视觉高亮 == 实际焦点」。
  */
 @Composable
 private fun LiveOverlayChannelRow(
@@ -567,6 +590,8 @@ private fun LiveOverlayChannelRow(
     nowTitle: String?,
     hasEpg: Boolean,
     onClick: () -> Unit,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.04f else 1f,
@@ -605,6 +630,9 @@ private fun LiveOverlayChannelRow(
             )
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = rowLabel }
+            .focusable()
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .then(modifier)
             .padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -685,12 +713,17 @@ private fun LiveKeyHint(key: String, action: String) {
     }
 }
 
-/** L1 分类行（两级面板第一级）：分类名 + 频道数；焦点态高亮并提示「▶ 展开」。 */
+/** L1 分类行（两级面板第一级）：分类名 + 频道数；焦点态高亮并提示「▶ 展开」。
+ *  v1.0.69：行本身 focusable + clickable——此前分类行既不可聚焦也不可点，
+ *  触屏/鼠标无法直接点选分类；现在遥控确认与触屏点击都走 [onClick]。 */
 @Composable
 private fun LiveOverlayGroupRow(
     title: String,
     count: Int,
     isFocused: Boolean,
+    onClick: () -> Unit,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = Modifier
@@ -703,6 +736,10 @@ private fun LiveOverlayGroupRow(
                 color = if (isFocused) LiveTvAccent else Color.Transparent,
                 shape = RoundedCornerShape(6.dp),
             )
+            .clickable(onClick = onClick)
+            .focusable()
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .then(modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

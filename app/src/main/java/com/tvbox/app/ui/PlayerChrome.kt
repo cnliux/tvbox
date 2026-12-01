@@ -73,10 +73,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -861,7 +859,8 @@ private fun PlayerChromeTouch(
     statusContent: (@Composable RowScope.() -> Unit)?,
     modifier: Modifier,
 ) {
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    // v1.0.69 双端按钮样式统一后不再区分宽窄布局：功能行统一为 TV 同款
+    // ControlButton 单行横向滚动，窄屏不再需要 wide 分支的换行网格。
     val episodeTitle = data.subtitle.orEmpty()
     Box(modifier = modifier.fillMaxSize()) {
         if (state.locked) {
@@ -931,7 +930,9 @@ private fun PlayerChromeTouch(
                         }
                     }
                 }
-                if (capabilities.favorite) {
+                // v1.0.69 双端按钮统一：收藏移入底部功能行（对齐 TV 点播）；
+                // 仅竖屏精简（底部栏不渲染）时保留顶栏收藏入口，避免竖屏完全失去收藏能力。
+                if (capabilities.favorite && capabilities.portraitMinimal) {
                     MobileChip(
                         text = capabilities.favoriteLabel ?: "★",
                         modifier = Modifier.width(48.dp),
@@ -1007,31 +1008,11 @@ private fun PlayerChromeTouch(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MobileChip(
-                            text = "-10s",
-                            modifier = Modifier.weight(0.8f),
-                            enabled = data.durationMs > 0,
-                            onClick = { actions.onSeekBy(-10_000L); state.interaction++ },
-                        )
-                        MobileChip(
-                            text = "上一集",
-                            modifier = Modifier.weight(1f),
-                            enabled = data.episodeIndex > 0,
-                            onClick = { actions.onPrevious(); state.interaction++ },
-                        )
-                        MobilePlayPauseButton(playing = data.playing, onClick = { actions.onToggle(); state.interaction++ })
-                        MobileChip(
-                            text = "下一集",
-                            modifier = Modifier.weight(1f),
-                            enabled = data.episodeIndex < data.episodes.lastIndex,
-                            onClick = { actions.onNext(); state.interaction++ },
-                        )
-                        MobileChip(
-                            text = "+10s",
-                            modifier = Modifier.weight(0.8f),
-                            enabled = data.durationMs > 0,
-                            onClick = { actions.onSeekBy(10_000L); state.interaction++ },
-                        )
+                        // v1.0.69 双端按钮统一：传输排按 TV 点播按钮设计——样式复用 ControlButton
+                        // （播放/暂停为白底胶囊 primary），±10s 快进退移除（进度条拖动已覆盖细调）。
+                        ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
+                        ControlButton("上一集", { actions.onPrevious(); state.interaction++ }, enabled = data.episodeIndex > 0)
+                        ControlButton("下一集", { actions.onNext(); state.interaction++ }, enabled = data.episodeIndex < data.episodes.lastIndex)
                     }
                 } else {
                     Row(
@@ -1040,23 +1021,21 @@ private fun PlayerChromeTouch(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (capabilities.channel || capabilities.room) {
-                            MobileChip(
-                                text = if (capabilities.channel) "上一台" else "上一个",
-                                modifier = Modifier.weight(1f),
-                                onClick = { actions.onPrevious(); state.interaction++ },
-                            )
-                            MobilePlayPauseButton(playing = data.playing, onClick = { actions.onToggle(); state.interaction++ })
-                            MobileChip(
-                                text = if (capabilities.channel) "下一台" else "下一个",
-                                modifier = Modifier.weight(1f),
-                                onClick = { actions.onNext(); state.interaction++ },
-                            )
+                            ControlButton(if (capabilities.channel) "上一台" else "上一个", { actions.onPrevious(); state.interaction++ })
+                            ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
+                            ControlButton(if (capabilities.channel) "下一台" else "下一个", { actions.onNext(); state.interaction++ })
                         } else {
-                            MobilePlayPauseButton(playing = data.playing, onClick = { actions.onToggle(); state.interaction++ })
+                            ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
                         }
                     }
                 }
+                // v1.0.69 双端按钮统一：功能按钮顺序对齐 TV 点播底栏——
+                // 投屏 → 选集 → 线路 → 收藏 → 倍速 → 音轨 → 字幕 → 画面 → 跳过 → 信息 → 地址 → 设置，
+                // 页面自定义按钮其后，手机端特有（音量/调试/重连档位）垫底。
                 val features = buildList {
+                    if (capabilities.cast) add(ChromeFeature(capabilities.castLabel ?: "投屏", capabilities.castActive) {
+                        actions.onCast(); state.interaction++
+                    })
                     if (capabilities.episodes) add(ChromeFeature("选集", state.panel == PlayerPanel.Episodes) {
                         state.openPanel(PlayerPanel.Episodes)
                     })
@@ -1065,6 +1044,9 @@ private fun PlayerChromeTouch(
                     })
                     if (capabilities.lines) add(ChromeFeature("线路") {
                         actions.onOpenLinePanel(); state.interaction++
+                    })
+                    if (capabilities.favorite) add(ChromeFeature(capabilities.favoriteLabel ?: "收藏", capabilities.favoriteSelected) {
+                        actions.onFavorite(); state.interaction++
                     })
                     if (capabilities.speed) add(ChromeFeature("${formatSpeedLabel(data.speed)}x") {
                         // 直接切下一档：不再弹层，按钮本身就是档位显示与切换入口。
@@ -1082,9 +1064,6 @@ private fun PlayerChromeTouch(
                     if (capabilities.skip) add(ChromeFeature("跳过", state.panel == PlayerPanel.Skip) {
                         state.openPanel(PlayerPanel.Skip)
                     })
-                    if (capabilities.mute) add(ChromeFeature("音量") {
-                        actions.onMute(); state.interaction++
-                    })
                     if (capabilities.info) add(ChromeFeature("信息", state.panel == PlayerPanel.Info) {
                         state.openPanel(PlayerPanel.Info)
                     })
@@ -1094,14 +1073,15 @@ private fun PlayerChromeTouch(
                     if (capabilities.settings) add(ChromeFeature("设置") {
                         actions.onSettings(); state.interaction++
                     })
-                    if (capabilities.cast) add(ChromeFeature(capabilities.castLabel ?: "投屏", capabilities.castActive) {
-                        actions.onCast(); state.interaction++
-                    })
                     capabilities.actions.forEach { action ->
                         add(ChromeFeature(action.label, action.primary) {
                             action.onClick(); actions.onInteraction()
                         })
                     }
+                    // 手机端特有入口：竖屏精简后仍保留（TV 点播底栏没有对应按钮）。
+                    if (capabilities.mute) add(ChromeFeature("音量") {
+                        actions.onMute(); state.interaction++
+                    })
                     // 手机端调试入口：竖屏精简后这一项仍然保留（替代原来的缓冲档位按钮）。
                     capabilities.onToggleDebug?.let { cb ->
                         add(ChromeFeature(
@@ -1121,30 +1101,15 @@ private fun PlayerChromeTouch(
                         })
                     }
                 }
-                if (wide) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        features.forEach { feature ->
-                            MobileChip(text = feature.label, selected = feature.selected, onClick = feature.onClick)
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        features.chunked(3).forEach { rowItems ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rowItems.forEach { feature ->
-                                    MobileChip(
-                                        text = feature.label,
-                                        modifier = Modifier.weight(1f),
-                                        selected = feature.selected,
-                                        onClick = feature.onClick,
-                                    )
-                                }
-                                repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
+                // v1.0.69 双端按钮样式统一：功能行同样复用 TV 点播 ControlButton
+                // （透明底文字按钮，激活/面板打开态用白底胶囊 primary 表达），
+                // 横向滚动兜底按钮溢出，与 TV compact 行为一致。
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    features.forEach { feature ->
+                        ControlButton(text = feature.label, onClick = feature.onClick, primary = feature.selected)
                     }
                 }
             }
@@ -2334,36 +2299,6 @@ private fun MobileProgressRow(
             color = Color.White.copy(alpha = 0.85f),
             maxLines = 1,
         )
-    }
-}
-
-@Composable
-private fun MobilePlayPauseButton(playing: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(58.dp)
-            .clip(CircleShape)
-            .background(Color.White)
-            .semantics { contentDescription = if (playing) "暂停" else "播放" }
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        val iconColor = TvColors.Background
-        Canvas(Modifier.size(22.dp)) {
-            if (playing) {
-                val barWidth = size.width * 0.26f
-                drawRect(iconColor, topLeft = Offset(0f, 0f), size = Size(barWidth, size.height))
-                drawRect(iconColor, topLeft = Offset(size.width - barWidth, 0f), size = Size(barWidth, size.height))
-            } else {
-                val path = Path().apply {
-                    moveTo(size.width * 0.12f, 0f)
-                    lineTo(size.width * 0.95f, size.height / 2f)
-                    lineTo(size.width * 0.12f, size.height)
-                    close()
-                }
-                drawPath(path, iconColor)
-            }
-        }
     }
 }
 
