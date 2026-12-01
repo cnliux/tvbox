@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.70/20070",
-  "versionCode": 20070,
-  "versionName": "1.0.70",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.70/juhe-video-v1.0.70.apk",
-  "apkSha256": "e304e84631822042a10590fd9bda00b728c6511566354144f63a69b24fd600c0",
-  "apkSize": 27029808,
+   "createdBy": "1.0.71/20071",
+  "versionCode": 20071,
+  "versionName": "1.0.71",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.71/juhe-video-v1.0.71.apk",
+  "apkSha256": "f59044200f1f0082425be7eda14fb6ef769ae6d8a9869bf82f325be15f5e1658",
+  "apkSize": 27046196,
   "force": false,
   "changelog": [],
-  "release_highlights": ["修复一个可能导致整个应用闪退的隐患：快手直播在「分类页自动翻页」与「点进房间」同时进行时，底层并发冲突会直接杀死进程（Go concurrent map fatal），现在已加锁消除；", "电视直播更稳：单线路频道播放失败不再无限自动换台（全单线死源此前会刷遍所有频道且永不停止），现在会停在「线路用尽」提示卡；频道菜单打开后遥控方向键立即生效，不再出现「菜单打开了却按不动」；", "搜索更好用：重复点同一热词或再按一次「搜索」不再永远卡在加载中；从详情返回搜索页后遥控方向键不再失灵；英文片名（Frozen、IT 等）现在能正常搜到，不再被拼音首字母过滤误杀。"],
+  "release_highlights": ["修复一个平台直播闪退：虎牙/斗鱼线路服务器返回「无协议头跳转地址」（`//host/...`）时应用直接崩溃，现在按标准解析后正常跟随；", "OTA 安装不再被应用内校验拦下：此前调试签名混装时反复出现「安装包校验未通过」，现在下载完成后直接进系统安装器，由系统兜底把关；", "遥控器体验集中收口：直播频道浮层按返回先回分类不整层闪退、浮层浏览不再 6 秒被自动收起、菜单键可开可关、播完卡片焦点直达「返回详情」、控制面板隐藏后重现必有焦点；手机端后台播放「仅音频/画中画」真正生效，搜索全部源失败会明确报错而不是假装没结果。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.70/juhe-video-v1.0.70.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.70/juhe-video-v1.0.70.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.71/juhe-video-v1.0.71.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.71/juhe-video-v1.0.71.apk"
   ]
 }
