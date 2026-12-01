@@ -599,9 +599,13 @@ class TvBoxViewModel(
         searchPipelineJob = viewModelScope.launch {
             searchRequests
                 .debounce { request -> if (request.immediate) 0L else SEARCH_DEBOUNCE_MS }
-                .map { it.query }
-                .distinctUntilChanged()
-                .flatMapLatest { query ->
+                // 去重只应吞「输入过程中的重复自动搜索」；显式提交（immediate：回车/搜索
+                // 按钮/热词点击/搜索页重试）必须原样放行。否则重复点同一热词或再按一次
+                // 搜索按钮会被去重吞掉——submitSearch 已经清空结果并置 searchLoading=true，
+                // flatMapLatest 不重启，页面将永远卡在加载态（按钮同时被 loading 灰掉）。
+                .distinctUntilChanged { old, new -> old.query == new.query && !new.immediate }
+                .flatMapLatest { request ->
+                    val query = request.query
                     if (query.isBlank()) {
                         flowOf(null)
                     } else {

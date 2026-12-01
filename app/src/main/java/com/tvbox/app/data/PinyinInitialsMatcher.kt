@@ -24,6 +24,9 @@ object PinyinInitialsMatcher {
      *
      * 仅纯字母且长度 2~12 的输入生效；其余查询一律返回 false（不作首字母过滤）。
      * 片名转换后的首字母序列以查询词开头才算命中；表外生僻字跳过，不参与判定。
+     * 英文字母按字母本身参与首字母序列（如 "Frozen" → "frozen"）：首字母表只覆盖
+     * CJK，若把拉丁字母当表外字跳过，英文片名的序列为空串、startsWith 恒 false，
+     * 英文查询（frozen/it/hello…）的结果会被仓库层的拼音过滤全部清空。
      */
     fun matches(name: String, query: String): Boolean {
         val q = query.trim().lowercase()
@@ -32,7 +35,9 @@ object PinyinInitialsMatcher {
 
         val initials = buildString {
             for (ch in name) {
-                val initial = pinyinInitials[ch] ?: continue
+                val initial = pinyinInitials[ch]
+                    ?: (if (ch in 'a'..'z' || ch in 'A'..'Z') ch.lowercaseChar() else null)
+                    ?: continue
                 append(initial)
             }
         }

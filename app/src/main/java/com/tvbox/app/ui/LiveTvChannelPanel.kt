@@ -630,9 +630,13 @@ private fun LiveOverlayChannelRow(
             )
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = rowLabel }
+            // 切级首焦锚点（focusRequester）必须先于 .focusable() 附着：放在 focusable
+            // 之后时该 requester 不指向任何焦点节点，LaunchedEffect(stage) 的
+            // requestFocus() 会抛 "FocusRequester is not initialized" 并被 runCatching
+            // 吞掉，浮层/L2 首焦从不生效（v1.0.69 回归修复）。
+            .then(modifier)
             .focusable()
             .onFocusChanged { if (it.isFocused) onFocused() }
-            .then(modifier)
             .padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -737,9 +741,11 @@ private fun LiveOverlayGroupRow(
                 shape = RoundedCornerShape(6.dp),
             )
             .clickable(onClick = onClick)
+            // 切级首焦锚点（focusRequester）必须先于 .focusable() 附着，理由同
+            // LiveOverlayChannelRow：放在 focusable 之后时首焦 requestFocus 永远失败。
+            .then(modifier)
             .focusable()
             .onFocusChanged { if (it.isFocused) onFocused() }
-            .then(modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

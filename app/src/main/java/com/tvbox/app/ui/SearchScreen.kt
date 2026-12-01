@@ -128,9 +128,13 @@ fun SearchScreen(
     val grid = rememberLazyGridState()
     val returnFocus = rememberReturnFocus()
     // 冷启动首焦统一走带延迟+重试的请求，避免搜索框在 LazyGrid item 内晚组合导致焦点落空。
+    // 返回场景（lastKey != null）原本抑制初始聚焦、期待「恢复焦点到原结果卡」；但离开本页时
+    // onDispose 已把 query/results 一起清空（见下方 DisposableEffect），恢复目标不存在，
+    // 方向键会悬空。此时页面等价于新进入（query 空、结果空），也回焦搜索框。
     val searchFieldFocus = rememberTvFocusRequest(
         key = Unit,
-        enabled = returnFocus.lastKey == null,
+        enabled = returnFocus.lastKey == null ||
+            (state.searchQuery.isBlank() && state.searchResults.isEmpty()),
         delayMs = 60L,
         retries = 3,
     )

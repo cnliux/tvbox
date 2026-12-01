@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const kuaishouUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -78,9 +79,15 @@ func (g *kuaishouURLGroups) best() (kuaishouQualityKey, bool) {
 
 type kuaishouResolver struct {
 	session *httpSession
-	cookie  string
+
+	// mu 保护 cookie/cookieObj/kww。resolver 由 NewService 创建一次、gomobile 全局共享，
+	// 分类翻页（GetCategoryRooms）与进房解析（Resolve）可能在两个协程并发调用 getText：
+	// mergeResponseCookies 写 cookieObj 与 headers→cookieHeader 遍历 cookieObj 一旦并发，
+	// Go 会抛不可 recover 的 fatal error: concurrent map read and map write，整个 App 进程崩溃。
+	mu        sync.Mutex
+	cookie    string
 	cookieObj map[string]string
-	kww     string
+	kww       string
 }
 
 func newKuaishouResolver(timeoutSeconds int64, cookie string, kww string) *kuaishouResolver {
@@ -115,17 +122,29 @@ func (r *kuaishouResolver) headers(referer string) map[string]string {
 		"Accept":     "application/json, text/plain, */*",
 		"Referer":    referer,
 	}
-	if cookie := r.cookieHeader(); cookie != "" {
+	r.mu.Lock()
+	cookie := r.cookieHeaderLocked()
+	kww := r.kww
+	r.mu.Unlock()
+	if cookie != "" {
 		result["Cookie"] = cookie
 	}
-	if r.kww != "" {
-		result["Kww"] = r.kww
+	if kww != "" {
+		result["Kww"] = kww
 	}
 	return result
 }
 
 // cookieHeader 重组 "; " 连接的 Cookie 串（对应 _cookie_header）。
 func (r *kuaishouResolver) cookieHeader() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cookieHeaderLocked()
+}
+
+// cookieHeaderLocked 在已持有 r.mu 的前提下重组 Cookie 头；
+// 仅供 headers/mergeResponseCookies 内部复用，外部一律走 [cookieHeader]。
+func (r *kuaishouResolver) cookieHeaderLocked() string {
 	parts := make([]string, 0, len(r.cookieObj))
 	for key, value := range r.cookieObj {
 		parts = append(parts, key+"="+value)
@@ -494,14 +513,17 @@ func kuaishouRoomTitle(room map[string]interface{}) string {
 
 // mergeResponseCookies 把响应 Set-Cookie 合入 cookie_obj，重组 Cookie 头；
 // Kww 为空时再尝试从 kwfv1 推导。
+// 加锁：并发请求（分类翻页 + 进房解析）同时走到这里时不能并发写 cookieObj。
 func (r *kuaishouResolver) mergeResponseCookies(cookies map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for key, value := range cookies {
 		if key == "" {
 			continue
 		}
 		r.cookieObj[key] = value
 	}
-	r.cookie = r.cookieHeader()
+	r.cookie = r.cookieHeaderLocked()
 	if r.kww == "" {
 		r.kww = kuaishouResolveServerKww(r.cookieObj)
 	}

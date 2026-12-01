@@ -329,10 +329,25 @@ private fun LivePlayerScreen(
             return
         }
         if (latestLineCount.value <= 1 && reason == LiveLineFallbackReason.Error) {
-            // 当前频道只有一条线路且播放器硬错误：直接换台，避免长时间黑屏。
-            android.util.Log.w(LIVE_LOG_TAG, "【自动切换】单线频道硬错误，切换到下一台")
-            actions.playNextLiveChannel()
-            showPrompt("当前频道无法播放，已自动切换到下一台")
+            // 单线频道硬错误：走带耗尽判定的统一容错，而不是直接换台。直接
+            // playNextLiveChannel() 会重置节流并清空耗尽标记——当直播源里全是单线频道
+            // （或只有一个频道）时，会形成「报错→换台→再报错→再换台」的无限循环
+            // （单频道时甚至换回自己），既刷日志又持续占用解码器，用户永远到不了
+            // 线路用尽的阻断卡（与 MobileLiveScreen.switchLineAfterIssue 同一修复）。
+            // advanceLiveLineAfterFailure 对单线路走「所有线路均不可用」分支返回 false，
+            // 由下方统一兜底进入 streamBlocked 阻断态；退避窗口内则返回 true 原地重连。
+            android.util.Log.w(
+                LIVE_LOG_TAG,
+                "【自动切换】单线频道硬错误，走统一容错门控 channel=${latestChannelLabel.value}",
+            )
+            if (!actions.advanceLiveLineAfterFailure(reason)) {
+                blockedFailureKind = if (playbackWatchdog.hasFirstFrame) {
+                    PlaybackFailureKind.Stalled
+                } else {
+                    PlaybackFailureKind.FirstFrameTimeout
+                }
+                streamBlocked = true
+            }
             return
         }
         val result = actions.advanceLiveLineAfterFailure(reason)
