@@ -94,7 +94,9 @@ mobile-history-preview.html
 # 本地审查/待决策清单、构建日志、UI dump、临时探针与旧 APK（v1.0.66 清理）
 待执行/
 $BOX_AGENT_SCRATCH_DIR/
-.direct-log-baseline.txt
+# S1-07 直接日志门禁的冻结基线：CI 上必须存在，否则每次运行自动重建基线、门禁失效。
+# 参照 tools/go_timer_audit_baseline.txt 的处理方式，加例外入库。
+!.direct-log-baseline.txt
 .scratch*
 _*.txt
 buildlog*.txt
