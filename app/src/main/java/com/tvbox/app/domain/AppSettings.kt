@@ -220,6 +220,8 @@ data class AppSettings(
     val crashLogLocalOnly: Boolean = true,
     /** 直播遥控方向键语义：上下换台（默认）或左右换台。见 [LiveRemoteDirectionMapping]。 */
     val liveRemoteDirectionMapping: LiveRemoteDirectionMapping = LiveRemoteDirectionMapping.Default,
+    /** 电视直播纯净播放模式：进入直播即全屏观看，无常驻导航/控件，菜单只在按键时临时出现。默认开启。 */
+    val livePureMode: Boolean = true,
     /** 统一遥控键位的用户自定义绑定（语义动作 → 附加物理键）。空表示全部用默认键。 */
     val remoteKeyBindings: RemoteKeyBindings = RemoteKeyBindings.Default,
     // ---- T6-42 人因合规：全部默认关闭/无限制，不改变既有用户体验 ----

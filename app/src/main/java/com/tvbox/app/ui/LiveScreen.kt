@@ -2,6 +2,7 @@ package com.tvbox.app.ui
 
 import android.content.pm.ActivityInfo
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -184,6 +185,8 @@ private fun LivePlayerScreen(
     LiveChannelSearchHistory.attach(context)
     val activity = remember(context) { context.findActivity() }
     val isTelevision = state.effectiveDeviceMode == DeviceMode.Television
+    // 纯净播放模式：默认开启。进入直播即全屏观看，所有菜单都是按键呼出的临时浮层。
+    val pureMode = state.appSettings.livePureMode
     val initialRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }
@@ -199,7 +202,7 @@ private fun LivePlayerScreen(
     // 系统媒体键/耳机线控在应用未获焦时也能控制直播播放。
     rememberPlayerMediaSession(player = player)
     // TV 直播的顶/底信息条、频道 badge 与浮层层级统一由共享控件状态驱动。
-    val chrome = remember { PlayerChromeState(initialVisible = true, touchMode = !isTelevision) }
+    val chrome = remember { PlayerChromeState(initialVisible = !pureMode, touchMode = !isTelevision) }
     val playerFocusRequester = chrome.rootFocus
     // 播放信息只在面板打开时采样，关闭即停。
     val diagnostics = rememberPlayerDiagnostics(player, chrome.panel == PlayerPanel.Info)
@@ -239,14 +242,26 @@ private fun LivePlayerScreen(
     // #69 + #277：TV 端切台时短暂显示大字号频道名+分组横幅；
     // 停留时长默认按设备模式（电视 4s / 手机 2s），设置里可覆盖为固定值。
     var switchBanner by remember { mutableStateOf<LiveChannel?>(null) }
-    val bannerDurationMs = LiveInfoBannerDuration.resolve(
-        configured = state.appSettings.liveInfoBannerDurationMs,
-        isTelevision = isTelevision,
-    )
+    // 纯净模式用 my-tv 式「频道号 + 台标 + 频道名」短反馈（2.6 秒），经典模式保留原横幅。
+    var pureHintVisible by remember { mutableStateOf(true) }
+    val bannerDurationMs = if (pureMode) {
+        PURE_SWITCH_FEEDBACK_MS
+    } else {
+        LiveInfoBannerDuration.resolve(
+            configured = state.appSettings.liveInfoBannerDurationMs,
+            isTelevision = isTelevision,
+        )
+    }
     LaunchedEffect(state.liveChannelIndex, state.liveLineIndex, bannerDurationMs) {
         switchBanner = currentChannel
         delay(bannerDurationMs)
         switchBanner = null
+    }
+    // 底部极淡提示只在进入直播后的前 6 秒出现，之后彻底让位给画面。
+    LaunchedEffect(pureMode) {
+        if (!pureMode) return@LaunchedEffect
+        delay(PURE_HINT_HIDE_MS)
+        pureHintVisible = false
     }
     // 播放器回调注册在 DisposableEffect(player) 里，只会捕获首次组合时的频道快照；
     // 换台后日志里的频道名/线路号会停留在旧值，排查时极易误判。改用更新态读取。
@@ -255,7 +270,8 @@ private fun LivePlayerScreen(
     val latestLineCount = rememberUpdatedState(currentChannel.lines.size)
 
     fun bumpBars() {
-        chrome.bump()
+        // 纯净模式不点亮任何常驻控件；换台反馈由 switchBanner 独立驱动。
+        if (!pureMode) chrome.bump()
     }
 
     fun showPrompt(message: String) {
@@ -374,6 +390,17 @@ private fun LivePlayerScreen(
         if (decision != null) {
             switchLiveLineAfterIssue(LiveLineFallbackReason.Stall)
         }
+    }
+
+    // 纯净模式下「关闭所有临时浮层，立刻回到无控件播放」。
+    fun closePureOverlays() {
+        channelListVisible = false
+        showLineControl = false
+        showUrlOverlay = false
+        channelPanelStage = 0
+        previewChannel = null
+        bumpBars()
+        if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
     }
 
     // 返回键按浮层层级逐级收起：播放地址浮层 → 线路浮层 → 频道浮层 → 退出直播页。
@@ -671,7 +698,10 @@ private fun LivePlayerScreen(
     }
 
     // 顶/底信息条 3 秒无操作淡出；换台（取流 effect bumpBars）同样重新计时。
-    PlayerChromeAutoHide(chrome, playing = true, autoHideMs = LIVE_BARS_HIDE_DELAY_MS)
+    // 纯净模式完全禁用控制条：初始即隐藏，bumpBars 也不会再点亮。
+    if (!pureMode) {
+        PlayerChromeAutoHide(chrome, playing = true, autoHideMs = LIVE_BARS_HIDE_DELAY_MS)
+    }
 
     LaunchedEffect(liveLifecycleOwner) {
         // 退到后台后不再每 20 秒唤醒刷新时钟与节目单；恢复时先补一次 tick，
@@ -719,7 +749,7 @@ private fun LivePlayerScreen(
     )
     val remoteDirectionMapping = state.appSettings.liveRemoteDirectionMapping
     val remoteKeyBindings = state.appSettings.remoteKeyBindings
-    val remoteRouter = remember(remoteDirectionMapping, remoteKeyBindings) {
+    val remoteRouter = remember(remoteDirectionMapping, remoteKeyBindings, pureMode) {
         LiveRemoteKeyRouter(
             // 电视直播源没有虎牙/斗鱼站点语义，续流提示在这里不会触发。
             isContinuitySource = { false },
@@ -733,6 +763,8 @@ private fun LivePlayerScreen(
             hasChromePanel = { chrome.panel != PlayerPanel.None },
             // 通用动作（播放/暂停 / 设置 / 信息 / 菜单 / 上一台 / 下一台）经统一绑定表翻译。
             bindings = remoteKeyBindings,
+            // 纯净模式：左键频道菜单、右键设置、上下固定换台。
+            pureMode = pureMode,
         )
     }
 
@@ -813,7 +845,10 @@ private fun LivePlayerScreen(
                 }
                 bumpBars()
             }
-            LiveRemoteEffect.OpenInfo -> chrome.openPanel(PlayerPanel.Info)
+            // 纯净模式没有常驻控制条：信息键直接呼出卡片式频道菜单（卡片内含当前节目）。
+            LiveRemoteEffect.OpenInfo -> {
+                if (pureMode) showChannelList() else chrome.openPanel(PlayerPanel.Info)
+            }
             is LiveRemoteEffect.SourceSwitched -> {
                 if (effect.continuityHint) showPrompt("已切换至备用线路（自动续流中）")
             }
@@ -831,20 +866,23 @@ private fun LivePlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerFocusRequester)
-            .pointerInput(channels.size) {
-                detectTapGestures(
-                    onTap = { bumpBars() },
-                    onDoubleTap = { tapOffset ->
-                        if (tapOffset.x < size.width / 2f) {
-                            actions.playPreviousLiveChannel()
-                            showPrompt("上一个频道")
-                        } else {
-                            actions.playNextLiveChannel()
-                            showPrompt("下一个频道")
-                        }
-                        bumpBars()
-                    },
-                )
+            // 经典模式保留原触摸语义；纯净模式由 livePureTouchGestures 接管全部触摸。
+            .pointerInput(channels.size, pureMode) {
+                if (!pureMode) {
+                    detectTapGestures(
+                        onTap = { bumpBars() },
+                        onDoubleTap = { tapOffset ->
+                            if (tapOffset.x < size.width / 2f) {
+                                actions.playPreviousLiveChannel()
+                                showPrompt("上一个频道")
+                            } else {
+                                actions.playNextLiveChannel()
+                                showPrompt("下一个频道")
+                            }
+                            bumpBars()
+                        },
+                    )
+                }
             }
             .liveRemoteKeyInput(
                 router = remoteRouter,
@@ -854,7 +892,27 @@ private fun LivePlayerScreen(
                 onStateChange = {},
                 onEffect = ::handleRemoteEffect,
             )
-            .focusable(),
+            .focusable()
+            .livePureTouchGestures(
+                enabled = pureMode,
+                onPreviousChannel = { actions.playPreviousLiveChannel() },
+                onNextChannel = { actions.playNextLiveChannel() },
+                onToggleOverlay = {
+                    if (channelNumberInput.isNotEmpty()) return@livePureTouchGestures
+                    if (channelListVisible || showLineControl || showUrlOverlay) {
+                        closePureOverlays()
+                    } else {
+                        showChannelList()
+                    }
+                },
+                onOpenSettings = {
+                    if (channelNumberInput.isNotEmpty()) return@livePureTouchGestures
+                    channelListVisible = false
+                    showUrlOverlay = false
+                    showLineControl = true
+                    bumpBars()
+                },
+            ),
     ) {
         PlayerSurface(
             player = player,
@@ -898,8 +956,24 @@ private fun LivePlayerScreen(
                 session.play(player)
             }, Modifier.align(Alignment.Center), primary = true)
         }
+        // 纯净态：只有左上角极淡频道标识 + 换台短反馈 + 6 秒后消失的底部提示。
+        if (pureMode) {
+            LivePureChannelTag(
+                channel = currentChannel,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+            LivePureSwitchFeedback(
+                channel = currentChannel,
+                visible = switchBanner != null && channelNumberInput.isEmpty() && !channelListVisible,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
+            LivePureHint(
+                visible = pureHintVisible && channelNumberInput.isEmpty(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
         // 频道 badge 与信息条同步淡出（换台时由取流 effect bumpBars 重新点亮）。
-        if (!channelListVisible) {
+        if (!pureMode && !channelListVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -915,25 +989,27 @@ private fun LivePlayerScreen(
                 )
             }
         }
-        // ── 顶部导航条（52dp，黑 0.75→透明渐变，随 barsVisible 淡出）──────────
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .graphicsLayer { alpha = barsAlpha },
-        ) {
-            LiveTopBar(
-                favorite = actions.isLiveFavorite(currentChannel),
-                clockText = clockText,
-                onPlatformLive = {
-                    bumpBars()
-                    actions.openPlatformLive()
-                },
-                onToggleFavorite = {
-                    actions.toggleLiveFavorite(currentChannel)
-                    bumpBars()
-                },
-            )
+        // ── 顶部导航条：纯净模式彻底移除，经典模式保留 ────────────────────
+        if (!pureMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = barsAlpha },
+            ) {
+                LiveTopBar(
+                    favorite = actions.isLiveFavorite(currentChannel),
+                    clockText = clockText,
+                    onPlatformLive = {
+                        bumpBars()
+                        actions.openPlatformLive()
+                    },
+                    onToggleFavorite = {
+                        actions.toggleLiveFavorite(currentChannel)
+                        bumpBars()
+                    },
+                )
+            }
         }
         // EPG 信息面板展示「实际拉取成功」的地址：源自带 x-tvg-url 失效并回退内置默认时，
         // 不能再显示那个失效地址，否则用户会看到有节目却显示不可用地址。
@@ -953,10 +1029,11 @@ private fun LivePlayerScreen(
                 decoderFallbackKinds = HardwareDecoderFallbackNotice.kinds,
                 // 电视直播「信息」面板展示节目单：是否存在（按频道能否命中节目单数据判断，
                 // 不依赖此刻是否有节目，深夜空档不会误报为无）+ 当前节目 + 下一档 + 过期角标。
-                hasEpg = actions.liveEpgPrograms(currentChannel).isNotEmpty(),
-                epgNow = actions.liveEpgNow(currentChannel)?.title,
-                epgNext = actions.liveEpgNext(currentChannel)?.title,
-                epgStale = actions.liveEpgStale(),
+                // 纯净模式控制条根本不显示：跳过这些 EPG 查找，避免隐藏状态下仍逐次扫描节目单。
+                hasEpg = !pureMode && actions.liveEpgPrograms(currentChannel).isNotEmpty(),
+                epgNow = if (pureMode) null else actions.liveEpgNow(currentChannel)?.title,
+                epgNext = if (pureMode) null else actions.liveEpgNext(currentChannel)?.title,
+                epgStale = !pureMode && actions.liveEpgStale(),
                 // EPG 源地址与来源标签：让用户在「信息」面板直接看到「当前生效的节目单地址是否存在、来自哪一层」。
                 epgUrl = epgDisplayUrl,
                 epgSourceLabel = resolveEpgSourceLabel(
@@ -1062,10 +1139,15 @@ private fun LivePlayerScreen(
                 }
             },
         )
-        // ── 右下 EPG 卡（485dp，web 调参）──────────────────────────────────────
-        // 规格：电视端节目单只在按确认键唤出浮层后才显示，全屏态不常驻，
-        // 保证画面主体干净。浮层打开时卡片贴浮层右缘（267dp + 间距）。
-        if (channelListVisible) {
+        // ── 纯净模式浮层遮罩：轻微压暗画面，点遮罩立刻回到纯净播放 ───────────
+        if (pureMode) {
+            LivePureScrim(
+                visible = channelListVisible || showLineControl || showUrlOverlay,
+                onDismiss = ::closePureOverlays,
+            )
+        }
+        // ── 经典模式的右下 EPG 卡：纯净模式把当前节目直接画在频道卡片上 ────────
+        if (channelListVisible && !pureMode) {
             // 浮层浏览期间 EPG 卡跟随遥控焦点（预览），未移动焦点时显示正在播放的频道。
             val epgChannel = previewChannel ?: currentChannel
             LiveEpgCard(
@@ -1093,31 +1175,69 @@ private fun LivePlayerScreen(
                     .padding(end = 248.dp, bottom = 75.dp),
             )
         }
-        if (channelListVisible) {
-            LiveChannelOverlayPanel(
-                state = state,
-                actions = actions,
-                onClose = {
-                    channelListVisible = false
-                    previewChannel = null
-                    bumpBars()
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
-                },
-                onChannelPicked = { index ->
-                    actions.selectLiveChannel(index)
-                    channelListVisible = false
-                    previewChannel = null
-                    bumpBars()
-                    // 频道列表可能异步刷新变小，index 越界时只跳过提示，不影响已选频道。
-                    channels.getOrNull(index)?.name?.let(::showPrompt)
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
-                },
-                onInteraction = ::keepChannelListVisibleWhileBrowsing,
-                // PB-4：面板层级状态由页面持有，供根路由 BACK 分级裁决。
-                stage = channelPanelStage,
-                onStageChange = { channelPanelStage = it },
-                onPreview = { previewChannel = it },
-            )
+        // ── 频道菜单：纯净模式 = my-tv 卡片网格；经典模式 = 原两级文字列表 ──────
+        AnimatedVisibility(
+            visible = channelListVisible,
+            enter = pureChannelListEnter(),
+            exit = pureChannelListExit(),
+        ) {
+            if (pureMode) {
+                // 性能关键：当前节目在菜单打开时按分钟批量预计算一次，卡片组合阶段 O(1) 取值。
+                // 老实现每张卡片都要扫描一次 EPG map + 时间窗，叠加 DIYP 时间轴大量 Box，
+                // 是「按 OK 卡半秒」的主因。
+                val minuteBucket = clockTick / 3
+                val nowMsForMenu = remember(minuteBucket) { System.currentTimeMillis() }
+                val nowTitles = remember(channels, state.liveEpgByChannel, minuteBucket) {
+                    channels.associateBy({ it.number }) { ch ->
+                        actions.liveEpgNow(ch)?.title.orEmpty()
+                    }
+                }
+                LivePureChannelMenu(
+                    channels = channels,
+                    nowMs = nowMsForMenu,
+                    currentChannelIndex = state.liveChannelIndex,
+                    favoriteKeys = state.live.favoriteKeys,
+                    stale = actions.liveEpgStale(),
+                    nowTitles = nowTitles,
+                    onPicked = { index ->
+                        actions.selectLiveChannel(index)
+                        channelListVisible = false
+                        previewChannel = null
+                        bumpBars()
+                        channels.getOrNull(index)?.name?.let(::showPrompt)
+                        if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    },
+                    onInteraction = ::keepChannelListVisibleWhileBrowsing,
+                    // 纯净模式的节目信息直接画在卡片上，不需要回写 previewChannel，
+                    // 避免每次焦点移动都触发整个播放页重组（老菜单卡顿点之一）。
+                    onPreview = { if (!pureMode) previewChannel = it },
+                )
+            } else {
+                LiveChannelOverlayPanel(
+                    state = state,
+                    actions = actions,
+                    onClose = {
+                        channelListVisible = false
+                        previewChannel = null
+                        bumpBars()
+                        if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    },
+                    onChannelPicked = { index ->
+                        actions.selectLiveChannel(index)
+                        channelListVisible = false
+                        previewChannel = null
+                        bumpBars()
+                        // 频道列表可能异步刷新变小，index 越界时只跳过提示，不影响已选频道。
+                        channels.getOrNull(index)?.name?.let(::showPrompt)
+                        if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    },
+                    onInteraction = ::keepChannelListVisibleWhileBrowsing,
+                    // PB-4：面板层级状态由页面持有，供根路由 BACK 分级裁决。
+                    stage = channelPanelStage,
+                    onStageChange = { channelPanelStage = it },
+                    onPreview = { previewChannel = it },
+                )
+            }
         }
         // ── 数字直选：中央大浮层，输入中常驻，2 秒后自动跳转 ───────────────────
         // 输入期间实时列出前缀匹配的频道（输入 "0" → 所有 0 开头频道），
@@ -1197,8 +1317,8 @@ private fun LivePlayerScreen(
             )
         }
 
-        // #69：TV 端切台横幅——大字号频道名+分组，2s 后由 LaunchedEffect 清除。
-        switchBanner?.let { ch ->
+        // #69：TV 端切台横幅——经典模式专用；纯净模式用频道号+台标短反馈替代。
+        if (!pureMode) switchBanner?.let { ch ->
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1259,7 +1379,12 @@ private fun LivePlayerScreen(
             }
         }
 
-        if (showLineControl) {
+        // 线路/设置浮层：从底部轻微滑入，关闭后画面零残留。
+        AnimatedVisibility(
+            visible = showLineControl,
+            enter = pureBottomSheetEnter(),
+            exit = pureBottomSheetExit(),
+        ) {
             LiveLineOverlay(
                 state = state,
                 actions = actions,

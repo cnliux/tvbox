@@ -923,6 +923,24 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     TvSettingsGroup {
         TvSettingsRow(
             icon = Icons.Default.PlayArrow,
+            title = "纯净播放模式",
+            subtitle = if (state.appSettings.livePureMode) {
+                "已开启 · 进入直播即全屏观看，菜单按键呼出、用完即走（卡片式频道菜单）"
+            } else {
+                "已关闭 · 使用带顶栏/底栏与常驻控制条的经典直播页"
+            },
+            trailing = {
+                Switch(
+                    checked = state.appSettings.livePureMode,
+                    onCheckedChange = { enabled ->
+                        actions.updateAppSettings { it.copy(livePureMode = enabled) }
+                    },
+                )
+            },
+        )
+        SettingsGroupDivider()
+        TvSettingsRow(
+            icon = Icons.Default.PlayArrow,
             title = "EPG 节目条数",
             subtitle = quantitySummary(
                 state.appSettings.epgCardRows,

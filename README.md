@@ -1,50 +1,43 @@
 # 聚合视频
 
-聚合视频（原 TVBox）是一个面向 Android TV / 电视盒子 / 手机的单包多端影视播放应用，
-兼容 Android 7.0（API 24）及以上，使用 Kotlin、Jetpack Compose 与 Media3 ExoPlayer 构建。同一份 APK 通过运行时设备模式
-在电视与手机之间切换布局与交互：电视端以遥控器操作优先，手机端提供触屏手势与竖屏布局。
+聚合视频是面向 Android TV、电视盒子与手机的单包多端播放应用，兼容 Android 7.0（API 24）及以上。
+同一份 APK 在运行时按设备模式切换界面：电视端优先遥控器远距离操作，手机端使用触屏手势与竖屏布局。
 
-当前版本以发布产物内的 `update.json` 为准（构建版本号见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.71` / `20071`），不在此处写死以免漂移。Release 原生库只保留 `arm64-v8a`，
-启用 R8 full mode 与资源压缩。
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.72` / `20072`；
+用户实际收到的版本以 Release 产物内的 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
+并启用 R8 full mode 与资源压缩。
 
-### 身份卡（认准这三样，别装错包）
+## 认准官方包
 
-| 项目 | 值 |
+| 项目 | 说明 |
 | --- | --- |
-| 唯一官方源码/发布渠道 | `https://github.com/cnliux/tvbox`（Release 资产名 `juhe-video-v*.apk`） |
-| 包名（applicationId） | `com.tvbox.app` |
-| 签名指纹校验 | 以 GitHub Release 描述置顶的 SHA-256 前 8 字节为准；本地可用 `apksigner verify --print-certs <apk>` 核对 |
-| 官方 OTA 清单 | `https://github.com/cnliux/tvbox` 仓库根目录 `update.json`（仅 HTTPS 首跳 + 清单记录 SHA-256；安装完整性由系统安装器校验兜底） |
+| 源码与发布 | `https://github.com/cnliux/tvbox`，Release 资产名为 `juhe-video-v<版本>.apk` |
+| 包名 | `com.tvbox.app` |
+| 签名 | 以 GitHub Release 描述置顶的 SHA-256 前 8 字节为准；可用 `apksigner verify --print-certs <apk>` 核对 |
+| OTA 清单 | 仓库根目录 `update.json`，只走 HTTPS 首跳，清单记录 APK 的 SHA-256 与大小 |
 
-> 本项目是 `cnliux/tvbox` fork，不再使用上游 `ZxxXinI/tvbox` 的分发渠道。
-> 任何要求你「关闭校验 / 装另一个签名包 / 先转账再给订阅」的渠道都不是官方渠道。
-> 商标与命名边界见 [TRADEMARKS.md](TRADEMARKS.md)。
+本项目是 `cnliux/tvbox` 的独立 fork，不使用上游 `ZxxXinI/tvbox` 的分发渠道。
+任何要求你关闭校验、安装另一个签名包或先付款再给订阅的渠道都不是官方渠道。
+商标与命名边界见 [TRADEMARKS.md](TRADEMARKS.md)。
 
-> 许可证：GPL-3.0（本项目） · 第三方清单见 [NOTICE.md](NOTICE.md) 与应用内「设置 → 关于 → 开源许可」。
+许可证为 GPL-3.0；第三方清单见 [NOTICE.md](NOTICE.md) 与应用内「设置 → 关于 → 开源许可」。
+本应用只提供播放能力，不内置也不托管任何影视内容，请确保使用的接口与直播源具备合法授权。
 
-> 本项目只提供客户端播放能力，不内置、不托管任何影视内容。请确保所使用的接口与
-> 直播源具备合法授权。
+## 主要能力
 
-## 功能组成
+- **影视浏览**：豆瓣热播列表、海报评分与分页加载；进入详情后才按片名到数据源查找播放资源。
+- **源管理**：不内置视频源，接口由用户通过订阅地址、扫码或 JSON 文件导入。
+- **搜索与详情**：多源并行搜索、增量去重；详情优先展示主来源，后台补齐播放源与选集。
+- **播放器**：Media3 ExoPlayer 负责解码，遥控器快进快退、切集、倍速、画面比例、自动下一集与手机手势由应用处理。
+- **观看历史**：记录影片、线路、集数与进度；首页「继续观看」优先沿用原来源。
+- **电视直播**：支持 TVBox 文本与 M3U 订阅、分组、多线路、数字选台与自动换线容错；提供纯播放模式与经典模式两种界面。
+- **平台直播**：哔哩哔哩、抖音、快手、网易 CC、猫耳 FM、SHOWROOM、映客、微博，统一走平台 → 分类 → 房间 → 播放器流程。
+- **OTA 更新**：后台下载 APK，拒绝 HTTPS→HTTP 降级跳转，下载完成后交给系统安装器校验并安装。
+- **设备模式与主题**：电视/手机模式可手动覆盖；主题强调色与字号可单独调节。
 
-- **影视浏览**：豆瓣热播列表、海报与评分、分页加载、焦点高亮；点击后才按片名到当前
-  数据源查找详情与播放资源。
-- **源管理**：不内置视频源，接口全部由用户导入（订阅地址、扫码或 JSON 文件）。
-- **搜索与详情**：多源并行搜索、增量去重；详情页优先展示主来源，后台补齐播放源与选集。
-- **播放器**：Media3 ExoPlayer 负责解码与画面窗口，遥控器快进快退、切集、倍速、
-  画面比例、自动下一集与手机手势由应用自行处理。
-- **观看历史**：记录影片、线路、集数、进度；首页展示"继续观看"，优先沿用原来源。
-- **电视直播**：支持 TVBox 文本与 M3U 源，分组、上下切台、左右换线、数字选台，
-  主源不可用时自动尝试备用源。
-- **平台直播**：哔哩哔哩、抖音、快手、网易 CC、猫耳 FM、SHOWROOM、
-  映客、微博，统一提供平台 → 一级分类 → 二级分类 → 直播间 → 播放器流程。
-- **OTA 更新**：后台下载 APK（拒绝 HTTPS→HTTP 降级跳转），下载完成后调用系统安装器，
-  完整性与签名由系统安装器校验兜底。
-- **设备模式与主题**：电视 / 手机模式本机记忆并优先于系统识别；统一默认主题，字号可单独调节。
+## 遥控器操作
 
-## 遥控器快捷键
-
-首页：
+### 首页
 
 | 按键 | 功能 |
 | --- | --- |
@@ -52,126 +45,100 @@
 | 方向键 | 移动焦点；列表底部继续下按加载下一页 |
 | 确认键 | 打开当前焦点内容 |
 
-点播播放器：
+### 点播播放器
 
 | 按键 | 功能 |
 | --- | --- |
 | 确认键 | 展开控制栏，或操作当前聚焦控件 |
-| 媒体播放暂停键 | 直接播放或暂停 |
-| 方向左 / 右 | 控制栏关闭时快退 / 快进 10 秒（可长按）；打开时导航控件 |
+| 媒体播放暂停键 | 播放或暂停 |
+| 方向左 / 右 | 控制栏关闭时快退 / 快进 10 秒（可长按）；打开时移动控件焦点 |
 | 菜单键 | 切换倍速 |
 | 数字 1 / 3 | 上一集 / 下一集 |
-| 返回键 | 依次关闭面板、关闭操作栏、返回详情 |
+| 返回键 | 依次关闭面板、关闭控制栏、返回详情 |
 
-电视直播播放器：
+### 电视直播
 
-| 按键 | 功能 |
-| --- | --- |
-| 方向上 / 下 | 上一个 / 下一个频道 |
-| 方向左 / 右 | 上一条 / 下一条线路 |
-| 确认键 | 打开线路浮层（控制栏） |
-| 菜单键 | 打开频道列表 |
-| 数字 0 / 9 | 频道号直选，2 秒无输入自动跳转，确认键立即跳转，返回键清空 |
-| 返回键 | 清空台号输入 → 关闭浮层 → 退出播放页 |
+纯净播放模式为默认模式：进入直播直接全屏播放，无常驻导航、控制条和节目单；左上角只显示极淡的台标与频道名。
+在「设置 → 直播 → 纯净播放模式」中关闭后，可回到带顶栏、底栏和两级频道列表的经典模式。
 
-平台直播播放器：
+| 按键 | 纯净模式 | 经典模式 |
+| --- | --- | --- |
+| 方向上 / 下 | 上一个 / 下一个频道 | 上一个 / 下一个频道 |
+| 方向左 / 右 | 菜单内切分组；全屏时左键呼出频道菜单、右键打开线路设置 | 上一条 / 下一条线路 |
+| 确认键 | 呼出卡片频道菜单；菜单内播放选中频道 | 打开频道列表 |
+| 菜单键 | 打开 / 收起频道菜单 | 打开 / 收起频道列表 |
+| 设置键 | 打开线路 / 切源浮层 | 打开线路 / 切源浮层 |
+| 信息键 | 打开卡片频道菜单 | 打开节目信息面板 |
+| 数字 0-9 / 小键盘 | 频道号直选，超时或确认键跳转，返回键清空 | 同左 |
+| 返回键 | 清空台号 → 关闭浮层 → 退出直播 | 同左 |
+
+纯净模式的卡片菜单按 my-tv 的方式组织：卡片显示台标、频道名与当前节目，左右键切换分组，
+上下键移动焦点，确认键立即播放；当前节目按分钟批量缓存，菜单只组合可见卡片。
+
+触屏设备（含纯净模式）：上下滑动换台，单击呼出 / 关闭叠加层，双击或长按打开设置。
+手机直播页另有左右滑动调亮度 / 音量、横滑进度等手势。
+
+### 平台直播
 
 | 按键 | 功能 |
 | --- | --- |
 | 方向左 / 右 | 上一个 / 下一个房间 |
 | 方向上 / 下 | 切换候选线路 |
-| 确认键 | 打开「节目列表」并进入房间导航 |
+| 确认键 | 打开节目列表并进入房间导航 |
 | 节目列表内 ▲ / ▼ | 上下切换房间，确认键播放并返回播放页 |
 | 返回键 | 逐层收起浮层，最后退出播放页 |
 
-## 架构
+## 目录结构
 
 ```text
 app/src/main/java/com/tvbox/app
 ├── data       # 仓库、网络、直播数据、OTA、历史
 ├── domain     # 领域模型与解析规则
-├── ui         # Compose 页面、播放器、直播页
+├── ui         # Compose 页面、播放器、直播页与浮层
 ├── util       # 通用工具
 ├── crash      # 崩溃捕获
 ├── MainActivity.kt
 └── TvBoxApplication.kt
 ```
 
-平台直播解析有两份同源代码形态：
+电视直播的关键界面集中在 `ui/LiveScreen.kt`（播放器与状态机）、`ui/LivePureMode.kt`（纯净观看态）、
+`ui/LivePureChannelMenu.kt`（卡片频道菜单）、`ui/LiveTvChannelPanel.kt`（经典频道面板）和
+`ui/LiveRemoteKeyRouter.kt`（遥控语义路由）。
 
-| 形态 | 位置 | 用途 |
-| --- | --- | --- |
-| gomobile AAR | `platform_live_go` → `app/libs/platformlive.aar` | APK 内置解析与连续播放代理 |
-| HTTP 服务 | `platform_live_go/cmd/platform-live-server` | 局域网解析服务，供工具与排查复用 |
+## 平台直播解析
 
-两者共用同一套 resolver 与 FLV 代理代码，不存在"服务端一套、客户端另一套"的偏差。
+Go 侧解析代码有两种同源代码形态：`platform_live_go` 通过 gomobile 打包为 `app/libs/platformlive.aar`
+内置进 APK；`platform_live_go/cmd/platform-live-server` 是可独立运行的 HTTP 服务，供工具与排查复用。
+两者共用同一套 resolver 与 FLV 代理，不存在「服务端一套、客户端另一套」的偏差。
 
-## 连续播放代理
-
-部分平台对单次 HTTP-FLV 拉流有约 120 秒会话上限（实测 120.7s 被服务端正常关闭），
-另一些用 `expire` 租约到期断流。播放器直连平台地址时，每两分钟必然经历
-`ENDED → 重新解析 → 重新 prepare` 的可见断流。
-
-Go 侧代理对播放器只暴露一条永不结束的本地 FLV（`127.0.0.1:<临时端口>/live.flv`），
-上游断开就用新签名续拉，并把新一段时间轴接在已交付位置之后：
-
-- **回放识别**：按 FLV tag 内容指纹（FNV-1a）判重。时间轴被强制单调，回放帧在
-  时间戳上完全看不出来，只能靠帧内容判断。
-- **自适应窗口**：窗口起点为各平台默认值（通用 10s，个别平台 8s 或 12s）。
-  命中回放时按**单段**源时间轴跨度评估，达到当前窗口 60% 即翻倍，封顶 24s。
-- **音频回拉**：音频领先视频超过 700ms 时整体回拉，落到已交付位置之前则钳位
-  而不是丢帧——逐帧丢音频会造成断续，钳位不会让时间轴停住。
-- **分段调参**：按平台类型分三档互斥配置，通用档不借用专用档的站点假设。
-
-`FlvContinuityProxy` 只有 **Go 代理** 一条路径；启动失败时返回 null，调用方退回直连
-平台地址（直连只是每两分钟重连一次，仍可正常播放）。
-
-历史上曾有一条 Kotlin 本机中继作为兜底，但它在 JVM 端到端测试中能通过、Android 真机
-却必定报 `ERROR_CODE_IO_UNSPECIFIED`，从未验证可用；留着等于把"兜底"做成"一定失败"，
-因此已整体移除（`LiveContinuityRelay`、`FlvSplicer`、`FlvTagReader` 及其测试，约 1180 行）。
-
-算法细节与实测数据见 `platform_live_go/FLV_CONTINUITY_VALIDATION.md`。
+部分平台对单次 HTTP-FLV 拉流有约 120 秒会话上限，另一些用 `expire` 租约到期断流。
+连续播放代理对播放器只暴露一条本地 FLV，上游断开时用新签名续拉并接上时间轴；
+通过 FLV 帧内容指纹识别回放、按单段时间跨度自适应回放窗口，并在音频领先时做回拉钳位。
+启动失败时退回直连平台地址（仍可播放，但约每两分钟重连一次）。
+算法与实测数据见 [platform_live_go/FLV_CONTINUITY_VALIDATION.md](platform_live_go/FLV_CONTINUITY_VALIDATION.md)。
 
 ## 构建
 
-环境要求：
-
-- JDK 17
-- Android SDK（`compileSdk 36`，最小 `minSdk 24`）
-- Go 1.22+ 与 NDK（仅当需要重新生成 AAR）
-- 使用项目内 Gradle Wrapper
+环境要求：JDK 17、Android SDK（compileSdk 36 / minSdk 24）、项目内 Gradle Wrapper；
+只有需要重新生成 AAR 时才需要 Go 1.22+ 与 NDK。
 
 ```powershell
-# 单元测试 + Debug 包
 .\gradlew.bat testDebugUnitTest --console=plain
 .\gradlew.bat assembleDebug --console=plain
 ```
 
 `app/libs/platformlive.aar` 不入库，构建时按 Go 源码哈希决定是否重新 `gomobile bind`。
-本机缺少 Go 工具链时可跳过绑定，但需事先准备 AAR：
+本机缺少 Go 工具链时，可跳过绑定并复用已有 AAR：
 
 ```powershell
 .\gradlew.bat assembleDebug -PtvboxSkipPlatformBind=true --console=plain
 ```
 
-重新生成 AAR：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools/bind-platform-live.ps1
-```
-
-该脚本要求 `go`、`gomobile`、`javac` 均在 PATH 中；Windows 上需把 JDK 的 `bin`
-目录加入 PATH，否则会在 `gomobile bind` 阶段报 `javac` 找不到。
-
-模拟器调试（额外产出 x86/x86_64，仅 Debug）：
-
-```powershell
-.\gradlew.bat assembleDebug -PtvboxEmulatorAbis=true --console=plain
-```
-
+重新生成 AAR 使用 `tools/bind-platform-live.ps1`，要求 `go`、`gomobile`、`javac` 均在 PATH 中。
+模拟器调试可加 `-PtvboxEmulatorAbis=true`（仅 Debug 额外产出 x86 / x86_64）。
 Release 只由 CI 构建，本地不要执行 `assembleRelease`。
 
-## 本地运行解析服务
+## 本地解析服务
 
 ```powershell
 cd platform_live_go
@@ -184,13 +151,11 @@ go run ./cmd/platform-live-server -host 0.0.0.0 -port 8868
 | `GET /v1/live/sites` | 平台列表 |
 | `GET /v1/live/categories?site=bilibili` | 分类树 |
 | `GET /v1/live/rooms?site=bilibili&roomId=...` | 房间列表 |
-| `GET /v1/live/resolve?site=douyin&roomId=...` | 解析播放地址（`streams` 为候选线路） |
+| `GET /v1/live/resolve?site=douyin&roomId=...` | 解析播放地址，`streams` 为候选线路 |
 | `GET /v1/live/resolve-link?text=...` | 分享口令 / 短链解析 |
 
-## 长跑监控
-
-`tools/live_longrun_monitor.py` 对真实 CDN 做多轮随机房间长跑，统计会话时长、
-回放帧、时间轴回退与音画偏移。它通过上面的 Go 服务取签名，服务不可用时会自行拉起：
+长跑监控脚本 `tools/live_longrun_monitor.py` 会随机抽取真实房间，统计会话时长、回放帧、
+时间轴回退与音画偏移；服务未启动时会自行拉起：
 
 ```powershell
 python tools/live_longrun_monitor.py --rounds 6 --rooms 10 --seconds 600
@@ -200,16 +165,17 @@ python tools/live_longrun_monitor.py --rounds 6 --rooms 10 --seconds 600
 
 ## 发布流程
 
-1. 升 `app/build.gradle.kts` 的 `versionName` / `versionCode`，同步 `CHANGELOG.md`。
+1. 更新 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，并在 `CHANGELOG.md`
+   顶部补充同版本条目（「你会感觉到」的前三条会自动进入 OTA 弹窗），README 版本行同步。
 2. 提交并推送 `main`，然后打 tag：
 
 ```powershell
-git tag -a v1.0.24 -m "聚合视频 v1.0.24"
-git push origin v1.0.24
+git tag -a v1.0.72 -m "聚合视频 v1.0.72"
+git push origin v1.0.72
 ```
 
-3. `.github/workflows/release.yml` 由 `v*` tag 触发，构建 `juhe-video-v<version>.apk`
-   并发布 Release，随后自动提交 `update.json`。
+3. `.github/workflows/release.yml` 由 `v*` tag 触发，校验三方版本一致后构建签名 APK，
+   发布 Release，并自动提交包含 SHA-256 与文件大小的 `update.json`。
 4. 发布后核对 Release 资产与线上 `update.json`，不要仅凭 tag 判定成功。
 
 签名信息从 `local.properties`、Gradle 属性或环境变量读取，密钥文件不入库：
@@ -226,8 +192,8 @@ TVBOX_RELEASE_KEY_PASSWORD=***
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
 - 隐私与数据处理：[PRIVACY.md](PRIVACY.md)
 - 安全披露：[SECURITY.md](SECURITY.md) · 与上游的关系：[UPSTREAM.md](UPSTREAM.md)
-- 第三方许可：[OSS_NOTICES.md](OSS_NOTICES.md)（应用内入口：设置 → 关于 → 开源许可）
+- 第三方许可：[OSS_NOTICES.md](OSS_NOTICES.md)
 - 连续播放验证：[platform_live_go/FLV_CONTINUITY_VALIDATION.md](platform_live_go/FLV_CONTINUITY_VALIDATION.md)
-- 本地调试：`LOCAL_DEV.md`（本地保留，不入库）
+- 本地调试说明：`LOCAL_DEV.md`（本地保留，不入库）
 
-代码审查、缺陷修复报告、方案计划等过程文档只在本地保留，不入版本库。
+代码审查、缺陷修复报告与方案计划等过程文档只在本地保留，不入版本库。

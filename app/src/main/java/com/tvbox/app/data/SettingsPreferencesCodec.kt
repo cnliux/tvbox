@@ -123,6 +123,7 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putLong(SettingsStorageKeys.BUFFER_TARGET_MS, settings.bufferTargetMs)
     putString(SettingsStorageKeys.BACKGROUND_PLAYBACK_MODE, settings.backgroundPlaybackMode)
     putString(SettingsStorageKeys.LIVE_REMOTE_DIRECTION_MAPPING, settings.liveRemoteDirectionMapping.name)
+    putBoolean(SettingsStorageKeys.LIVE_PURE_MODE, settings.livePureMode)
     putString(SettingsStorageKeys.REMOTE_KEY_BINDINGS, settings.remoteKeyBindings.encode())
     putBoolean(SettingsStorageKeys.GESTURE_LEFT_BRIGHTNESS, settings.gestureLeftBrightnessEnabled)
     putBoolean(SettingsStorageKeys.GESTURE_RIGHT_VOLUME, settings.gestureRightVolumeEnabled)
