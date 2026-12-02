@@ -126,7 +126,7 @@ internal fun LivePureSwitchFeedback(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha }
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(end = 28.dp, top = 44.dp),
+            .padding(end = 110.dp, top = 44.dp),
         horizontalAlignment = Alignment.End,
     ) {
         Text(
@@ -171,7 +171,7 @@ internal fun LivePureHint(
         label = "pure-hint",
     )
     Text(
-        text = "按 OK 键呼出菜单",
+        text = "OK 查看节目单",
         color = Color.White.copy(alpha = 0.38f),
         style = MaterialTheme.typography.labelSmall,
         modifier = modifier

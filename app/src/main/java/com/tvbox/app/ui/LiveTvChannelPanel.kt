@@ -102,6 +102,13 @@ internal fun LiveChannelOverlayPanel(
     stage: Int,
     onStageChange: (Int) -> Unit,
     onPreview: LiveChannelPreview = {},
+    /**
+     * 当前节目批量预计算结果（频道号 → 标题）。由页面按分钟刷新一次，
+     * 避免每个频道行在重组时各自扫描 EPG map；没有传入时保留原逐行查询。
+     */
+    nowTitles: Map<Int, String?> = emptyMap(),
+    /** EPG 缓存是否过期，页面计算一次后传入，避免每行重复判定。 */
+    stale: Boolean = false,
 ) {
     val channels = state.liveChannels
     // v1.0.64：两级导航——先选一级分类（L1），再展开该分类下的频道（L2）。
@@ -317,8 +324,13 @@ internal fun LiveChannelOverlayPanel(
                                 isPlaying = entry.index == state.liveChannelIndex,
                                 isFavorite = actions.isLiveFavorite(channel),
                                 // S3-19：节目单过期时节目名带「~」角标（仍在渲染缓存旧数据）。
-                                nowTitle = actions.liveEpgNow(channel)?.title?.let { title ->
-                                    if (actions.liveEpgStale()) "$title~" else title
+                                // 标题优先取页面按分钟批量预计算的结果，卡片/行组合阶段 O(1)。
+                                nowTitle = if (nowTitles.containsKey(channel.number)) {
+                                    nowTitles[channel.number]?.let { if (stale) "$it~" else it }
+                                } else {
+                                    actions.liveEpgNow(channel)?.title?.let { title ->
+                                        if (stale) "$title~" else title
+                                    }
                                 },
                                 // EPG 有无角标：能查到该频道节目列表（非空）即视为有节目单。
                                 hasEpg = !state.liveEpgByChannel[channel.tvgId].isNullOrEmpty() ||

@@ -141,7 +141,8 @@ class LiveRemoteKeyRouter(
         // 用户自定义键位（菜单键映射其它动作）保持原放行行为。
         if (
             action == AndroidKeyEvent.KEYCODE_MENU &&
-            state.uiState == UIState.CHANNEL_LIST &&
+            (state.uiState == UIState.CHANNEL_LIST ||
+                (pureMode && state.uiState == UIState.CONTROLLER)) &&
             bindings.actionsFor(action).any { it == RemoteKeyAction.Menu }
         ) {
             if (!up) return LiveRemoteResult(state)
@@ -158,15 +159,15 @@ class LiveRemoteKeyRouter(
         // 数字输入态是 FULLSCREEN 上的模态：方向键/菜单键全部吞掉，防误换台。
         if (state.numberInput.isNotEmpty()) return handleNumberEntry(action, up, state)
 
-        // 纯净模式：左键 = 频道列表/节目单，右键 = 设置。仅在全屏态生效；
-        // 浮层已打开时保持放行，由面板自己的焦点链处理左右导航。
+        // 纯净模式（my-tv 观看态）：左键 = 节目弹窗，右键 = 设置。没有频道列表浮层；
+        // 浮层已打开时保持放行，由弹窗自己处理左右/确认。
         if (pureMode) {
             when (action) {
                 AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                     return if (down) {
                         LiveRemoteResult(
-                            state.copy(uiState = UIState.CHANNEL_LIST),
-                            listOf(LiveRemoteEffect.OpenChannelList),
+                            state.copy(uiState = UIState.CONTROLLER),
+                            listOf(LiveRemoteEffect.OpenInfo),
                         )
                     } else {
                         LiveRemoteResult(state)
@@ -211,10 +212,18 @@ class LiveRemoteKeyRouter(
             return if (!up) {
                 LiveRemoteResult(state)
             } else {
-                LiveRemoteResult(
-                    state.copy(uiState = UIState.CHANNEL_LIST),
-                    listOf(LiveRemoteEffect.OpenChannelList),
-                )
+                // 纯净模式：OK = 呼出/收起节目弹窗（无频道列表）；经典模式仍是频道列表。
+                if (pureMode) {
+                    LiveRemoteResult(
+                        state.copy(uiState = UIState.CONTROLLER),
+                        listOf(LiveRemoteEffect.OpenInfo),
+                    )
+                } else {
+                    LiveRemoteResult(
+                        state.copy(uiState = UIState.CHANNEL_LIST),
+                        listOf(LiveRemoteEffect.OpenChannelList),
+                    )
+                }
             }
         }
 
@@ -270,8 +279,13 @@ class LiveRemoteKeyRouter(
                 RemoteKeyAction.Next -> effects += LiveRemoteEffect.NextChannel
                 // 菜单键 = 打开频道列表（高频节目浏览入口），已开则收起；同步 uiState 供面板焦点陷阱使用。
                 RemoteKeyAction.Menu -> {
-                    if (nextState.uiState == UIState.CHANNEL_LIST) {
+                    if (nextState.uiState == UIState.CHANNEL_LIST ||
+                        (pureMode && nextState.uiState == UIState.CONTROLLER)
+                    ) {
                         effects += LiveRemoteEffect.ClosePanel
+                    } else if (pureMode) {
+                        effects += LiveRemoteEffect.OpenInfo
+                        nextState = nextState.copy(uiState = UIState.CONTROLLER)
                     } else {
                         effects += LiveRemoteEffect.OpenChannelList
                         nextState = nextState.copy(uiState = UIState.CHANNEL_LIST)

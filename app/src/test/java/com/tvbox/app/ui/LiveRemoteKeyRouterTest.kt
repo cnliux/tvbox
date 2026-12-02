@@ -225,8 +225,12 @@ class LiveRemoteKeyRouterTest {
         val pure = LiveRemoteKeyRouter(pureMode = true)
 
         val left = pure.handle(AndroidKeyEvent.KEYCODE_DPAD_LEFT, KeyEventType.KeyDown, LiveRemoteState())
-        assertEquals(UIState.CHANNEL_LIST, left?.state?.uiState)
-        assertEquals(listOf(LiveRemoteEffect.OpenChannelList), left?.effects)
+        assertEquals(UIState.CONTROLLER, left?.state?.uiState)
+        assertEquals(listOf(LiveRemoteEffect.OpenInfo), left?.effects)
+
+        val ok = pure.handle(AndroidKeyEvent.KEYCODE_DPAD_CENTER, KeyEventType.KeyUp, LiveRemoteState())
+        assertEquals(UIState.CONTROLLER, ok?.state?.uiState)
+        assertEquals(listOf(LiveRemoteEffect.OpenInfo), ok?.effects)
 
         val right = pure.handle(AndroidKeyEvent.KEYCODE_DPAD_RIGHT, KeyEventType.KeyDown, LiveRemoteState())
         assertEquals(UIState.CONTROLLER, right?.state?.uiState)
@@ -245,7 +249,7 @@ class LiveRemoteKeyRouterTest {
             pure.handle(
                 AndroidKeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEventType.KeyUp,
-                LiveRemoteState(uiState = UIState.CHANNEL_LIST),
+                LiveRemoteState(uiState = UIState.CONTROLLER),
             ),
         )
     }
@@ -257,7 +261,7 @@ class LiveRemoteKeyRouterTest {
             pureMode = true,
         )
         assertEquals(
-            listOf(LiveRemoteEffect.OpenChannelList),
+            listOf(LiveRemoteEffect.OpenInfo),
             pure.handle(AndroidKeyEvent.KEYCODE_DPAD_LEFT, KeyEventType.KeyDown, LiveRemoteState())?.effects,
         )
         assertEquals(
