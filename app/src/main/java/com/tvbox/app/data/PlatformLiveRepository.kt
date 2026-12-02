@@ -41,6 +41,18 @@ class EmbeddedPlatformLiveRepository(
         private const val BRIDGE_TIMEOUT_SECONDS = 30L
     }
 
+    /** 单一常驻 daemon 工作线程：所有桥接调用在此串行执行，卡住的 JNI 线程最多泄漏 1 个。 */
+    private val bridgeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "platform-live-bridge").apply { isDaemon = true }
+    }
+
+    /** 最近一次桥接调用；用于超时后判断工作线程是否仍被卡住的调用占用。 */
+    private var lastBridgeFuture: java.util.concurrent.Future<*>? = null
+
+    /** 最近一次调用是否超时（工作线程可能仍被该调用阻塞）。 */
+    @Volatile
+    private var lastBridgeTimedOut = false
+
     private val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
@@ -191,19 +203,29 @@ class EmbeddedPlatformLiveRepository(
      *
      * 超时兜底：桥接调用是阻塞 JNI，协程取消无法中断；历史上出现过
      * 哔哩房间解析在 JNI 内无限卡住、整页永久 loading 的问题。这里把
-     * 调用放入独立线程并限时等待，超时立即向 UI 返回错误（卡住的线程
-     * 会自行泄漏直至阻塞解除，不影响用户继续操作）。
+     * 调用提交到单一常驻 daemon 工作线程并限时等待：
+     *  - 超时立即向 UI 返回错误；
+     *  - 卡住的 JNI 调用只会占用这一个工作线程（不再每次新建线程累积泄漏）；
+     *  - 上一次调用超时且尚未真正结束时，新调用快速失败并给出明确提示，
+     *    避免在队列后排着无意义地等满 30 秒。
      */
+    @Synchronized
     private fun callBridge(block: () -> String): String {
         ensureBridgeStarted()
-        val task = java.util.concurrent.FutureTask(block)
-        Thread(task, "platform-live-bridge").apply { isDaemon = true }.start()
+        val previous = lastBridgeFuture
+        if (lastBridgeTimedOut && previous != null && !previous.isDone) {
+            throw IOException("上一次解析仍在后台执行（解析线程被卡住），请稍后重试或重启应用")
+        }
+        lastBridgeTimedOut = false
+        val future = bridgeExecutor.submit(java.util.concurrent.Callable(block))
+        lastBridgeFuture = future
         return try {
-            task.get(BRIDGE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            future.get(BRIDGE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
         } catch (error: CancellationException) {
-            task.cancel(true)
+            future.cancel(true)
             throw error
         } catch (error: java.util.concurrent.TimeoutException) {
+            lastBridgeTimedOut = true
             throw IOException("平台直播解析超时（${BRIDGE_TIMEOUT_SECONDS}s），请稍后重试", error)
         } catch (error: java.util.concurrent.ExecutionException) {
             throw IOException(bridgeErrorMessage(error.cause ?: error), error.cause ?: error)

@@ -200,9 +200,13 @@ func (r *douyinResolver) headers(referer string) map[string]string {
 		"Referer":         referer,
 		"User-Agent":      r.config.userAgent,
 	}
-	rawCookie := r.cookie
+	// Cookie 必须带键名（如 "ttwid=..."）才有效：进房 API 无 ttwid 时返回空响应。
+	// r.cookie 允许传整段 Cookie 串；没有 ttwid 时补上内置默认值。
+	rawCookie := strings.TrimSpace(r.cookie)
 	if rawCookie == "" {
-		rawCookie = defaultTTwid
+		rawCookie = "ttwid=" + defaultTTwid
+	} else if !strings.Contains(strings.ToLower(rawCookie), "ttwid=") {
+		rawCookie += "; ttwid=" + defaultTTwid
 	}
 	result["Cookie"] = rawCookie
 	return result
