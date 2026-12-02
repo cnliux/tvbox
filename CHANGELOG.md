@@ -4,6 +4,20 @@
 > **修了什么**（技术条目，给贡献者看）、**已知问题**（敢写出来，信任倍增器）。
 > 版本号标题必须保持 `## vX.Y.Z` 开头，`release.yml` 会校验它与 tag 一致。
 
+## v1.0.81 - 2026-12-02 —「UI 色值统一到 TvColors 主题令牌」
+
+**你会感觉到**：
+>- 界面更统一：详情页剧集格、卡片、搜索页、投影视窗等处的颜色全部改用主题令牌，换肤/对比度调节时不再出现漏改的硬编码色；无功能行为变化。
+
+**修了什么**：
+>- 落地遗留 WIP 重构：`DetailScreen` / `Common` / `CastSupport` / `PlayerSurface` / `SearchScreen` / `PlatformLiveScreen` / `TvBoxApp` 中硬编码 `Color(0xFF...)` 与 `MaterialTheme.colorScheme.*` 统一替换为 `TvColors.*` 令牌；
+>- `PlaybackSelection.resolveHistoryPosition` 移除冗余 `coerceAtLeast(0)`（各 when 分支已保证非负）；
+>- `ContentFilterTest` / `EpgParserTest` 扩充用例；
+>- 修复 WIP 遗留缺陷：`DetailScreen` 引用 TvColors 但缺 import（首个 CI 发现并修复）；stash 与 v1.0.79/80 演进的冲突一律保留 main 现状（DangerConfirmDialog / FocusRing / SettingCategoryPalette / TvA11y 等新实现优先）。
+
+**已知问题**：
+>- 哔哩解析超时后卡住的桥接线程仍会占用单工作线程直至阻塞解除（v1.0.77 既有问题，重启应用可立即恢复）。
+
 ## v1.0.80 - 2026-12-02 —「全项目死代码清理（净删约 1200 行）」
 
 **你会感觉到**：
