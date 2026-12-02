@@ -191,6 +191,10 @@ func (r *douyinResolver) Description() string { return "分类直播、签名解
 // ---------- 请求工具 ----------
 
 func (r *douyinResolver) headers(referer string) map[string]string {
+	return r.headersWithUA(referer, r.config.userAgent)
+}
+
+func (r *douyinResolver) headersWithUA(referer, userAgent string) map[string]string {
 	if referer == "" {
 		referer = douyinReferer
 	}
@@ -198,7 +202,7 @@ func (r *douyinResolver) headers(referer string) map[string]string {
 		"Accept":          "application/json, text/plain, */*",
 		"Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 		"Referer":         referer,
-		"User-Agent":      r.config.userAgent,
+		"User-Agent":      userAgent,
 	}
 	// Cookie 必须带键名（如 "ttwid=..."）才有效：进房 API 无 ttwid 时返回空响应。
 	// r.cookie 允许传整段 Cookie 串；没有 ttwid 时补上内置默认值。
@@ -213,7 +217,11 @@ func (r *douyinResolver) headers(referer string) map[string]string {
 }
 
 func (r *douyinResolver) getText(rawURL string, params url.Values, referer string) (string, error) {
-	body, err := r.session.getWithParams(rawURL, params, r.headers(referer))
+	return r.getTextWithUA(rawURL, params, referer, r.config.userAgent)
+}
+
+func (r *douyinResolver) getTextWithUA(rawURL string, params url.Values, referer, userAgent string) (string, error) {
+	body, err := r.session.getWithParams(rawURL, params, r.headersWithUA(referer, userAgent))
 	if err != nil {
 		return "", newError("抖音请求失败：%s", err.Error())
 	}
@@ -225,7 +233,11 @@ func (r *douyinResolver) getText(rawURL string, params url.Values, referer strin
 }
 
 func (r *douyinResolver) getJSON(rawURL string, params url.Values, referer string) (map[string]interface{}, error) {
-	body, err := r.getText(rawURL, params, referer)
+	return r.getJSONWithUA(rawURL, params, referer, r.config.userAgent)
+}
+
+func (r *douyinResolver) getJSONWithUA(rawURL string, params url.Values, referer, userAgent string) (map[string]interface{}, error) {
+	body, err := r.getTextWithUA(rawURL, params, referer, userAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +268,10 @@ func (r *douyinResolver) getJSON(rawURL string, params url.Values, referer strin
 // ---------- 签名 ----------
 
 func (r *douyinResolver) signedURL(baseURL string, params map[string]string) (string, error) {
+	return r.signedURLWithUA(baseURL, params, r.config.userAgent)
+}
+
+func (r *douyinResolver) signedURLWithUA(baseURL string, params map[string]string, userAgent string) (string, error) {
 	queryParts := make([]string, 0, len(params)+1)
 	for k, v := range params {
 		queryParts = append(queryParts, k+"="+url.QueryEscape(v))
@@ -267,7 +283,7 @@ func (r *douyinResolver) signedURL(baseURL string, params map[string]string) (st
 	queryParts = append(queryParts, "msToken="+url.QueryEscape(msToken))
 	baseQuery := strings.Join(queryParts, "&")
 
-	signResult, sigErr := RunABogus(getDouyinSignScript(), baseQuery, r.config.userAgent)
+	signResult, sigErr := RunABogus(getDouyinSignScript(), baseQuery, userAgent)
 	if sigErr != nil {
 		return "", newError("抖音签名助手执行失败：%s", sigErr.Error())
 	}
@@ -671,15 +687,26 @@ func (r *douyinResolver) Resolve(roomInput string) (*ResolvedLiveStream, error) 
 	}, nil
 }
 
+// getRoomDataByAPI 进房 API。tv/mobile UA 下该接口可能返回空响应（服务端风控差异，
+// 真机 v1.0.77 实测 tv UA 稳定复现），此时自动改用 PC web UA 重试一次；
+// web UA 也失败才把错误交给上层（HTML 回退）。
 func (r *douyinResolver) getRoomDataByAPI(webRid string) (map[string]interface{}, error) {
-	params := mergeMapCopy(r.config.apiParams)
+	detail, err := r.getRoomDataByAPIWithUA(webRid, r.config)
+	if err == nil || r.config.userAgent == douyinUserAgentPC {
+		return detail, err
+	}
+	return r.getRoomDataByAPIWithUA(webRid, douyinClientConfigFor("web"))
+}
+
+func (r *douyinResolver) getRoomDataByAPIWithUA(webRid string, cfg douyinClientConfig) (map[string]interface{}, error) {
+	params := mergeMapCopy(cfg.apiParams)
 	params["web_rid"] = webRid
 	params["msToken"] = ""
-	signedURL, err := r.signedURL(douyinAPIBase+"/webcast/room/web/enter/", params)
+	signedURL, err := r.signedURLWithUA(douyinAPIBase+"/webcast/room/web/enter/", params, cfg.userAgent)
 	if err != nil {
 		return nil, err
 	}
-	payload, err := r.getJSON(signedURL, nil, douyinAPIBase+"/"+webRid)
+	payload, err := r.getJSONWithUA(signedURL, nil, douyinAPIBase+"/"+webRid, cfg.userAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -706,11 +733,22 @@ func (r *douyinResolver) getRoomDataByRoomID(roomID string) (map[string]interfac
 }
 
 func (r *douyinResolver) getRoomDataByHTML(webRid string) (map[string]interface{}, error) {
-	html, err := r.getText(douyinAPIBase+"/"+url.QueryEscape(webRid), nil, douyinReferer)
-	if err != nil {
-		return nil, err
+	html, err := r.getTextWithUA(douyinAPIBase+"/"+url.QueryEscape(webRid), nil, douyinReferer, r.config.userAgent)
+	if err == nil {
+		if detail, parseErr := parseRoomDataFromHTML(html); parseErr == nil {
+			return detail, nil
+		}
 	}
-	return parseRoomDataFromHTML(html)
+	// tv/mobile UA 下房间页可能不输出 __pace_f 数据（真机 v1.0.77 实测 tv UA 稳定复现）：
+	// 改用 PC web UA 重抓一次页面再解析。
+	if r.config.userAgent != douyinUserAgentPC {
+		html, err = r.getTextWithUA(douyinAPIBase+"/"+url.QueryEscape(webRid), nil, douyinReferer, douyinUserAgentPC)
+		if err != nil {
+			return nil, err
+		}
+		return parseRoomDataFromHTML(html)
+	}
+	return nil, newError("抖音直播间页面数据不可用")
 }
 
 // parseRoomDataFromHTML 从房间页 HTML 解析房间数据，兼容新旧两种格式：

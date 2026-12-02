@@ -4,6 +4,19 @@
 > **修了什么**（技术条目，给贡献者看）、**已知问题**（敢写出来，信任倍增器）。
 > 版本号标题必须保持 `## vX.Y.Z` 开头，`release.yml` 会校验它与 tag 一致。
 
+## v1.0.78 - 2026-12-02 —「抖音 TV 盒子解析修复（tv UA 自动回退 web UA）」
+
+**你会感觉到**：
+>- 电视盒子上的抖音直播真正修好了：v1.0.77 在电脑/手机端正常，但在盒子上仍报「页面数据不可用」——根因是盒子用 tv UA 请求时，抖音进房接口和房间页都拒绝返回数据；现在 tv/mobile UA 失败会自动改用 PC web UA 重试，真机实测可正常播放。
+
+**修了什么**：
+>- `douyin.go`：`getRoomDataByAPI` 与 `getRoomDataByHTML` 增加 UA 回退——tv/mobile UA 失败（接口返回为空 / 页面无 `__pace_f` 数据）时，自动以 PC web UA 重签重试一次；web UA 环境行为不变；
+>- 请求构造拆分出 `headersWithUA / getTextWithUA / getJSONWithUA / signedURLWithUA`，回退路径与常规路径共用 Cookie/签名逻辑（含 v1.0.77 的 ttwid 修复）；
+>- 真机复现路径：盒子 clientType=tv → 进房接口返回空 body + 房间页无 pace_f 数据 → 回退 web UA 后原画 2 条线路解析成功。
+
+**已知问题**：
+>- tv UA 的房间页 HTML 无直播数据属抖音服务端行为，若 web UA 也被风控，解析会失败（表现为「页面数据不可用」），无更多回退手段。
+
 ## v1.0.77 - 2026-12-02 —「抖音进房 API 修复 + 桥接单线程化 + 频道菜单提速重做」
 
 **你会感觉到**：
