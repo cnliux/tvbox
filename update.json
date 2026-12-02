@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.72/20072",
-  "versionCode": 20072,
-  "versionName": "1.0.72",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.72/juhe-video-v1.0.72.apk",
-  "apkSha256": "621a02939f699c0ad16411f84ceaaaf6ec16140492d0051720267bcfb3617d43",
+   "createdBy": "1.0.73/20073",
+  "versionCode": 20073,
+  "versionName": "1.0.73",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.73/juhe-video-v1.0.73.apk",
+  "apkSha256": "6301cf5f79044803a28f3c50bb81a5c3f923e513c45853475d3a0312f3fed6d8",
   "apkSize": 27062576,
   "force": false,
   "changelog": [],
-  "release_highlights": ["电视直播现在打开就是全屏画面：顶栏、底栏、进度条和常驻频道列表全部收起，只留左上角一行淡淡的台标和频道名；按 OK 或左键才呼出菜单，返回立刻恢复纯净播放；", "频道菜单换成 my-tv 那种卡片墙：每张卡片直接显示台标、频道名和正在播出的节目，左右键切分组、上下键选台，按一下即开，不再有之前翻菜单的卡顿；", "换台时右上角短暂浮现频道号和频道名后自动淡出；不习惯新模式可以在「设置 → 直播 → 纯净播放模式」关掉，随时回到原来的经典直播页。"],
+  "release_highlights": ["电视直播纯净模式现在是 my-tv 的默认观看态：右上角时钟、换台时短暂浮现频道号，底部居中一条信息条直接显示台标、频道名和正在播出的节目，打开就是看；", "按 OK、信息键或左键会弹出当前档与后续档的节目文字列表，返回键或点一下立刻收起，不再有卡片墙、频道列表和 DIYP 时间轴；", "仍然不习惯可以在「设置 → 直播 → 纯净播放模式」关掉，回到原来的经典直播页。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.72/juhe-video-v1.0.72.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.72/juhe-video-v1.0.72.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.73/juhe-video-v1.0.73.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.73/juhe-video-v1.0.73.apk"
   ]
 }
