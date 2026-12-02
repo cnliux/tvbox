@@ -132,6 +132,9 @@ internal fun LiveChannelOverlayPanel(
             onPreview(null)
         }
     }
+    // 分组行数据："全部" + 各分组（带频道数）；记忆化避免每次重组重复统计。
+    val tabs = remember(channels, groups) { groupTabs(channels, groups) }
+
     // 高亮分组行滚进可视区（分组很多时同样只按需滚动）。
     LaunchedEffect(focusedGroupIndex, tabs) {
         if (tabs.isNotEmpty() && focusColumn == 0) {
@@ -150,8 +153,6 @@ internal fun LiveChannelOverlayPanel(
             nowMs = System.currentTimeMillis()
         }
     }
-
-    val tabs = remember(channels, groups) { groupTabs(channels, groups) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 遮罩 rgba(0,0,0,0.35)：画面轻微变暗但仍清晰，点击即关闭浮层。
