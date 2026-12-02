@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.74/20074",
-  "versionCode": 20074,
-  "versionName": "1.0.74",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.74/juhe-video-v1.0.74.apk",
-  "apkSha256": "ea343bd967050e8debe04d7f7a1f95c63349d646786664586421ce69e44cef8e",
-  "apkSize": 27062576,
+   "createdBy": "1.0.75/20075",
+  "versionCode": 20075,
+  "versionName": "1.0.75",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.75/juhe-video-v1.0.75.apk",
+  "apkSha256": "aa810beb18cbb2f5326fff37966c5b20298cb1e487cfb3dbe3825be01298d262",
+  "apkSize": 27046192,
   "force": false,
   "changelog": [],
-  "release_highlights": ["经典直播频道菜单里的节目时间轴现在固定显示当前前后共 8 小时，不再因为 EPG 源里带了好几天的节目而一次铺开大量内容；", "快速连按方向键翻频道时更稳，菜单打开速度不受节目单长度影响；", "观看态与键位没有变化：纯净模式仍是底部信息条 + 节目弹窗，经典模式仍是原来的两级频道列表。"],
+  "release_highlights": ["电视直播回到 v1.0.70 的经典播放器形态（顶栏/底栏 + 6 秒自动隐藏），撤销 1.0.71 之后引入的纯净模式；聚焦操控随之恢复稳定；", "频道浮层按标准 IPTV 重做：顶部分组条（左右键即切分组）+ 频道列表（台标/频道名/正在播节目/频道号）+ 右栏聚焦频道节目单，不再是两级页面，也没有卡片和时间轴；", "按键、换台、打开浮层不再「卡半秒」：真机 4 次无响应（ANR）日志定位到主线程全表扫描节目单，现改为预建索引，节目单再大也即时响应。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.74/juhe-video-v1.0.74.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.74/juhe-video-v1.0.74.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.75/juhe-video-v1.0.75.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.75/juhe-video-v1.0.75.apk"
   ]
 }
