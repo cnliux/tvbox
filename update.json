@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.80/20080",
-  "versionCode": 20080,
-  "versionName": "1.0.80",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.80/juhe-video-v1.0.80.apk",
-  "apkSha256": "ed9fd98525dd45dfbe437d03e7ff0f36bb847a20368ccf7f87a0ba8872236952",
+   "createdBy": "1.0.81/20081",
+  "versionCode": 20081,
+  "versionName": "1.0.81",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.81/juhe-video-v1.0.81.apk",
+  "apkSha256": "a0f65fcab68c4c7c6daf113b062c12798957a95aef86a94899a4c8419425dc29",
   "apkSize": 27029808,
   "force": false,
   "changelog": [],
-  "release_highlights": ["无功能变化：本轮是纯瘦身，删除全项目零引用的死代码，包体与维护面更小，为后续迭代减负。"],
+  "release_highlights": ["界面更统一：详情页剧集格、卡片、搜索页、投影视窗等处的颜色全部改用主题令牌，换肤/对比度调节时不再出现漏改的硬编码色；无功能行为变化。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.80/juhe-video-v1.0.80.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.80/juhe-video-v1.0.80.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.81/juhe-video-v1.0.81.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.81/juhe-video-v1.0.81.apk"
   ]
 }
