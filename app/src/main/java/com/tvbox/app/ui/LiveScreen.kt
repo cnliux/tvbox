@@ -217,8 +217,6 @@ private fun LivePlayerScreen(
     // PB-4：频道浮层当前层级（0=L1 分类，1=L2 频道）。必须提升到页面级，
     // 根节点路由才能按层级裁决 BACK「先回 L1 再关闭」；面板重建时复位到 L1。
     var channelPanelStage by remember { mutableIntStateOf(0) }
-    // 浮层内遥控焦点移动时的"预览频道"：只驱动右栏节目单，不改变播放目标（确认键才切台）。
-    var previewChannel by remember { mutableStateOf<LiveChannel?>(null) }
 
     var channelNumberInput by remember { mutableStateOf("") }
     var channelNumberNonce by remember { mutableIntStateOf(0) }
@@ -277,7 +275,6 @@ private fun LivePlayerScreen(
         channelListVisible = true
         channelListInteraction++
     }
-
     fun keepChannelListVisibleWhileBrowsing() {
         if (channelListVisible) channelListInteraction++
     }
@@ -480,6 +477,10 @@ private fun LivePlayerScreen(
         }
     }
 
+    // DefaultMediaSourceFactory 内部会建 RenderersFactory：换台频繁时每次重建
+    // 只是加重低端盒子 GC，跨换台复用实例、仅按线路替换数据源工厂即可。
+    val liveMediaSourceFactory = remember(context) { DefaultMediaSourceFactory(context) }
+
     LaunchedEffect(
         player,
         state.live.channelIndex,
@@ -518,8 +519,8 @@ private fun LivePlayerScreen(
         if (otherHeaders.isNotEmpty()) {
             httpFactory.setDefaultRequestProperties(otherHeaders)
         }
-        val mediaSourceFactory = DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(httpFactory)
+        // 复用组合级实例，仅按线路替换数据源工厂（UA/Referer/头部逐线路下发）。
+        val mediaSourceFactory = liveMediaSourceFactory.setDataSourceFactory(httpFactory)
         // 无扩展名地址（https://cdn/play?id=cctv1）此前会被当成 progressive 流并嗅探失败，
         // 报 ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED 而"必然黑屏"；探测出真实类型后
         // 通过 MediaItem.mimeType 让 ExoPlayer 选择 HlsMediaSource / 对应抽取器。
@@ -631,7 +632,6 @@ private fun LivePlayerScreen(
         if (!channelListVisible) return@LaunchedEffect
         delay(CHANNEL_LIST_HIDE_DELAY_MS)
         channelListVisible = false
-        previewChannel = null
         if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
     }
 
@@ -691,13 +691,11 @@ private fun LivePlayerScreen(
             LiveRemoteEffect.NextSource -> actions.playNextLiveLine()
             LiveRemoteEffect.OpenController -> {
                 channelListVisible = false
-                previewChannel = null
                 showLineControl = true
             }
             LiveRemoteEffect.OpenSettings -> {
                 // 设置键 = 打开「线路/切源」独立面板（LiveLineOverlay），与频道列表互斥。
                 channelListVisible = false
-                previewChannel = null
                 showLineControl = true
             }
             LiveRemoteEffect.OpenChannelList -> {
@@ -710,7 +708,6 @@ private fun LivePlayerScreen(
                 showUrlOverlay = false
                 channelListVisible = false
                 channelPanelStage = 0
-                previewChannel = null
                 if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
             }
             // PB-4：频道浮层 L2 → BACK 退回 L1 分类层，浮层保持打开；
@@ -867,13 +864,11 @@ private fun LivePlayerScreen(
                 actions = actions,
                 onClose = {
                     channelListVisible = false
-                    previewChannel = null
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
                 },
                 onChannelPicked = { index ->
                     actions.selectLiveChannel(index)
                     channelListVisible = false
-                    previewChannel = null
                     // 频道列表可能异步刷新变小，index 越界时只跳过提示，不影响已选频道。
                     channels.getOrNull(index)?.name?.let(::showPrompt)
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
@@ -882,7 +877,6 @@ private fun LivePlayerScreen(
                 // PB-4：面板层级状态由页面持有，供根路由 BACK 分级裁决。
                 stage = channelPanelStage,
                 onStageChange = { channelPanelStage = it },
-                onPreview = { previewChannel = it },
             )
         }
         // ── 数字直选：左上角浮层（DIYP 风格），输入中常驻，超时自动跳转 ─────

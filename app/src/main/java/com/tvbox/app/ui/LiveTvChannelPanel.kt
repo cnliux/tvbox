@@ -66,13 +66,12 @@ import androidx.compose.ui.input.key.Key as ComposeKey
  *   focusable + 焦点遍历：低盒子遥控连按更快、高亮永不和实际焦点错位、焦点不逃逸。
  *   ◀▶ 在分组列/频道列间切换，▲▼ 在栏内移动，确认键选分组/播放频道。
  * - 频道行不显示 EPG 有无角标（该信息靠右栏节目单呈现）；行内「正在播」查询走
- *   预建索引（EpgLookupIndex）O(1) 命中，打开浮层不卡顿。
+ *   预建索引（EpgLookupIndex）O(1) 命中，打开浮层不卡顿；stale 判定每帧只算一次。
+ * - v1.0.79：移除 v1.0.76 之前遗留的 onPreview「预览频道」回写链路——右栏节目单
+ *   直接读面板内 focusedChannelIndex，不再逐键把预览值写回页面级状态触发整屏重组。
  * - [stage]/[onStageChange] 保留以兼容页面级 BACK 分级裁决，但面板为单层，
  *   永远不进入 L2（stage 恒为 0），返回键直接关闭浮层。
  */
-
-/** 浮层里频道行焦点变化时的回调：用于页面级 EPG 预览，不改变播放目标。 */
-internal typealias LiveChannelPreview = (LiveChannel?) -> Unit
 
 @Composable
 internal fun LiveChannelOverlayPanel(
@@ -84,7 +83,6 @@ internal fun LiveChannelOverlayPanel(
     /** 兼容保留：单层面板恒为 0，页面级 BACK 按「直接关闭」裁决。 */
     stage: Int,
     onStageChange: (Int) -> Unit,
-    onPreview: LiveChannelPreview = {},
 ) {
     val channels = state.liveChannels
     val groups = remember(channels) { channels.map { it.groupName }.distinct() }
@@ -119,17 +117,14 @@ internal fun LiveChannelOverlayPanel(
         val idx = groupChannels.indexOfFirst { it.value === playing }
         focusedChannelIndex = if (idx >= 0) idx else 0
     }
-    // 高亮频道滚进可视区（只在滚出可视区时滚动，避免每次按键无条件 scrollToItem 掉帧），
-    // 同时把高亮频道回写为页面级 EPG 预览。
+    // 高亮频道滚进可视区（只在滚出可视区时滚动，避免每次按键无条件 scrollToItem 掉帧）。
+    // 右栏节目单直接读 focusedChannelIndex（见下方 epgChannel），无需再回写页面级预览状态。
     LaunchedEffect(focusedChannelIndex, groupChannels) {
         if (groupChannels.isNotEmpty()) {
             val target = focusedChannelIndex.coerceIn(0, groupChannels.lastIndex)
             if (channelListState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
                 channelListState.scrollToItem(target)
             }
-            onPreview(groupChannels.getOrNull(target)?.value)
-        } else {
-            onPreview(null)
         }
     }
     // 分组行数据："全部" + 各分组（带频道数）；记忆化避免每次重组重复统计。
@@ -153,6 +148,8 @@ internal fun LiveChannelOverlayPanel(
             nowMs = System.currentTimeMillis()
         }
     }
+    // stale 判定每帧只算一次（此前每个频道行各查一次，纯重复开销）。
+    val epgStale = actions.liveEpgStale()
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 遮罩 rgba(0,0,0,0.35)：画面轻微变暗但仍清晰，点击即关闭浮层。
@@ -313,7 +310,7 @@ internal fun LiveChannelOverlayPanel(
                                         isFavorite = actions.isLiveFavorite(channel),
                                         // EPG 索引化后此查询为 O(1)：节目单过期时节目名带「~」角标。
                                         nowTitle = actions.liveEpgNow(channel)?.title?.let { title ->
-                                            if (actions.liveEpgStale()) "$title~" else title
+                                            if (epgStale) "$title~" else title
                                         },
                                         onClick = { onChannelPicked(entry.index) },
                                     )
@@ -354,7 +351,7 @@ internal fun LiveChannelOverlayPanel(
                 channel = epgChannel,
                 programs = epgPrograms,
                 nowMs = nowMs,
-                stale = actions.liveEpgStale(),
+                stale = epgStale,
             )
         }
     }
