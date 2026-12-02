@@ -1,6 +1,7 @@
 package com.tvbox.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -366,6 +368,99 @@ internal fun LiveLoadingState(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/**
+ * DIYP 换台信息条（左上角）：换台/换线时浮出。
+ *
+ * 第一行：台标 + 频道号 + 频道名 + 分组；第二行起：线路 x/y、
+ * EPG「正在播（剩余 N 分钟）」与「接下来」。节目信息缺失时按行优雅降级，
+ * 整体高度随内容自适应，不在纯黑画面上遮挡正文内容。
+ */
+@Composable
+internal fun LiveDiypChannelBadge(
+    channel: com.tvbox.app.domain.LiveChannel,
+    lineIndex: Int,
+    lineCount: Int,
+    epgNow: com.tvbox.app.domain.EpgProgram?,
+    epgNext: com.tvbox.app.domain.EpgProgram?,
+    nowMs: Long,
+    stale: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x9E000000))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 台标：64×44，与频道列表行视觉同源。
+        LiveChannelLogo(logo = channel.logo, name = channel.name, width = 64.dp, height = 44.dp, initialFontSize = 14.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = channel.number.toString(),
+                    color = LiveTvAccent,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .border(1.dp, LiveTvAccent.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+                Text(
+                    text = channel.name,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = channel.groupName,
+                    color = Color.White.copy(alpha = 0.55f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "线路 ${lineIndex + 1}/$lineCount",
+                    color = Color.White.copy(alpha = 0.5f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                if (epgNow != null) {
+                    val remainMinutes = ((epgNow.stopMs - nowMs).coerceAtLeast(0L) / 60_000L)
+                    Text(
+                        text = "正在播：${epgNow.title}（剩余 $remainMinutes 分钟${if (stale) "~" else ""}）",
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (epgNext != null) {
+                    Text(
+                        text = "接下来：${epgNext.title}",
+                        color = Color.White.copy(alpha = 0.55f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (epgNow == null && epgNext == null) {
+                    Text(
+                        text = "暂无节目单",
+                        color = Color.White.copy(alpha = 0.4f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
         }
     }
 }

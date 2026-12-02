@@ -5,7 +5,6 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -16,14 +15,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,6 +49,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -82,8 +80,6 @@ import com.tvbox.app.domain.PlaybackBufferMonitor
 import com.tvbox.app.domain.findLiveChannelsByNumberPrefix
 import com.tvbox.app.domain.probeLiveLineMimeType
 import com.tvbox.app.domain.resolveLiveChannelNumberTarget
-import com.tvbox.app.domain.resolveEffectiveEpgUrl
-import com.tvbox.app.domain.resolveEpgSourceLabel
 import com.tvbox.app.ui.components.EmptyState
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.PageSurface
@@ -92,11 +88,16 @@ import com.tvbox.app.util.logSafeUrl
 import kotlinx.coroutines.delay
 
 /**
- * 电视直播页（电视专用）：全屏播放 + 半透明浮层菜单。
+ * 电视直播页（电视专用）：DIYP 形态——沉浸式全屏播放，无常驻顶栏/底栏。
  *
- * 手机端直播交互已迁移到独立的 MobileLiveScreen；本文件只保留遥控器交互：
- * 默认全屏播放，顶/底信息条 3 秒无操作自动淡出，MENU/确认唤出左侧半透明频道浮层，
- * 右下角 EPG 窄卡常驻，数字键直选频道。
+ * 交互模型（参照 ZxxXinI/tvbox 与 DIYP 经典遥控语义）：
+ * - 默认全屏播放；换台/换线时左上角浮出频道信息条（台标 + 频道号 + 名称 +
+ *   线路 + EPG 正在播/下一档），按设置档位延时后淡出；
+ * - 确认键呼出左侧频道菜单（分组列 + 频道列 + 右栏节目单），返回键收起；
+ * - 左右切台、上下切线路（设置里可互换方向语义）；数字键直选频道；
+ * - 菜单/设置键打开线路浮层（切线路 / 测速 / 收藏 / 解码切换 / 复制 URL）。
+ *
+ * 手机端直播交互在独立的 MobileLiveScreen；本文件只保留遥控器交互。
  */
 @Composable
 fun LiveScreen(
@@ -198,11 +199,7 @@ private fun LivePlayerScreen(
     val player = playbackHost.player
     // 系统媒体键/耳机线控在应用未获焦时也能控制直播播放。
     rememberPlayerMediaSession(player = player)
-    // TV 直播的顶/底信息条、频道 badge 与浮层层级统一由共享控件状态驱动。
-    val chrome = remember { PlayerChromeState(initialVisible = true, touchMode = !isTelevision) }
-    val playerFocusRequester = chrome.rootFocus
-    // 播放信息只在面板打开时采样，关闭即停。
-    val diagnostics = rememberPlayerDiagnostics(player, chrome.panel == PlayerPanel.Info)
+    val playerFocusRequester = remember { FocusRequester() }
     val blockedRetryFocus = remember { FocusRequester() }
     BindPlaybackSession(session, player)
     HardwareDecoderFallbackToast()
@@ -220,7 +217,7 @@ private fun LivePlayerScreen(
     // PB-4：频道浮层当前层级（0=L1 分类，1=L2 频道）。必须提升到页面级，
     // 根节点路由才能按层级裁决 BACK「先回 L1 再关闭」；面板重建时复位到 L1。
     var channelPanelStage by remember { mutableIntStateOf(0) }
-    // 浮层内遥控焦点移动时的"预览频道"：只驱动 EPG 卡，不改变播放目标（确认键才切台）。
+    // 浮层内遥控焦点移动时的"预览频道"：只驱动右栏节目单，不改变播放目标（确认键才切台）。
     var previewChannel by remember { mutableStateOf<LiveChannel?>(null) }
 
     var channelNumberInput by remember { mutableStateOf("") }
@@ -233,10 +230,7 @@ private fun LivePlayerScreen(
     var automaticSwitchLineUrl by remember { mutableStateOf<String?>(null) }
     // 按线路暂存最近一次「建源 → 首帧」耗时，供线路浮层判断"慢在测速还是慢在出帧"。
     var lineFirstFrameMs by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    // 顶栏时钟与 EPG 卡"当前节目/进度"共用 20 秒节拍，保证分钟级刷新。
-    var clockTick by remember { mutableIntStateOf(0) }
-    val clockText = remember(clockTick) { formatClock(System.currentTimeMillis()) }
-    // #69 + #277：TV 端切台时短暂显示大字号频道名+分组横幅；
+    // #69 + #277：TV 端换台/换线时左上角浮出 DIYP 频道信息条；
     // 停留时长默认按设备模式（电视 4s / 手机 2s），设置里可覆盖为固定值。
     var switchBanner by remember { mutableStateOf<LiveChannel?>(null) }
     val bannerDurationMs = LiveInfoBannerDuration.resolve(
@@ -248,15 +242,21 @@ private fun LivePlayerScreen(
         delay(bannerDurationMs)
         switchBanner = null
     }
+    // 信息条「正在播出」的剩余分钟按 20 秒节拍推进，避免长时间停留显示过期分钟数。
+    var bannerTick by remember { mutableIntStateOf(0) }
+    val bannerNowMs = remember(bannerTick) { System.currentTimeMillis() }
+    LaunchedEffect(switchBanner) {
+        if (switchBanner == null) return@LaunchedEffect
+        while (true) {
+            delay(CLOCK_REFRESH_INTERVAL_MS)
+            bannerTick++
+        }
+    }
     // 播放器回调注册在 DisposableEffect(player) 里，只会捕获首次组合时的频道快照；
     // 换台后日志里的频道名/线路号会停留在旧值，排查时极易误判。改用更新态读取。
     val latestChannelLabel = rememberUpdatedState("${currentChannel.groupName}/${currentChannel.name}")
     val latestLineIndex = rememberUpdatedState(state.liveLineIndex)
     val latestLineCount = rememberUpdatedState(currentChannel.lines.size)
-
-    fun bumpBars() {
-        chrome.bump()
-    }
 
     fun showPrompt(message: String) {
         promptMessage = message
@@ -264,7 +264,7 @@ private fun LivePlayerScreen(
         promptNonce++
     }
 
-    // 解码策略变化会重建播放器（控件状态与焦点挂在共享 chrome 上，不会跳变）。
+    // 解码策略变化会重建播放器（换策略即重连当前线路），轻提示告知用户。
     var playerBuilt by remember { mutableStateOf(false) }
     LaunchedEffect(player) {
         if (playerBuilt) showPrompt("解码器已切换，正在重连当前线路")
@@ -275,7 +275,6 @@ private fun LivePlayerScreen(
         showLineControl = false
         channelPanelStage = 0
         channelListVisible = true
-        bumpBars()
         channelListInteraction++
     }
 
@@ -318,7 +317,6 @@ private fun LivePlayerScreen(
             return
         }
         actions.selectLiveChannel(target)
-        bumpBars()
         channels.getOrNull(target)?.let { showPrompt(it.name) }
     }
 
@@ -376,41 +374,11 @@ private fun LivePlayerScreen(
         }
     }
 
-    // 返回键按浮层层级逐级收起：播放地址浮层 → 线路浮层 → 频道浮层 → 退出直播页。
-    PlayerChromeBackHandler(
-        state = chrome,
-        onExit = { actions.goBack() },
-        dismissControls = false,
-        extraDismiss = listOf(
-            {
-                if (showUrlOverlay) {
-                    showUrlOverlay = false
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
-                    true
-                } else {
-                    false
-                }
-            },
-            {
-                if (showLineControl) {
-                    showLineControl = false
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
-                    true
-                } else {
-                    false
-                }
-            },
-            {
-                if (channelListVisible) {
-                    channelListVisible = false
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
-                    true
-                } else {
-                    false
-                }
-            },
-        ),
-    )
+    // 返回键层级：URL 浮层与线路/频道浮层由路由 ClosePanel 收起（见 handleRemoteEffect），
+    // 全屏无遮挡时 BACK 退出直播页。
+    BackHandler {
+        actions.goBack()
+    }
 
     DisposableEffect(activity, initialRequestedOrientation, isTelevision) {
         activity?.requestedOrientation = if (isTelevision) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -533,8 +501,6 @@ private fun LivePlayerScreen(
         playbackWatchdog.onSourceRequested(System.currentTimeMillis())
         bufferingLineUrl = null
         automaticSwitchLineUrl = null
-        // 换台/换线即一次"操作"：信息条与频道 badge 恢复显示并重新计时。
-        bumpBars()
         // 逐线路下发 UA / Referer / Cookie：M3U 的 #EXTVLCOPT 头部只对所在那条线路生效，
         // 播放器若用全局默认 UA，虎牙/咪咕一类校验 Referer 的线路会直接 403 或黑屏。
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -566,7 +532,6 @@ private fun LivePlayerScreen(
         player.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem))
         player.prepare()
         session.preparePlayback(player)
-        // 换台后 badge 与信息条同步显示，3 秒后由 barsNonce 计时统一淡出。
     }
 
     LaunchedEffect(bufferingCheckNonce, bufferingLineUrl) {
@@ -637,8 +602,7 @@ private fun LivePlayerScreen(
         }
     }
 
-    // H3：首焦需判 isTelevision——手机/触摸端不该被抢占焦点、出现常驻焦点框，
-    // 与下方 streamBlocked 恢复逻辑（625 行）及其它焦点恢复口径一致。
+    // H3：首焦需判 isTelevision——手机/触摸端不该被抢占焦点、出现常驻焦点框。
     LaunchedEffect(Unit) {
         if (!isTelevision) return@LaunchedEffect
         runCatching { playerFocusRequester.requestFocus() }
@@ -647,8 +611,8 @@ private fun LivePlayerScreen(
     // 线路兜底用尽后把遥控焦点移到「重试」，恢复后交还播放器。
     LaunchedEffect(streamBlocked) {
         if (!isTelevision) return@LaunchedEffect
-        // 面板/浮层打开时容错卡不得抢焦，否则用户正在操作的面板会突然失去响应。
-        if (chrome.panel != PlayerPanel.None || channelListVisible || showLineControl) return@LaunchedEffect
+        // 浮层打开时容错卡不得抢焦，否则用户正在操作的浮层会突然失去响应。
+        if (channelListVisible || showLineControl || showUrlOverlay) return@LaunchedEffect
         runCatching {
             if (streamBlocked) blockedRetryFocus.requestFocus()
             else playerFocusRequester.requestFocus()
@@ -662,27 +626,13 @@ private fun LivePlayerScreen(
         actions.consumeLiveNotice()
     }
 
-    // 浮层打开时 6 秒无操作自动收起（由浮层自己的计时负责，不与信息条 3 秒计时互相打断）。
+    // 浮层打开时 6 秒无操作自动收起（遥控浏览会通过 onInteraction 续期）。
     LaunchedEffect(channelListVisible, channelListInteraction) {
         if (!channelListVisible) return@LaunchedEffect
         delay(CHANNEL_LIST_HIDE_DELAY_MS)
         channelListVisible = false
+        previewChannel = null
         if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
-    }
-
-    // 顶/底信息条 3 秒无操作淡出；换台（取流 effect bumpBars）同样重新计时。
-    PlayerChromeAutoHide(chrome, playing = true, autoHideMs = LIVE_BARS_HIDE_DELAY_MS)
-
-    LaunchedEffect(liveLifecycleOwner) {
-        // 退到后台后不再每 20 秒唤醒刷新时钟与节目单；恢复时先补一次 tick，
-        // 否则会拿后台前的旧时间戳显示时间、可能高亮已结束的节目。
-        liveLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            clockTick++
-            while (true) {
-                delay(CLOCK_REFRESH_INTERVAL_MS)
-                clockTick++
-            }
-        }
     }
 
     LaunchedEffect(channelNumberNonce) {
@@ -723,50 +673,32 @@ private fun LivePlayerScreen(
         LiveRemoteKeyRouter(
             // 电视直播源没有虎牙/斗鱼站点语义，续流提示在这里不会触发。
             isContinuitySource = { false },
-            // 全屏且无浮层时放行给 PlayerChromeBackHandler，复用它已有的面板/退出层级。
+            // DIYP 形态无 PlayerChrome：全屏 BACK 直接退出直播页（下方 BackHandler 兜底）。
             exitLiveOnBackInFullscreen = false,
-            // 方向键语义由用户在设置里选（上下换台 / 左右换台），默认上下换台。
+            // 方向键语义由用户在设置里选（默认左右换台 / 上下切线路，DIYP 语义）。
             directionMapping = remoteDirectionMapping,
             // 失败卡在场时确认键交给「重试 / 下一台」按钮。
             hasBlockingFailureCard = { streamBlocked },
-            // 功能面板（设置/信息/地址）打开时路由整体惰性，按键交给面板焦点链。
-            hasChromePanel = { chrome.panel != PlayerPanel.None },
-            // 通用动作（播放/暂停 / 设置 / 信息 / 菜单 / 上一台 / 下一台）经统一绑定表翻译。
             bindings = remoteKeyBindings,
         )
     }
 
     fun handleRemoteEffect(effect: LiveRemoteEffect) {
         when (effect) {
-            LiveRemoteEffect.PreviousChannel -> {
-                actions.playPreviousLiveChannel()
-                bumpBars()
-            }
-            LiveRemoteEffect.NextChannel -> {
-                actions.playNextLiveChannel()
-                bumpBars()
-            }
-            LiveRemoteEffect.PreviousSource -> {
-                actions.playPreviousLiveLine()
-                bumpBars()
-            }
-            LiveRemoteEffect.NextSource -> {
-                actions.playNextLiveLine()
-                bumpBars()
-            }
+            LiveRemoteEffect.PreviousChannel -> actions.playPreviousLiveChannel()
+            LiveRemoteEffect.NextChannel -> actions.playNextLiveChannel()
+            LiveRemoteEffect.PreviousSource -> actions.playPreviousLiveLine()
+            LiveRemoteEffect.NextSource -> actions.playNextLiveLine()
             LiveRemoteEffect.OpenController -> {
                 channelListVisible = false
                 previewChannel = null
                 showLineControl = true
-                bumpBars()
             }
             LiveRemoteEffect.OpenSettings -> {
-                // v1.0.64：设置键 = 打开「线路/切源」独立面板（LiveLineOverlay），与频道列表互斥。
-                // 功能面板（倍速/音轨/字幕等）改由控制条「设置」按钮打开，语义不再混用。
+                // 设置键 = 打开「线路/切源」独立面板（LiveLineOverlay），与频道列表互斥。
                 channelListVisible = false
                 previewChannel = null
                 showLineControl = true
-                bumpBars()
             }
             LiveRemoteEffect.OpenChannelList -> {
                 showLineControl = false
@@ -779,7 +711,6 @@ private fun LivePlayerScreen(
                 channelListVisible = false
                 channelPanelStage = 0
                 previewChannel = null
-                bumpBars()
                 if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
             }
             // PB-4：频道浮层 L2 → BACK 退回 L1 分类层，浮层保持打开；
@@ -790,7 +721,6 @@ private fun LivePlayerScreen(
             is LiveRemoteEffect.NumberChanged -> {
                 channelNumberInput = effect.value
                 channelNumberNonce++
-                bumpBars()
             }
             LiveRemoteEffect.CommitNumber -> {
                 commitNumberInput(useFocusedMatch = visibleNumberMatches.isNotEmpty())
@@ -811,9 +741,20 @@ private fun LivePlayerScreen(
                 } else {
                     session.play(player)
                 }
-                bumpBars()
             }
-            LiveRemoteEffect.OpenInfo -> chrome.openPanel(PlayerPanel.Info)
+            // 信息键：DIYP 形态没有信息面板，直接轻提示当前节目（EPG 已有索引，O(1)）。
+            LiveRemoteEffect.OpenInfo -> {
+                val now = actions.liveEpgNow(currentChannel)
+                val next = actions.liveEpgNext(currentChannel)
+                showPrompt(
+                    buildString {
+                        append(currentChannel.name)
+                        if (now != null) append(" · 正在播：${now.title}")
+                        if (next != null) append(" · 接下来：${next.title}")
+                        if (now == null && next == null) append(" · 暂无节目单")
+                    },
+                )
+            }
             is LiveRemoteEffect.SourceSwitched -> {
                 if (effect.continuityHint) showPrompt("已切换至备用线路（自动续流中）")
             }
@@ -821,10 +762,11 @@ private fun LivePlayerScreen(
         }
     }
 
-    val barsAlpha by animateFloatAsState(
-        targetValue = if (chrome.visible) 1f else 0f,
-        animationSpec = tween(300),
-        label = "live-bars-alpha",
+    // DIYP 信息条淡入淡出（换台/换线时由 switchBanner 驱动）。
+    val bannerAlpha by animateFloatAsState(
+        targetValue = if (switchBanner != null) 1f else 0f,
+        animationSpec = tween(250),
+        label = "live-diyp-badge-alpha",
     )
     BoxWithConstraints(
         modifier = Modifier
@@ -833,7 +775,7 @@ private fun LivePlayerScreen(
             .focusRequester(playerFocusRequester)
             .pointerInput(channels.size) {
                 detectTapGestures(
-                    onTap = { bumpBars() },
+                    onTap = { showChannelList() },
                     onDoubleTap = { tapOffset ->
                         if (tapOffset.x < size.width / 2f) {
                             actions.playPreviousLiveChannel()
@@ -842,7 +784,6 @@ private fun LivePlayerScreen(
                             actions.playNextLiveChannel()
                             showPrompt("下一个频道")
                         }
-                        bumpBars()
                     },
                 )
             }
@@ -898,173 +839,28 @@ private fun LivePlayerScreen(
                 session.play(player)
             }, Modifier.align(Alignment.Center), primary = true)
         }
-        // 频道 badge 与信息条同步淡出（换台时由取流 effect bumpBars 重新点亮）。
-        if (!channelListVisible) {
+        // ── DIYP 换台信息条（左上角）：换台/换线时浮出，按设置档位延时淡出 ──
+        // 换台/换线都由 LaunchedEffect(liveChannelIndex, liveLineIndex) 重新点亮。
+        if (switchBanner != null && !channelListVisible) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .graphicsLayer { alpha = barsAlpha }
+                    .align(Alignment.TopStart)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(start = 20.dp, bottom = 8.dp),
+                    .padding(start = 20.dp, top = 16.dp)
+                    .graphicsLayer { alpha = bannerAlpha },
             ) {
-                LiveChannelBadge(
+                LiveDiypChannelBadge(
                     channel = currentChannel,
                     lineIndex = state.liveLineIndex,
                     lineCount = currentChannel.lines.size,
-                    channelCount = channels.size,
+                    epgNow = actions.liveEpgNow(currentChannel),
+                    epgNext = actions.liveEpgNext(currentChannel),
+                    nowMs = bannerNowMs,
+                    stale = actions.liveEpgStale(),
                 )
             }
         }
-        // ── 顶部导航条（52dp，黑 0.75→透明渐变，随 barsVisible 淡出）──────────
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .graphicsLayer { alpha = barsAlpha },
-        ) {
-            LiveTopBar(
-                favorite = actions.isLiveFavorite(currentChannel),
-                clockText = clockText,
-                onPlatformLive = {
-                    bumpBars()
-                    actions.openPlatformLive()
-                },
-                onToggleFavorite = {
-                    actions.toggleLiveFavorite(currentChannel)
-                    bumpBars()
-                },
-            )
-        }
-        // EPG 信息面板展示「实际拉取成功」的地址：源自带 x-tvg-url 失效并回退内置默认时，
-        // 不能再显示那个失效地址，否则用户会看到有节目却显示不可用地址。
-        val epgEffectiveUrl = resolveEffectiveEpgUrl(state.appSettings.epgUrl, state.live.epgBundledUrl)
-        val epgDisplayUrl = state.live.epgUsedUrl.ifBlank { epgEffectiveUrl }
-        // ── 底部状态条与控制按钮：统一走共享 PlayerChrome（能力清单驱动，无 if (isLive) 分叉）──
-        PlayerChrome(
-            state = chrome,
-            data = PlayerChromeData(
-                title = currentChannel.name,
-                subtitle = currentChannel.groupName,
-                playing = player.playWhenReady && !session.interrupted,
-                resizeMode = videoScaleMode,
-                buffering = playbackHost.isBuffering,
-                playbackInfo = diagnostics?.info,
-                decoderStrategy = state.appSettings.decoderStrategy,
-                decoderFallbackKinds = HardwareDecoderFallbackNotice.kinds,
-                // 电视直播「信息」面板展示节目单：是否存在（按频道能否命中节目单数据判断，
-                // 不依赖此刻是否有节目，深夜空档不会误报为无）+ 当前节目 + 下一档 + 过期角标。
-                hasEpg = actions.liveEpgPrograms(currentChannel).isNotEmpty(),
-                epgNow = actions.liveEpgNow(currentChannel)?.title,
-                epgNext = actions.liveEpgNext(currentChannel)?.title,
-                epgStale = actions.liveEpgStale(),
-                // EPG 源地址与来源标签：让用户在「信息」面板直接看到「当前生效的节目单地址是否存在、来自哪一层」。
-                epgUrl = epgDisplayUrl,
-                epgSourceLabel = resolveEpgSourceLabel(
-                    userConfiguredUrl = state.appSettings.epgUrl,
-                    bundledUrl = state.live.epgBundledUrl,
-                    effectiveUrl = epgEffectiveUrl,
-                    usedUrl = epgDisplayUrl,
-                ),
-                playbackUrls = listOf(
-                    PlayerChromeUrl(
-                        label = "实际播放地址（播放列表线路）",
-                        url = currentLine.url,
-                    ),
-                ),
-            ),
-            capabilities = PlayerChromeCapabilities(
-                seek = false,
-                resize = true,
-                channel = true,
-                lines = true,
-                settings = true,
-                // 设置面板内的「线路」项：打开页面自己的线路浮层，入口不因设置键收编而丢失。
-                settingsLine = true,
-                info = true,
-                url = true,
-                favorite = true,
-                favoriteLabel = if (actions.isLiveFavorite(currentChannel)) "♥ 已收藏" else "♥ 收藏",
-                favoriteSelected = actions.isLiveFavorite(currentChannel),
-                // 解码策略快捷切换（自适应 → 硬解 → 软解）：换策略会重建播放器并自动重连当前线路。
-                actions = listOf(
-                    PlayerChromeAction(
-                        label = "解码:${state.appSettings.decoderStrategy.displayName}",
-                        onClick = {
-                            val next = DecoderStrategy.entries[
-                                (state.appSettings.decoderStrategy.ordinal + 1) % DecoderStrategy.entries.size,
-                            ]
-                            actions.updateDecoderStrategy(next)
-                            showPrompt("解码策略：${next.displayName}（正在重连当前线路）")
-                            bumpBars()
-                        },
-                    ),
-                ),
-            ),
-            hiddenControls = state.appSettings.playerHiddenControls,
-            hiddenControlsBySurface = state.appSettings.playerHiddenControlsBySurface,
-            surface = PlayerSurface.LiveTv,
-            actions = PlayerChromeActions(
-                onToggle = {
-                    if (session.interrupted) {
-                        player.seekToDefaultPosition()
-                        session.play(player)
-                    } else if (player.playWhenReady) {
-                        bufferMonitor.onPaused()
-                        session.pause(player)
-                    } else {
-                        session.play(player)
-                    }
-                    bumpBars()
-                },
-                onPrevious = { actions.playPreviousLiveChannel(); bumpBars() },
-                onNext = { actions.playNextLiveChannel(); bumpBars() },
-                onSelectResize = { mode ->
-                    actions.updateContentVideoScaleMode(liveScaleContentKey, mode)
-                    showPrompt("画面模式：${mode.displayName}")
-                    bumpBars()
-                },
-                onOpenLinePanel = {
-                    // 两个浮层互斥，避免 BACK 弹栈时状态不一致。
-                    channelListVisible = false
-                    previewChannel = null
-                    showLineControl = true
-                    bumpBars()
-                },
-                onSettings = { chrome.openPanel(PlayerPanel.Settings) },
-                onFavorite = { actions.toggleLiveFavorite(currentChannel); bumpBars() },
-                onBack = { actions.goBack() },
-                onInteraction = { bumpBars() },
-            ),
-            touch = false,
-            fade = true,
-            statusContent = {
-                Box(Modifier.size(7.dp).background(LiveTvAccent, CircleShape))
-                Text(
-                    text = "直播中",
-                    color = LiveTvAccent,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "线路 ${state.liveLineIndex + 1}/${currentChannel.lines.size}",
-                    color = Color.White.copy(alpha = 0.55f),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                if (currentLine.protocolHint.isNotBlank()) {
-                    Text(
-                        text = currentLine.protocolHint.uppercase(),
-                        color = Color.White.copy(alpha = 0.4f),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier
-                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(3.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    )
-                }
-            },
-        )
-        // ── 频道浮层（标准 IPTV：分组条 + 频道列表 + 右栏节目单）────────────
-        // v1.0.75：节目单并入浮层右栏，移除旧的右下 EPG 卡（LiveEpgCard），
-        // 全屏态与浮层态都不再渲染独立节目卡。
+        // ── 频道菜单（DIYP：左分组列 + 频道列 + 右栏节目单）──────────────
         if (channelListVisible) {
             LiveChannelOverlayPanel(
                 state = state,
@@ -1072,14 +868,12 @@ private fun LivePlayerScreen(
                 onClose = {
                     channelListVisible = false
                     previewChannel = null
-                    bumpBars()
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
                 },
                 onChannelPicked = { index ->
                     actions.selectLiveChannel(index)
                     channelListVisible = false
                     previewChannel = null
-                    bumpBars()
                     // 频道列表可能异步刷新变小，index 越界时只跳过提示，不影响已选频道。
                     channels.getOrNull(index)?.name?.let(::showPrompt)
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
@@ -1091,27 +885,28 @@ private fun LivePlayerScreen(
                 onPreview = { previewChannel = it },
             )
         }
-        // ── 数字直选：中央大浮层，输入中常驻，2 秒后自动跳转 ───────────────────
+        // ── 数字直选：左上角浮层（DIYP 风格），输入中常驻，超时自动跳转 ─────
         // 输入期间实时列出前缀匹配的频道（输入 "0" → 所有 0 开头频道），
         // 确认键跳到当前高亮项，继续输入可缩小范围。
         if (channelNumberInput.isNotEmpty()) {
             Column(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xB8000000))
-                    .padding(horizontal = 28.dp, vertical = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 20.dp, top = 16.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xC0000000))
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
                 Text(
                     text = channelNumberInput,
                     color = Color.White,
-                    style = MaterialTheme.typography.displayMedium,
+                    style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
                 )
                 Text(
-                    text = if (numberMatches.isEmpty()) "无匹配频道" else "频道号",
+                    text = if (numberMatches.isEmpty()) "无匹配频道" else "频道号 · 确认键直接进台",
                     color = Color.White.copy(alpha = 0.6f),
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -1121,12 +916,12 @@ private fun LivePlayerScreen(
                         val highlighted = rowIndex == numberMatchFocus.coerceIn(0, visibleNumberMatches.lastIndex)
                         Row(
                             modifier = Modifier
-                                .width(260.dp)
+                                .width(240.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     if (highlighted) Color.White.copy(alpha = 0.18f) else Color.Transparent,
                                 )
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -1134,7 +929,7 @@ private fun LivePlayerScreen(
                                 color = if (highlighted) Color.White else Color.White.copy(alpha = 0.55f),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.width(40.dp),
+                                modifier = Modifier.width(36.dp),
                             )
                             Text(
                                 text = match.channel.name,
@@ -1147,16 +942,6 @@ private fun LivePlayerScreen(
                         }
                     }
                 }
-                // #280：最近搜索的频道号，下次搜索时无需重新回忆，直接照着输入即可。
-                val recentSearchWords = LiveChannelSearchHistory.keywords
-                if (recentSearchWords.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "最近搜索：${recentSearchWords.take(4).joinToString("  ")}",
-                        color = Color.White.copy(alpha = 0.5f),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
             }
         }
         if (promptVisible && promptMessage.isNotBlank()) {
@@ -1165,37 +950,8 @@ private fun LivePlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(bottom = 80.dp),
+                    .padding(bottom = 48.dp),
             )
-        }
-
-        // #69：TV 端切台横幅——大字号频道名+分组，2s 后由 LaunchedEffect 清除。
-        switchBanner?.let { ch ->
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 28.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 22.dp, vertical = 12.dp),
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = ch.name,
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = ch.groupName,
-                        color = LiveTvAccent,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                    )
-                }
-            }
         }
 
         if (showUrlOverlay) {
@@ -1237,6 +993,19 @@ private fun LivePlayerScreen(
                 actions = actions,
                 channel = currentChannel,
                 lineFirstFrameMs = lineFirstFrameMs,
+                isFavorite = actions.isLiveFavorite(currentChannel),
+                onToggleFavorite = {
+                    actions.toggleLiveFavorite(currentChannel)
+                    showPrompt(if (actions.isLiveFavorite(currentChannel)) "已收藏" else "已取消收藏")
+                },
+                decoderLabel = state.appSettings.decoderStrategy.displayName,
+                onCycleDecoder = {
+                    val next = DecoderStrategy.entries[
+                        (state.appSettings.decoderStrategy.ordinal + 1) % DecoderStrategy.entries.size,
+                    ]
+                    actions.updateDecoderStrategy(next)
+                    showPrompt("解码策略：${next.displayName}（正在重连当前线路）")
+                },
                 onClose = {
                     showLineControl = false
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
@@ -1255,4 +1024,3 @@ private fun LivePlayerScreen(
         }
     }
 }
-

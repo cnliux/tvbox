@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -68,14 +67,14 @@ import com.tvbox.app.ui.theme.TvColors
 import androidx.compose.ui.input.key.Key as ComposeKey
 
 /**
- * 电视直播页浮层：标准 IPTV 频道菜单（左：分组条 + 频道列表；右：聚焦频道节目单）。
+ * 电视直播页浮层：DIYP 频道菜单（左：垂直分组列 + 频道列表；右：聚焦频道节目单）。
  *
- * 交互模型（v1.0.75 标准直播 IPTV 重做）：
- * - 不再分「L1 分类页 / L2 频道页」两级页面，也不再使用 DIYP 横向时间轴：
- *   打开浮层即一个平面——顶部分组条（全部 + 各分组，左右键/焦点移动即切分组），
- *   下方频道列表（台标 + 频道名 + 正在播节目 + 频道号），右侧聚焦频道的节目单。
- * - 分组条与频道行均为真实焦点节点（focusable + clickable），方向键由 Compose
- *   默认焦点遍历移动，「视觉高亮 == 实际焦点」；上下键在分组条与频道列表间自然穿越。
+ * 交互模型（v1.0.76 按 ZxxXinI/tvbox 频道菜单重做为 DIYP 形态）：
+ * - 单层平面结构：左栏垂直分组列表（焦点移动即切分组，行尾显示频道数），
+ *   中栏频道列表（台标 + 频道名 + 正在播节目 + 频道号），右栏聚焦频道节目单；
+ *   ◀▶ 在三栏间穿越，▲▼ 在栏内移动焦点。
+ * - 分组行与频道行均为真实焦点节点（focusable + clickable），方向键由 Compose
+ *   默认焦点遍历移动，「视觉高亮 == 实际焦点」。
  * - EPG 查询走预建索引（EpgLookupIndex）：每行当前节目为 O(1) 命中，
  *   节目单很大时打开浮层也不再卡顿（v1.0.70 真机 ANR 根因已修）。
  * - [stage]/[onStageChange] 保留以兼容页面级 BACK 分级裁决，但面板为单层，
@@ -186,10 +185,10 @@ internal fun LiveChannelOverlayPanel(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .focusGroup(),
         ) {
-            // ── 左栏：分组条 + 频道列表 ──────────────────────────────
+            // ── 左区：垂直分组列 + 频道列表（DIYP 经典两栏）──────────────
             Column(
                 modifier = Modifier
-                    .width(400.dp)
+                    .width(508.dp)
                     .fillMaxHeight()
                     .padding(horizontal = 10.dp, vertical = 10.dp),
             ) {
@@ -209,84 +208,88 @@ internal fun LiveChannelOverlayPanel(
                 }
                 Spacer(Modifier.height(8.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // ── 分组条：横向可滚动，焦点移动即切分组（LazyRow 自动把聚焦项滚进可视区）──
-                // tabs 记忆化：频道数/分组数的统计不应在每次重组时重复计算。
-                val tabs = remember(channels, groups) { groupTabs(channels, groups) }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                ) {
-                    itemsIndexed(tabs) { indexInTabs, tab ->
-                        LiveGroupTab(
-                            title = tab.first,
-                            count = tab.second,
-                            isSelected = focusedGroupIndex == indexInTabs,
-                            onClick = { focusedGroupIndex = indexInTabs },
-                            onFocused = {
-                                if (focusedGroupIndex != indexInTabs) {
-                                    focusedGroupIndex = indexInTabs
-                                }
-                                onInteraction()
-                            },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
-
-                // ── 频道列表：行高 44dp，LazyColumn 只组合可见行 ──────────
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (groupChannels.isEmpty()) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text("📺", style = MaterialTheme.typography.headlineSmall, color = Color.White.copy(alpha = 0.25f))
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "该分组暂无频道",
-                                color = Color.White.copy(alpha = 0.6f),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    } else {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    // ── 分组列：垂直一列（参考 ZxxXinI/tvbox 频道菜单），焦点移动即切分组 ──
+                    // tabs 记忆化：频道数/分组数的统计不应在每次重组时重复计算。
+                    val tabs = remember(channels, groups) { groupTabs(channels, groups) }
+                    Column(Modifier.width(132.dp).fillMaxHeight()) {
                         LazyColumn(
-                            state = channelListState,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp),
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(vertical = 4.dp),
                         ) {
-                            // key 用频道号（频道稳定 id）：EPG 静默替换时列表不跳动。
-                            itemsIndexed(groupChannels, key = { _, entry -> entry.value.number }) { indexInList, entry ->
-                                val channel = entry.value
-                                LiveOverlayChannelRow(
-                                    channel = channel,
-                                    isFocused = indexInList == focusedChannelIndex,
-                                    isPlaying = entry.index == state.liveChannelIndex,
-                                    isFavorite = actions.isLiveFavorite(channel),
-                                    // EPG 索引化后此查询为 O(1)：节目单过期时节目名带「~」角标。
-                                    nowTitle = actions.liveEpgNow(channel)?.title?.let { title ->
-                                        if (actions.liveEpgStale()) "$title~" else title
-                                    },
-                                    // EPG 有无角标：能查到该频道节目列表（非空）即视为有节目单。
-                                    hasEpg = !state.liveEpgByChannel[channel.tvgId].isNullOrEmpty() ||
-                                        !state.liveEpgByChannel[channel.name].isNullOrEmpty(),
-                                    onClick = { onChannelPicked(entry.index) },
+                            itemsIndexed(tabs) { indexInTabs, tab ->
+                                LiveGroupTab(
+                                    title = tab.first,
+                                    count = tab.second,
+                                    isSelected = focusedGroupIndex == indexInTabs,
+                                    onClick = { focusedGroupIndex = indexInTabs },
                                     onFocused = {
-                                        focusedChannelIndex = indexInList
-                                        // 频道行焦点移动续期自动收起计时器（PB-3）。
+                                        if (focusedGroupIndex != indexInTabs) {
+                                            focusedGroupIndex = indexInTabs
+                                        }
                                         onInteraction()
                                     },
-                                    // 面板首焦锚点：LaunchedEffect 会请求该行聚焦。
-                                    modifier = if (indexInList == focusedChannelIndex) {
-                                        Modifier.focusRequester(channelInitialFocus)
-                                    } else {
-                                        Modifier
-                                    },
                                 )
+                            }
+                        }
+                    }
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.07f)))
+                    Spacer(Modifier.width(8.dp))
+
+                    // ── 频道列表：行高 44dp，LazyColumn 只组合可见行 ──────────
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        if (groupChannels.isEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text("📺", style = MaterialTheme.typography.headlineSmall, color = Color.White.copy(alpha = 0.25f))
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "该分组暂无频道",
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = channelListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                            ) {
+                                // key 用频道号（频道稳定 id）：EPG 静默替换时列表不跳动。
+                                itemsIndexed(groupChannels, key = { _, entry -> entry.value.number }) { indexInList, entry ->
+                                    val channel = entry.value
+                                    LiveOverlayChannelRow(
+                                        channel = channel,
+                                        isFocused = indexInList == focusedChannelIndex,
+                                        isPlaying = entry.index == state.liveChannelIndex,
+                                        isFavorite = actions.isLiveFavorite(channel),
+                                        // EPG 索引化后此查询为 O(1)：节目单过期时节目名带「~」角标。
+                                        nowTitle = actions.liveEpgNow(channel)?.title?.let { title ->
+                                            if (actions.liveEpgStale()) "$title~" else title
+                                        },
+                                        // EPG 有无角标：能查到该频道节目列表（非空）即视为有节目单。
+                                        hasEpg = !state.liveEpgByChannel[channel.tvgId].isNullOrEmpty() ||
+                                            !state.liveEpgByChannel[channel.name].isNullOrEmpty(),
+                                        onClick = { onChannelPicked(entry.index) },
+                                        onFocused = {
+                                            focusedChannelIndex = indexInList
+                                            // 频道行焦点移动续期自动收起计时器（PB-3）。
+                                            onInteraction()
+                                        },
+                                        // 面板首焦锚点：LaunchedEffect 会请求该行聚焦。
+                                        modifier = if (indexInList == focusedChannelIndex) {
+                                            Modifier.focusRequester(channelInitialFocus)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -302,8 +305,8 @@ internal fun LiveChannelOverlayPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    LiveKeyHint("◀▶", "切分组")
-                    LiveKeyHint("▲▼", "选频道")
+                    LiveKeyHint("◀▶", "切栏")
+                    LiveKeyHint("▲▼", "选择")
                     LiveKeyHint("确认", "播放")
                     LiveKeyHint("返回", "关闭")
                 }
@@ -336,7 +339,7 @@ private fun groupTabs(
 ): List<Pair<String, Int>> = listOf("全部" to channels.size) +
     groups.map { g -> g.ifBlank { "未分组" } to channels.count { it.groupName == g } }
 
-/** 分组条上的一个分组 chip：选中红底白字，未选中半透明描边。 */
+/** 分组列中的一个分组行：选中红底白字，未选中半透明描边；整行可点、可聚焦。 */
 @Composable
 private fun LiveGroupTab(
     title: String,
@@ -346,13 +349,11 @@ private fun LiveGroupTab(
     onFocused: () -> Unit,
 ) {
     val selected = isSelected
-    Text(
-        text = if (selected) "$title" else title,
-        color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-        maxLines = 1,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
+            .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
             .background(if (selected) LiveTvFocusBg else Color.White.copy(alpha = 0.05f))
             .border(
@@ -363,8 +364,24 @@ private fun LiveGroupTab(
             .clickable(onClick = onClick)
             .focusable()
             .onFocusChanged { if (it.isFocused) onFocused() }
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    )
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+    ) {
+        Text(
+            text = title,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = count.toString(),
+            color = Color.White.copy(alpha = 0.45f),
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
 }
 
 /**
@@ -713,7 +730,7 @@ internal fun rememberLiveLatencyColors(): LiveLatencyColors = LiveLatencyColors(
 
 /**
  * 线路浮层：保留原有"手动切线路 / 复制 URL / 查看真实 URL"能力，
- * 由底部「⇄ 线路」按钮打开，与频道浮层互斥。
+ * 并承载 DIYP 形态下沉的功能入口（收藏 / 解码策略切换），与频道浮层互斥。
  */
 @Composable
 internal fun LiveLineOverlay(
@@ -721,6 +738,10 @@ internal fun LiveLineOverlay(
     actions: TvBoxViewModel,
     channel: LiveChannel,
     lineFirstFrameMs: Map<String, Long>,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    decoderLabel: String,
+    onCycleDecoder: () -> Unit,
     onClose: () -> Unit,
     onCopyUrl: () -> Unit,
     onViewUrl: () -> Unit,
@@ -878,6 +899,12 @@ internal fun LiveLineOverlay(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ControlButton(
+                    if (isFavorite) "♥ 已收藏" else "♥ 收藏",
+                    onToggleFavorite,
+                    primary = isFavorite,
+                )
+                ControlButton("解码:$decoderLabel", onCycleDecoder)
                 ControlButton("复制 URL", onCopyUrl)
                 ControlButton("查看 URL", onViewUrl)
                 ControlButton("重新测速", { actions.testLiveChannelLines() })

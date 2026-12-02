@@ -35,6 +35,12 @@ class EmbeddedPlatformLiveRepository(
     context: Context? = null,
 ) : PlatformLiveRepository {
     private val appContext = context?.applicationContext
+
+    companion object {
+        /** 桥接调用超时秒数：覆盖最慢路径（哔哩 WBI 多次重试 + 分类/房间列表）。 */
+        private const val BRIDGE_TIMEOUT_SECONDS = 30L
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
@@ -182,13 +188,25 @@ class EmbeddedPlatformLiveRepository(
      *
      * 错误包装保持与旧版 Python 桥接一致的语义：解析异常取最后一行描述，
      * 便于 UI 直接展示"斗鱼取流失败..." 等具体原因。
+     *
+     * 超时兜底：桥接调用是阻塞 JNI，协程取消无法中断；历史上出现过
+     * 哔哩房间解析在 JNI 内无限卡住、整页永久 loading 的问题。这里把
+     * 调用放入独立线程并限时等待，超时立即向 UI 返回错误（卡住的线程
+     * 会自行泄漏直至阻塞解除，不影响用户继续操作）。
      */
     private fun callBridge(block: () -> String): String {
         ensureBridgeStarted()
+        val task = java.util.concurrent.FutureTask(block)
+        Thread(task, "platform-live-bridge").apply { isDaemon = true }.start()
         return try {
-            block()
+            task.get(BRIDGE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
         } catch (error: CancellationException) {
+            task.cancel(true)
             throw error
+        } catch (error: java.util.concurrent.TimeoutException) {
+            throw IOException("平台直播解析超时（${BRIDGE_TIMEOUT_SECONDS}s），请稍后重试", error)
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw IOException(bridgeErrorMessage(error.cause ?: error), error.cause ?: error)
         } catch (error: Throwable) {
             throw IOException(bridgeErrorMessage(error), error)
         }

@@ -27,9 +27,9 @@ const (
 		"AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/83.0.4103.106 " +
 		"Mobile Safari/537.36 DouyinWebview/22.4.0.2003"
 
-	douyinReferer    = "https://live.douyin.com"
-	douyinAPIBase    = "https://live.douyin.com"
-	defaultTTwid     = "1%7CB1qls3GdnZhUov9o2NxOMxxYS2ff6OSvEWbv0ytbES4%7C1680522049%7C" +
+	douyinReferer = "https://live.douyin.com"
+	douyinAPIBase = "https://live.douyin.com"
+	defaultTTwid  = "1%7CB1qls3GdnZhUov9o2NxOMxxYS2ff6OSvEWbv0ytbES4%7C1680522049%7C" +
 		"280d802d6d478e3e78d0c807f7c487e7ffec0ae4e5fdd6a0fe74c3c6af149511"
 	tokenLength = 107
 )
@@ -47,28 +47,28 @@ func douyinClientConfigFor(clientType string) douyinClientConfig {
 		return douyinClientConfig{
 			userAgent: douyinUserAgentMobile,
 			apiParams: map[string]string{
-				"aid":           "6383",
-				"app_name":      "douyin_web",
-				"live_id":       "1",
-				"device_platform": "android",
-				"language":      "zh-CN",
-				"enter_from":    "link_share",
-				"cookie_enabled": "true",
-				"screen_width":  "1080",
-				"screen_height": "2400",
+				"aid":              "6383",
+				"app_name":         "douyin_web",
+				"live_id":          "1",
+				"device_platform":  "android",
+				"language":         "zh-CN",
+				"enter_from":       "link_share",
+				"cookie_enabled":   "true",
+				"screen_width":     "1080",
+				"screen_height":    "2400",
 				"browser_language": "zh-CN",
 				"browser_platform": "Android",
-				"browser_name":  "Chrome",
-				"browser_version": "116.0.0.0",
-				"browser_online": "true",
-				"engine_name":   "Blink",
-				"engine_version": "116.0.0.0",
-				"os_name":       "Android",
-				"os_version":    "13",
-				"cpu_core_num":  "8",
-				"device_memory": "8",
-				"version_code":  "300503",
-				"web_rid":       "",
+				"browser_name":     "Chrome",
+				"browser_version":  "116.0.0.0",
+				"browser_online":   "true",
+				"engine_name":      "Blink",
+				"engine_version":   "116.0.0.0",
+				"os_name":          "Android",
+				"os_version":       "13",
+				"cpu_core_num":     "8",
+				"device_memory":    "8",
+				"version_code":     "300503",
+				"web_rid":          "",
 			},
 			windowEnvStr: "1080|2340|1080|2340|0|30|0|0|1080|2340|1080|2400|1065|2340|24|24|Android",
 		}
@@ -76,28 +76,28 @@ func douyinClientConfigFor(clientType string) douyinClientConfig {
 		return douyinClientConfig{
 			userAgent: douyinUserAgentTV,
 			apiParams: map[string]string{
-				"aid":           "6383",
-				"app_name":      "douyin_web",
-				"live_id":       "1",
-				"device_platform": "android",
-				"language":      "zh-CN",
-				"enter_from":    "link_share",
-				"cookie_enabled": "true",
-				"screen_width":  "1920",
-				"screen_height": "1080",
+				"aid":              "6383",
+				"app_name":         "douyin_web",
+				"live_id":          "1",
+				"device_platform":  "android",
+				"language":         "zh-CN",
+				"enter_from":       "link_share",
+				"cookie_enabled":   "true",
+				"screen_width":     "1920",
+				"screen_height":    "1080",
 				"browser_language": "zh-CN",
 				"browser_platform": "Android",
-				"browser_name":  "Chrome",
-				"browser_version": "83.0.0.0",
-				"browser_online": "true",
-				"engine_name":   "Blink",
-				"engine_version": "83.0.0.0",
-				"os_name":       "Android",
-				"os_version":    "9",
-				"cpu_core_num":  "8",
-				"device_memory": "4",
-				"version_code":  "280303",
-				"web_rid":       "",
+				"browser_name":     "Chrome",
+				"browser_version":  "83.0.0.0",
+				"browser_online":   "true",
+				"engine_name":      "Blink",
+				"engine_version":   "83.0.0.0",
+				"os_name":          "Android",
+				"os_version":       "9",
+				"cpu_core_num":     "8",
+				"device_memory":    "4",
+				"version_code":     "280303",
+				"web_rid":          "",
 			},
 			windowEnvStr: "1920|1044|1920|1080|0|30|0|0|1920|1080|1920|1080|1905|1044|24|24|Android",
 		}
@@ -105,34 +105,34 @@ func douyinClientConfigFor(clientType string) douyinClientConfig {
 		return douyinClientConfig{
 			userAgent: douyinUserAgentPC,
 			apiParams: map[string]string{
-				"aid":           "6383",
-				"app_name":      "douyin_web",
-				"live_id":       "1",
-				"device_platform": "webapp",
-				"channel":       "channel_pc_web",
+				"aid":                 "6383",
+				"app_name":            "douyin_web",
+				"live_id":             "1",
+				"device_platform":     "webapp",
+				"channel":             "channel_pc_web",
 				"update_version_code": "170400",
-				"pc_client_type": "1",
-				"version_code":  "170400",
-				"version_name":  "17.4.0",
-				"cookie_enabled": "true",
-				"screen_width":  "1536",
-				"screen_height": "864",
-				"browser_language": "zh-CN",
-				"browser_platform": "Win32",
-				"browser_name":  "Chrome",
-				"browser_version": "123.0.0.0",
-				"browser_online": "true",
-				"engine_name":   "Blink",
-				"engine_version": "123.0.0.0",
-				"os_name":       "Windows",
-				"os_version":    "10",
-				"cpu_core_num":  "16",
-				"device_memory": "8",
-				"platform":      "PC",
-				"downlink":      "10",
-				"effective_type": "4g",
-				"round_trip_time": "50",
-				"web_rid":       "",
+				"pc_client_type":      "1",
+				"version_code":        "170400",
+				"version_name":        "17.4.0",
+				"cookie_enabled":      "true",
+				"screen_width":        "1536",
+				"screen_height":       "864",
+				"browser_language":    "zh-CN",
+				"browser_platform":    "Win32",
+				"browser_name":        "Chrome",
+				"browser_version":     "123.0.0.0",
+				"browser_online":      "true",
+				"engine_name":         "Blink",
+				"engine_version":      "123.0.0.0",
+				"os_name":             "Windows",
+				"os_version":          "10",
+				"cpu_core_num":        "16",
+				"device_memory":       "8",
+				"platform":            "PC",
+				"downlink":            "10",
+				"effective_type":      "4g",
+				"round_trip_time":     "50",
+				"web_rid":             "",
 			},
 			windowEnvStr: "1536|747|1536|834|0|30|0|0|1536|834|1536|864|1525|747|24|24|Win32",
 		}
@@ -171,9 +171,9 @@ func getDouyinSignScript() string {
 }
 
 type douyinResolver struct {
-	session  *httpSession
-	cookie   string
-	config   douyinClientConfig // 由 clientType 决定 UA + API 参数
+	session *httpSession
+	cookie  string
+	config  douyinClientConfig // 由 clientType 决定 UA + API 参数
 }
 
 func newDouyinResolver(timeoutSeconds int64, cookie string, clientType string) *douyinResolver {
@@ -706,32 +706,68 @@ func (r *douyinResolver) getRoomDataByHTML(webRid string) (map[string]interface{
 	if err != nil {
 		return nil, err
 	}
+	return parseRoomDataFromHTML(html)
+}
+
+// parseRoomDataFromHTML 从房间页 HTML 解析房间数据，兼容新旧两种格式：
+//  - 旧格式：内联 JSON 里带 "state": 包装（页面改版前）；
+//  - 新格式（React RSC）：数据位于 self.__pace_f.push([1,"..."]) 分块字符串中，
+//    "room":{...} 完整落在单个 chunk 内，解转义后可直接平衡提取。
+func parseRoomDataFromHTML(html string) (map[string]interface{}, error) {
 	normalized := strings.ReplaceAll(html, `\"`, `"`)
 	normalized = strings.ReplaceAll(normalized, `\/`, `/`)
 	normalized = strings.ReplaceAll(normalized, `\\`, `\`)
-	marker := strings.Index(normalized, `"state":`)
-	if marker < 0 {
-		return nil, newError("抖音直播间页面数据不可用")
+	if marker := strings.Index(normalized, `"state":`); marker >= 0 {
+		start := strings.Index(normalized[marker:], "{")
+		if start >= 0 {
+			start += marker
+			raw, ok := extractJSONValue(normalized, start)
+			if ok && raw != "" {
+				var parsed map[string]interface{}
+				if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
+					if state, ok := parsed["state"].(map[string]interface{}); ok {
+						return state, nil
+					}
+					// 新格式变体：数据直接在顶层（无外层 state 包装）
+					return parsed, nil
+				}
+			}
+		}
 	}
-	start := strings.Index(normalized[marker:], "{")
-	if start < 0 {
-		return nil, newError("抖音直播间状态 JSON 无效")
+	if room, ok := extractRoomFromPaceChunks(html); ok {
+		return map[string]interface{}{"room": room}, nil
 	}
-	start += marker
-	raw, ok := extractJSONValue(normalized, start)
-	if !ok || raw == "" {
-		return nil, newError("抖音直播间状态 JSON 无效")
+	return nil, newError("抖音直播间页面数据不可用")
+}
+
+// paceChunkPattern 匹配 self.__pace_f.push([1,"..."]) 中的 JS 字符串字面量。
+var paceChunkPattern = regexp.MustCompile(`self\.__pace_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)`)
+
+// extractRoomFromPaceChunks 解出 RSC chunk，找包含直播间数据的 "room": 对象。
+func extractRoomFromPaceChunks(html string) (map[string]interface{}, bool) {
+	for _, match := range paceChunkPattern.FindAllStringSubmatch(html, -1) {
+		var chunk string
+		if err := json.Unmarshal([]byte(match[1]), &chunk); err != nil {
+			continue
+		}
+		if !strings.Contains(chunk, `"stream_url"`) {
+			continue
+		}
+		marker := strings.Index(chunk, `"room":`)
+		if marker < 0 {
+			continue
+		}
+		raw, ok := extractJSONValue(chunk, marker+len(`"room":`))
+		if !ok || raw == "" {
+			continue
+		}
+		var room map[string]interface{}
+		if err := json.Unmarshal([]byte(raw), &room); err != nil || room == nil {
+			continue
+		}
+		return room, true
 	}
-	var parsed map[string]interface{}
-	if err = json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return nil, newError("抖音直播间状态 JSON 无效")
-	}
-	state, ok := parsed["state"].(map[string]interface{})
-	if !ok {
-		// 新格式：数据直接在顶层（无外层 state 包装）
-		state = parsed
-	}
-	return state, nil
+	return nil, false
 }
 
 func (r *douyinResolver) roomAndUser(data map[string]interface{}) (map[string]interface{}, map[string]interface{}) {
