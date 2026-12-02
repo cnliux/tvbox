@@ -59,7 +59,6 @@ internal object SettingsStorageKeys {
     const val PLAYER_SPEED = "player_speed"
     const val DECODER_STRATEGY = "decoder_strategy"
     const val LIVE_REMOTE_DIRECTION_MAPPING = "live_remote_direction_mapping"
-    const val LIVE_PURE_MODE = "live_pure_mode"
     const val REMOTE_KEY_BINDINGS = "remote_key_bindings"
     const val CONTENT_VIDEO_SCALE_MODES = "content_video_scale_modes"
     const val CONTENT_SUBTITLE_TRACKS = "content_subtitle_tracks"
@@ -288,7 +287,6 @@ internal fun readLegacySettings(
         liveRemoteDirectionMapping = LiveRemoteDirectionMapping.fromStorageKey(
             string(SettingsStorageKeys.LIVE_REMOTE_DIRECTION_MAPPING, LiveRemoteDirectionMapping.Default.name),
         ),
-        livePureMode = boolean(SettingsStorageKeys.LIVE_PURE_MODE, true),
         remoteKeyBindings = RemoteKeyBindings.decode(
             string(SettingsStorageKeys.REMOTE_KEY_BINDINGS, ""),
         ),

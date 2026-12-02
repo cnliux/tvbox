@@ -101,6 +101,7 @@ import com.tvbox.app.domain.EpgCachePolicy
 import com.tvbox.app.domain.EpgData
 import com.tvbox.app.domain.EpgProgram
 import com.tvbox.app.domain.EpgRenderState
+import com.tvbox.app.domain.epgLookupIndex
 import com.tvbox.app.domain.findEpgPrograms
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PlaybackAgent
@@ -5652,6 +5653,10 @@ class TvBoxViewModel(
                 }
             }
             val bounded = trimEpgToBudget(programs, epgHours, now)
+            // ANR 修复：在后台协程里预建 EPG 查找索引（findEpgPrograms 旧实现对全表键做
+            // 正则规范化且发生在 Compose 组帧主线程，低端设备直接输入超时 ANR）。
+            // 此处先建好缓存，后续主线程查找全是 HashMap 命中。
+            epgLookupIndex(bounded)
             _state.update { state -> state.applyEpgResult(url, bounded, now, usedUrl = usedUrl) }
         }
     }

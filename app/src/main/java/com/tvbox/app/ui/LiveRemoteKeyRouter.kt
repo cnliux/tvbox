@@ -97,11 +97,6 @@ class LiveRemoteKeyRouter(
      * 与数字处理，不进绑定表；其余通用键码先经 [bindings.actionsFor] 翻译成 [LiveRemoteEffect]。
      */
     private val bindings: RemoteKeyBindings = RemoteKeyBindings.Default,
-    /**
-     * 纯净播放模式：左键呼出频道列表、右键打开设置（my-tv 社区版常见逻辑）；
-     * 上下键固定为换台，左右键不再切源，切源入口保留在设置键打开的线路浮层里。
-     */
-    private val pureMode: Boolean = false,
 ) {
     /**
      * 纯函数：输入物理键码 + Compose 事件类型，输出新状态 + 副作用。
@@ -141,8 +136,7 @@ class LiveRemoteKeyRouter(
         // 用户自定义键位（菜单键映射其它动作）保持原放行行为。
         if (
             action == AndroidKeyEvent.KEYCODE_MENU &&
-            (state.uiState == UIState.CHANNEL_LIST ||
-                (pureMode && state.uiState == UIState.CONTROLLER)) &&
+            state.uiState == UIState.CHANNEL_LIST &&
             bindings.actionsFor(action).any { it == RemoteKeyAction.Menu }
         ) {
             if (!up) return LiveRemoteResult(state)
@@ -159,35 +153,7 @@ class LiveRemoteKeyRouter(
         // 数字输入态是 FULLSCREEN 上的模态：方向键/菜单键全部吞掉，防误换台。
         if (state.numberInput.isNotEmpty()) return handleNumberEntry(action, up, state)
 
-        // 纯净模式（my-tv 观看态）：左键 = 节目弹窗，右键 = 设置。没有频道列表浮层；
-        // 浮层已打开时保持放行，由弹窗自己处理左右/确认。
-        if (pureMode) {
-            when (action) {
-                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                    return if (down) {
-                        LiveRemoteResult(
-                            state.copy(uiState = UIState.CONTROLLER),
-                            listOf(LiveRemoteEffect.OpenInfo),
-                        )
-                    } else {
-                        LiveRemoteResult(state)
-                    }
-                }
-                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    return if (down) {
-                        LiveRemoteResult(
-                            state.copy(uiState = UIState.CONTROLLER),
-                            listOf(LiveRemoteEffect.OpenSettings),
-                        )
-                    } else {
-                        LiveRemoteResult(state)
-                    }
-                }
-            }
-        }
-
-        // 纯净模式固定上下换台（参考 my-tv 默认观看态），不随用户的左右换台偏好翻转。
-        val upDownChannel = pureMode || directionMapping == LiveRemoteDirectionMapping.UP_DOWN_CHANNEL
+        val upDownChannel = directionMapping == LiveRemoteDirectionMapping.UP_DOWN_CHANNEL
         val channelUpKey = if (upDownChannel) AndroidKeyEvent.KEYCODE_DPAD_UP else AndroidKeyEvent.KEYCODE_DPAD_LEFT
         val channelDownKey = if (upDownChannel) AndroidKeyEvent.KEYCODE_DPAD_DOWN else AndroidKeyEvent.KEYCODE_DPAD_RIGHT
         val sourcePrevKey = if (upDownChannel) AndroidKeyEvent.KEYCODE_DPAD_LEFT else AndroidKeyEvent.KEYCODE_DPAD_UP
@@ -212,18 +178,10 @@ class LiveRemoteKeyRouter(
             return if (!up) {
                 LiveRemoteResult(state)
             } else {
-                // 纯净模式：OK = 呼出/收起节目弹窗（无频道列表）；经典模式仍是频道列表。
-                if (pureMode) {
-                    LiveRemoteResult(
-                        state.copy(uiState = UIState.CONTROLLER),
-                        listOf(LiveRemoteEffect.OpenInfo),
-                    )
-                } else {
-                    LiveRemoteResult(
-                        state.copy(uiState = UIState.CHANNEL_LIST),
-                        listOf(LiveRemoteEffect.OpenChannelList),
-                    )
-                }
+                LiveRemoteResult(
+                    state.copy(uiState = UIState.CHANNEL_LIST),
+                    listOf(LiveRemoteEffect.OpenChannelList),
+                )
             }
         }
 
@@ -279,13 +237,8 @@ class LiveRemoteKeyRouter(
                 RemoteKeyAction.Next -> effects += LiveRemoteEffect.NextChannel
                 // 菜单键 = 打开频道列表（高频节目浏览入口），已开则收起；同步 uiState 供面板焦点陷阱使用。
                 RemoteKeyAction.Menu -> {
-                    if (nextState.uiState == UIState.CHANNEL_LIST ||
-                        (pureMode && nextState.uiState == UIState.CONTROLLER)
-                    ) {
+                    if (nextState.uiState == UIState.CHANNEL_LIST) {
                         effects += LiveRemoteEffect.ClosePanel
-                    } else if (pureMode) {
-                        effects += LiveRemoteEffect.OpenInfo
-                        nextState = nextState.copy(uiState = UIState.CONTROLLER)
                     } else {
                         effects += LiveRemoteEffect.OpenChannelList
                         nextState = nextState.copy(uiState = UIState.CHANNEL_LIST)

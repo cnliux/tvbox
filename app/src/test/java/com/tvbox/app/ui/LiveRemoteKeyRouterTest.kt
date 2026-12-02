@@ -221,56 +221,6 @@ class LiveRemoteKeyRouterTest {
     }
 
     @Test
-    fun pureModeUsesMyTvKeyLayout() {
-        val pure = LiveRemoteKeyRouter(pureMode = true)
-
-        val left = pure.handle(AndroidKeyEvent.KEYCODE_DPAD_LEFT, KeyEventType.KeyDown, LiveRemoteState())
-        assertEquals(UIState.CONTROLLER, left?.state?.uiState)
-        assertEquals(listOf(LiveRemoteEffect.OpenInfo), left?.effects)
-
-        val ok = pure.handle(AndroidKeyEvent.KEYCODE_DPAD_CENTER, KeyEventType.KeyUp, LiveRemoteState())
-        assertEquals(UIState.CONTROLLER, ok?.state?.uiState)
-        assertEquals(listOf(LiveRemoteEffect.OpenInfo), ok?.effects)
-
-        val right = pure.handle(AndroidKeyEvent.KEYCODE_DPAD_RIGHT, KeyEventType.KeyDown, LiveRemoteState())
-        assertEquals(UIState.CONTROLLER, right?.state?.uiState)
-        assertEquals(listOf(LiveRemoteEffect.OpenSettings), right?.effects)
-
-        assertEquals(
-            listOf(LiveRemoteEffect.PreviousChannel),
-            pure.handle(AndroidKeyEvent.KEYCODE_DPAD_UP, KeyEventType.KeyDown, LiveRemoteState())?.effects,
-        )
-        assertEquals(
-            listOf(LiveRemoteEffect.NextChannel),
-            pure.handle(AndroidKeyEvent.KEYCODE_DPAD_DOWN, KeyEventType.KeyDown, LiveRemoteState())?.effects,
-        )
-        // 浮层已打开时左右键让位给菜单内部焦点链（卡片网格用左右切分组）。
-        assertNull(
-            pure.handle(
-                AndroidKeyEvent.KEYCODE_DPAD_LEFT,
-                KeyEventType.KeyUp,
-                LiveRemoteState(uiState = UIState.CONTROLLER),
-            ),
-        )
-    }
-
-    @Test
-    fun pureModeOverridesLegacyDirectionMapping() {
-        val pure = LiveRemoteKeyRouter(
-            directionMapping = LiveRemoteDirectionMapping.LEFT_RIGHT_CHANNEL,
-            pureMode = true,
-        )
-        assertEquals(
-            listOf(LiveRemoteEffect.OpenInfo),
-            pure.handle(AndroidKeyEvent.KEYCODE_DPAD_LEFT, KeyEventType.KeyDown, LiveRemoteState())?.effects,
-        )
-        assertEquals(
-            listOf(LiveRemoteEffect.PreviousChannel),
-            pure.handle(AndroidKeyEvent.KEYCODE_DPAD_UP, KeyEventType.KeyDown, LiveRemoteState())?.effects,
-        )
-    }
-
-    @Test
     fun legacyDirectionMappingKeepsLeftRightChannelSwitching() {
         val legacy = LiveRemoteKeyRouter(
             directionMapping = LiveRemoteDirectionMapping.LEFT_RIGHT_CHANNEL,

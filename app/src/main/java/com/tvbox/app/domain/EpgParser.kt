@@ -182,9 +182,68 @@ private fun truncateEpgByDepth(text: String): String {
 }
 
 /**
+ * ANR 修复：频道→节目单查找索引。
+ *
+ * 旧实现每次 `findEpgPrograms` 都对全表数千个 key 逐个做正则规范化
+ * （`collapseEpgSpaces`/`stripEpgSpaces` 内含 `replaceAll`），且调用发生在
+ * Compose 主线程组帧期间，低端设备上会拖过输入超时线直接 ANR
+ * （现场：`Matcher.replaceAll ← findEpgPrograms ← liveEpgNow ← Choreographer.doFrame`）。
+ *
+ * 现改为 EPG 数据落库时一次性预建两种规范化键的倒排索引，查找阶段全部退化为
+ * HashMap 命中，零正则、零全表扫描。
+ */
+class EpgLookupIndex internal constructor(
+    private val raw: Map<String, List<EpgProgram>>,
+    private val byCollapsed: Map<String, List<EpgProgram>>,
+    private val byStripped: Map<String, List<EpgProgram>>,
+) {
+    /** tvg-id / XMLTV channel id 直接命中（无需规范化）。 */
+    fun byLogo(logoId: String): List<EpgProgram>? =
+        raw[logoId.trim()]?.takeIf { it.isNotEmpty() }
+
+    /** 频道名精确匹配：忽略大小写，全/半角空格折叠为单个半角空格并去首尾。 */
+    fun byCollapsedKey(channelName: String): List<EpgProgram>? =
+        byCollapsed[collapseEpgSpaces(channelName.lowercase())]?.takeIf { it.isNotEmpty() }
+
+    /** 频道名宽松匹配：忽略大小写并彻底去空格（兼容"CCTV 1"与"CCTV1"）。 */
+    fun byStrippedKey(name: String): List<EpgProgram>? =
+        byStripped[stripEpgSpaces(name.lowercase())]?.takeIf { it.isNotEmpty() }
+}
+
+/** 单实例缓存：epgByChannel 在两次拉取之间是同一引用，避免每次查找重建索引。 */
+@Volatile private var indexCacheMap: Map<String, List<EpgProgram>>? = null
+@Volatile private var indexCache: EpgLookupIndex? = null
+
+/** 取（并按需构建）某份 EPG 映射的查找索引；同一映射引用复用上次结果。 */
+fun epgLookupIndex(map: Map<String, List<EpgProgram>>): EpgLookupIndex {
+    indexCache?.let { cached -> if (indexCacheMap === map) return cached }
+    val built = buildEpgLookupIndex(map)
+    indexCacheMap = map
+    indexCache = built
+    return built
+}
+
+/**
+ * 构建索引：按映射迭代顺序写入（`putIfAbsent` 保留首个命中，与旧 `firstOrNull`
+ * 的「先出现优先」语义一致）；空白键与空节目单跳过。
+ */
+private fun buildEpgLookupIndex(map: Map<String, List<EpgProgram>>): EpgLookupIndex {
+    val collapsed = HashMap<String, List<EpgProgram>>(map.size * 2)
+    val stripped = HashMap<String, List<EpgProgram>>(map.size * 2)
+    for ((key, list) in map) {
+        if (key.isBlank() || list.isEmpty()) continue
+        collapsed.putIfAbsent(collapseEpgSpaces(key.lowercase()), list)
+        stripped.putIfAbsent(stripEpgSpaces(key.lowercase()), list)
+    }
+    return EpgLookupIndex(raw = map, byCollapsed = collapsed, byStripped = stripped)
+}
+
+/**
  * 按优先级为频道查找节目单：
  * 频道名精确（忽略大小写与全/半角空格）→ 频道名去空格 → 频道 id（`tvg-id`）→ 分组名+频道名组合键。
  * 命中返回该列表，否则 emptyList。
+ *
+ * 内部使用 [epgLookupIndex] 预建索引，主线程调用不再触发任何正则/全表扫描。
  */
 fun findEpgPrograms(
     map: Map<String, List<EpgProgram>>,
@@ -193,22 +252,20 @@ fun findEpgPrograms(
     logoId: String = "",
 ): List<EpgProgram> {
     if (map.isEmpty()) return emptyList()
+    val index = epgLookupIndex(map)
     if (channelName.isNotBlank()) {
         // 1. 频道名精确：忽略大小写与全/半角空格（首尾与内部空格均规范化）。
-        findEpgByKey(map, channelName, normalize = { collapseEpgSpaces(it.lowercase()) })
-            ?.let { return it }
+        index.byCollapsedKey(channelName)?.let { return it }
         // 2. 频道名彻底去空格：兼容"CCTV 1 综合"与"CCTV1综合"这类差异。
-        findEpgByKey(map, channelName, normalize = { stripEpgSpaces(it.lowercase()) })
-            ?.let { return it }
+        index.byStrippedKey(channelName)?.let { return it }
     }
     if (logoId.isNotBlank()) {
-        map[logoId.trim()].takeIf { it?.isNotEmpty() == true }?.let { return it }
+        index.byLogo(logoId)?.let { return it }
     }
     if (groupName.isNotBlank() && channelName.isNotBlank()) {
         // 4. 分组+频道名组合键：兼容外部以 "分组#频道" 形式建键的节目单。
         for (combined in listOf("$groupName#$channelName", "$groupName/$channelName", "$groupName|$channelName")) {
-            findEpgByKey(map, combined, normalize = { stripEpgSpaces(it.lowercase()) })
-                ?.let { return it }
+            index.byStrippedKey(combined)?.let { return it }
         }
     }
     return emptyList()
@@ -299,16 +356,3 @@ private fun collapseEpgSpaces(value: String): String =
 /** 彻底移除全/半角空格。 */
 private fun stripEpgSpaces(value: String): String =
     value.replace('\u3000', ' ').filterNot { it.isWhitespace() }
-
-/** 按规范化键在 Map 里找首个非空命中（key 数量在数千级，线性扫描可接受）。 */
-private fun findEpgByKey(
-    map: Map<String, List<EpgProgram>>,
-    wanted: String,
-    normalize: (String) -> String,
-): List<EpgProgram>? {
-    val target = normalize(wanted)
-    if (target.isBlank()) return null
-    return map.entries.firstOrNull { entry ->
-        normalize(entry.key) == target && entry.key.isNotBlank()
-    }?.value?.takeIf { it.isNotEmpty() }
-}
