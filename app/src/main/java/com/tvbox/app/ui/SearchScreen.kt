@@ -1105,7 +1105,7 @@ private fun SearchResultsHeader(state: TvBoxUiState) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = it,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -1117,7 +1117,7 @@ private fun SearchResultsHeader(state: TvBoxUiState) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = state.searchError,
-                color = MaterialTheme.colorScheme.error,
+                color = TvColors.Danger,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -1403,8 +1403,8 @@ private fun SearchActionButton(
             )
             .onFocusChanged { focused = enabled && (it.isFocused || it.hasFocus) },
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            containerColor = if (focused) TvColors.Accent else TvColors.SurfaceRaised,
+            contentColor = if (focused) Color.Black else TvColors.TextSecondary,
         ),
         shape = shape,
         elevation = ButtonDefaults.buttonElevation(
@@ -1660,12 +1660,12 @@ internal fun MobileSearchScreen(
                                 resultCount = state.searchResults.size,
                             ).takeIf { it.isNotEmpty() }
                             progressText?.let {
-                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Text(it, color = TvColors.TextSecondary,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
                             }
                             state.searchError?.let {
-                                Text(it, color = MaterialTheme.colorScheme.error,
+                                Text(it, color = TvColors.Danger,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                             }
@@ -1792,7 +1792,7 @@ private fun SearchResultCardMobile(
                 Text(
                     text = "无海报",
                     modifier = Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = TvColors.TextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -1805,7 +1805,7 @@ private fun SearchResultCardMobile(
                         .align(Alignment.TopStart)
                         .padding(6.dp),
                     shape = RoundedCornerShape(4.dp),
-                    color = Color(0xCC1ED760),
+                    color = TvColors.Accent.copy(alpha = 0.8f),
                 ) {
                     Text(
                         movie.apiLineName,

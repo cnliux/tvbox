@@ -9,7 +9,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.tvbox.app.data.DlnaCaster
 import com.tvbox.app.data.DlnaDevice
 import kotlinx.coroutines.CancellationException
+import com.tvbox.app.ui.theme.TvColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -172,7 +172,7 @@ internal fun CastDeviceDialog(
                     Text("正在搜索 DLNA/UPnP 设备…")
                 }
                 controller.error?.let { message ->
-                    Text(message, color = MaterialTheme.colorScheme.error)
+                    Text(message, color = TvColors.Danger)
                 }
                 if (controller.devices.isNotEmpty()) {
                     controller.devices.forEach { device ->

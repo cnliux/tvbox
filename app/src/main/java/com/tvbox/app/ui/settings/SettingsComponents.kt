@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.QuantitySetting
+import com.tvbox.app.ui.theme.TvColors
 
 /**
  * 扫码/远程配置三态徽标（B3）：设置页所有"是否已配置"类状态共用。

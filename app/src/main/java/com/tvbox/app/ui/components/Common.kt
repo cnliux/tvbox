@@ -522,7 +522,7 @@ fun MediaCard(
                 LinearProgressIndicator(
                     progress = { progressValue },
                     modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = TvColors.Accent,
                     trackColor = TvColors.SurfaceRaised,
                 )
             }
@@ -537,7 +537,7 @@ fun MediaCard(
                         text = title,
                         style = cardTitleStyle,
                         // 手机版深色卡片上必须显式前景色，否则 edge-to-edge 下默认内容色偏暗、片名几乎不可见。
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = TvColors.TextPrimary,
                         maxLines = cardTitleLines,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -553,7 +553,7 @@ fun MediaCard(
                     ),
                     style = cardTitleStyle,
                     // 手机版深色卡片上必须显式前景色，否则 edge-to-edge 下默认内容色偏暗、片名几乎不可见。
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = TvColors.TextPrimary,
                     maxLines = cardTitleLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -693,7 +693,7 @@ fun MoviePosterCard(
                 Text(
                     text = "无海报",
                     modifier = Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = TvColors.TextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -738,7 +738,7 @@ fun DoubanHotPosterCard(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(14.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = TvColors.TextSecondary,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -831,7 +831,7 @@ fun HistoryItemCard(
                 Text(
                     text = "无封面",
                     modifier = Modifier.align(Alignment.Center),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = TvColors.TextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -847,7 +847,7 @@ fun PosterImage(movie: Movie, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(TvColors.SurfaceRaised),
         contentAlignment = Alignment.Center,
     ) {
         if (movie.posterUrl.isNotBlank() && !posterFailed) {
@@ -860,7 +860,7 @@ fun PosterImage(movie: Movie, modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Text("无海报", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("无海报", color = TvColors.TextSecondary)
         }
     }
 }
@@ -889,13 +889,13 @@ fun InfoLine(label: String, value: String, modifier: Modifier = Modifier) {
         Text(
             text = label,
             modifier = Modifier.width(64.dp),
-            color = MaterialTheme.colorScheme.primary,
+            color = TvColors.Accent,
             style = MaterialTheme.typography.bodyMedium,
         )
         Text(
             text = value,
             modifier = Modifier.weight(1f),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = TvColors.TextSecondary,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -909,7 +909,7 @@ fun SmallMeta(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(4.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(TvColors.SurfaceRaised)
             .padding(horizontal = 8.dp, vertical = 5.dp),
     ) {
         Text(text = text, style = MaterialTheme.typography.labelMedium)
@@ -931,7 +931,7 @@ fun CollapsibleDescription(
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = text,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = TvColors.TextSecondary,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
             overflow = TextOverflow.Ellipsis,

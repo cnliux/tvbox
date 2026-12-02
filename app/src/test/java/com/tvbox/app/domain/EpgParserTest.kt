@@ -1,6 +1,7 @@
 package com.tvbox.app.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EpgParserTest {
@@ -96,5 +97,67 @@ class EpgParserTest {
         val parsed = parseXmltvEpg(xml)
 
         assertEquals(listOf("无频道声明"), parsed["orphan"]?.map { it.title })
+    }
+
+    @Test
+    fun findEpgFallsBackToDisplaynameWhenIdNotFound() {
+        // tvg-id 不匹配时，按频道名匹配仍能命中节目单。
+        val xml = """
+            <tv>
+              <channel id="id_only"><display-name>测试频道</display-name></channel>
+              <programme start="20260101100000 +0800" stop="20260101110000 +0800" channel="id_only">
+                <title>晚间剧场</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+        val parsed = parseXmltvEpg(xml)
+        // 用 display-name 查找应命中。
+        assertEquals(
+            "晚间剧场",
+            findEpgPrograms(parsed, groupName = "", channelName = "测试频道").firstOrNull()?.title,
+        )
+        // 用 id 直接查也应命中。
+        assertEquals(
+            "晚间剧场",
+            parsed["id_only"]?.firstOrNull()?.title,
+        )
+    }
+
+    @Test
+    fun findEpgWithLogoIdFallback() {
+        val xml = """
+            <tv>
+              <channel id="ch1"><display-name>ABC</display-name></channel>
+              <programme start="20260101120000 +0800" stop="20260101130000 +0800" channel="ch1">
+                <title>新闻联播</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+        val parsed = parseXmltvEpg(xml)
+        // logoId 不为空且能命中时应返回节目。
+        assertEquals(
+            "新闻联播",
+            findEpgPrograms(parsed, groupName = "", channelName = "", logoId = "ch1").firstOrNull()?.title,
+        )
+    }
+
+    @Test
+    fun emptyMapReturnsEmptyListForAnyLookup() {
+        assertTrue(findEpgPrograms(emptyMap(), "组", "台").isEmpty())
+    }
+
+    @Test
+    fun blankChannelNameSkipsNameBasedMatching() {
+        val xml = """
+            <tv>
+              <channel id="x"><display-name>有名字</display-name></channel>
+              <programme start="20260101120000 +0800" stop="20260101130000 +0800" channel="x">
+                <title>测试节目</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+        val parsed = parseXmltvEpg(xml)
+        // channelName 为空时应直接走 logoId / 组合键路径，不抛异常。
+        assertTrue(findEpgPrograms(parsed, groupName = "组", channelName = "").isEmpty())
     }
 }

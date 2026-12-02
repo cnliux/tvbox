@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import com.tvbox.app.ui.theme.TvColors
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -221,7 +222,7 @@ internal fun PlaybackStatusOverlay(
             ) {
                 CircularProgressIndicator(
                     modifier = Modifier.padding(4.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = TvColors.Accent,
                 )
                 Text(
                     text = status.text,

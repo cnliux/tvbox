@@ -55,7 +55,7 @@ fun resolveHistoryPosition(movie: Movie, item: WatchHistoryItem): Pair<Int, Int>
         episodeIndexByUrl >= 0 -> episodeIndexByUrl
         item.episodeIndex in episodes.indices -> item.episodeIndex
         else -> 0
-    }.coerceAtLeast(0)
+    }
 
     return sourceIndex to episodeIndex
 }

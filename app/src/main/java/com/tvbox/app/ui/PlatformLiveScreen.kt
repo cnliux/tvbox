@@ -527,7 +527,7 @@ private fun PlatformLiveBrowseSurface(
                             Text(
                                 text = subtitle,
                                 modifier = Modifier.padding(top = 5.dp, bottom = 18.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = TvColors.TextSecondary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -535,7 +535,7 @@ private fun PlatformLiveBrowseSurface(
                             if (notice != null) {
                                 Text(
                                     text = notice,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = TvColors.Danger,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -721,7 +721,7 @@ private fun PlatformLiveTextCard(
         )
         Text(
             text = subtitle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = TvColors.TextSecondary,
             style = if (touchMode) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -779,7 +779,7 @@ private fun PlatformLiveImageCard(
                     Text(
                         text = "直播",
                         modifier = Modifier.align(Alignment.Center),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = TvColors.TextSecondary,
                     )
                 }
                 if (touchMode && hasFavorite) {
@@ -816,7 +816,7 @@ private fun PlatformLiveImageCard(
                     end = if (touchMode || favorite == null) (if (touchMode) 8.dp else 12.dp) else 62.dp,
                     bottom = if (touchMode) 7.dp else 12.dp,
                 ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
                 // 12sp 的 labelSmall 在 4 列窄卡上不可读；触摸模式统一用 labelMedium(14sp) 作为下限。
                 style = if (touchMode) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
                 maxLines = 2,

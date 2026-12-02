@@ -538,7 +538,7 @@ private fun AppUpdateDialog(
                 if (downloadedApkPath != null) {
                     Text(
                         text = "安装包已下载完成，可直接安装或保存后手动安装。",
-                        color = MaterialTheme.colorScheme.primary,
+                        color = TvColors.Accent,
                     )
                     TextButton(onClick = { onSaveUpdateApk(downloadedApkPath) }, enabled = !state.updateExporting) {
                         Text(if (state.updateExporting) "正在保存…" else "保存安装包")
@@ -548,7 +548,7 @@ private fun AppUpdateDialog(
                 state.updateError?.let { updateError ->
                     Text(
                         text = updateError,
-                        color = MaterialTheme.colorScheme.error,
+                        color = TvColors.Danger,
                     )
                 }
             }
@@ -1102,7 +1102,7 @@ public fun RemoteManageDialog(
                     )
                     Text(
                         text = configUrl ?: "正在生成地址...",
-                        color = MaterialTheme.colorScheme.primary,
+                        color = TvColors.Accent,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1112,20 +1112,20 @@ public fun RemoteManageDialog(
                     )
                     Text(
                         text = "页面里的修改会立即同步到电视。",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = TvColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (state.remoteManageMessage != null) {
                         Text(
                             text = state.remoteManageMessage,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = TvColors.Accent,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                     if (state.remoteManageServerError != null) {
                         Text(
                             text = state.remoteManageServerError,
-                            color = MaterialTheme.colorScheme.error,
+                            color = TvColors.Danger,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -1155,7 +1155,7 @@ private fun SettingsActionButton(
                 if (enabled) {
                     Modifier.tvFocusScale(
                         shape = shape,
-                        idleBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),
+                        idleBorder = TvColors.Border.copy(alpha = 0.6f),
                     )
                 } else {
                     Modifier
@@ -1167,16 +1167,16 @@ private fun SettingsActionButton(
             .focusable(enabled = enabled),
         shape = shape,
         color = when {
-            !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            focused -> MaterialTheme.colorScheme.primary
+            !enabled -> TvColors.SurfaceRaised.copy(alpha = 0.35f)
+            focused -> TvColors.Accent
             selected -> TvColors.AccentSoft
             else -> TvColors.Surface
         },
         contentColor = when {
-            !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            focused -> MaterialTheme.colorScheme.onPrimary
+            !enabled -> TvColors.TextTertiary
+            focused -> Color.Black
             selected -> TvColors.AccentStrong
-            else -> MaterialTheme.colorScheme.onSurface
+            else -> TvColors.TextPrimary
         },
         tonalElevation = if (focused) 8.dp else 0.dp,
         shadowElevation = if (focused) 10.dp else 0.dp,
@@ -1225,8 +1225,8 @@ private fun HomeSourceDropdownTitle(
                 }
                 .focusable(enabled = lines.isNotEmpty()),
             shape = shape,
-            color = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
-            contentColor = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = if (focused) TvColors.Accent.copy(alpha = 0.16f) else Color.Transparent,
+            contentColor = if (focused) TvColors.Accent else TvColors.TextSecondary,
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1290,7 +1290,7 @@ private fun HomeApiLineSetting(
             )
             Text(
                 text = selectedApiLine?.let { "当前使用：${it.name}" } ?: "请选择首页资源站",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
             )
             Text(
                 text = if (customLineCount > 0) {
@@ -1298,7 +1298,7 @@ private fun HomeApiLineSetting(
                 } else {
                     "暂无自定义接口"
                 },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -1350,7 +1350,7 @@ private fun SettingsSectionTitle(
         )
         Text(
             text = subtitle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = TvColors.TextSecondary,
         )
     }
 }
@@ -2218,7 +2218,7 @@ private fun LiveSourceSetting(
         Text(
             text = "自定义直播源地址（每行一个，支持 M3U/TXT）",
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = TvColors.TextSecondary,
         )
         OutlinedTextField(
             value = urlsText,
@@ -2239,13 +2239,13 @@ private fun LiveSourceSetting(
                     Text(
                         text = "默认直播源（优先使用；不可用时自动切换备用源）",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = TvColors.TextSecondary,
                     )
                     if (defaultIdx >= 0) {
                         Text(
                             text = "取消默认",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
+                            color = TvColors.Danger,
                             modifier = Modifier
                                 // 纯文字按钮原高度约 24dp，补足到 48dp 最小触摸热区。
                                 .heightIn(min = 48.dp)
@@ -2268,7 +2268,7 @@ private fun LiveSourceSetting(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(8.dp),
                             color = if (isDefault) TvColors.AccentSoft.copy(alpha = 0.15f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    else TvColors.SurfaceRaised.copy(alpha = 0.5f),
                         ) {
                             Text(
                                 text = if (isDefault) "✓ $url" else url,
@@ -2301,7 +2301,7 @@ private fun LiveSourceSetting(
         Text(
             text = "默认频道分组名（可选，不填则保持源内分组）",
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = TvColors.TextSecondary,
         )
         OutlinedTextField(
             value = defaultGroup,
@@ -2346,7 +2346,7 @@ private fun LiveSourceSetting(
             )
         }
         savedMessage?.let { msg ->
-            Text(text = msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+            Text(text = msg, color = TvColors.Accent, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -2362,7 +2362,7 @@ private fun PlatformLiveSiteSetting(
         if (sites.isEmpty()) {
             Text(
                 text = "站点列表加载中或当前不可用",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -2379,7 +2379,7 @@ private fun PlatformLiveSiteSetting(
                     )
                     Text(
                         text = if (blocked) "已删除，可在本页恢复" else site.description,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = TvColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -2416,12 +2416,12 @@ private fun ManageScreenHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = TvColors.TextPrimary,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2436,7 +2436,7 @@ private fun ManageScreenHeader(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = title, style = MaterialTheme.typography.headlineLarge)
-                Text(text = subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = subtitle, color = TvColors.TextSecondary)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() }
         }
@@ -2977,7 +2977,7 @@ private fun BlockedVideoCategorySetting(
         if (blockedCategories.isEmpty()) {
             Text(
                 text = "尚未屏蔽任何视频分类，下方可直接添加分类名。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
         } else {
@@ -3026,7 +3026,7 @@ private fun BlockedVideoCategorySetting(
         if (availableCategories.isNotEmpty()) {
             Text(
                 text = "快捷屏蔽当前视频源分类：",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TvColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

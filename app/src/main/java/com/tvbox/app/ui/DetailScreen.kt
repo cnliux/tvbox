@@ -418,7 +418,7 @@ private fun EpisodeGrid(
     if (episodes.isEmpty()) {
         if (header == null) {
             Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("当前播放源暂无剧集", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("当前播放源暂无剧集", color = TvColors.TextSecondary)
             }
             return
         }
@@ -439,7 +439,7 @@ private fun EpisodeGrid(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("当前播放源暂无剧集", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("当前播放源暂无剧集", color = TvColors.TextSecondary)
                 }
             }
         }
@@ -567,14 +567,14 @@ private fun EpisodeButton(
     val shape = RoundedCornerShape(6.dp)
     var focused by remember { mutableStateOf(false) }
     val containerColor = if (selected || focused) {
-        MaterialTheme.colorScheme.primaryContainer
+        TvColors.AccentSoft
     } else {
-        MaterialTheme.colorScheme.surfaceVariant
+        TvColors.Surface
     }
     val contentColor = if (selected || focused) {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        TvColors.AccentStrong
     } else {
-        MaterialTheme.colorScheme.onSurface
+        TvColors.TextPrimary
     }
     // P2-15 无障碍：选集项给 TalkBack 一句完整播报，避免只念「按钮」。
     val episodeLabel = buildString {
@@ -632,7 +632,7 @@ private fun CollapsibleDescription(
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = text,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = TvColors.TextSecondary,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
             overflow = TextOverflow.Ellipsis,
