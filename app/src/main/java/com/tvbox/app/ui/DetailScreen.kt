@@ -68,6 +68,7 @@ import com.tvbox.app.ui.components.CategoryPill
 import com.tvbox.app.ui.components.CollapsibleDescription
 import com.tvbox.app.ui.components.EmptyState
 import com.tvbox.app.ui.components.ErrorState
+import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.components.InfoLine
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.NewEpisodeBadge
