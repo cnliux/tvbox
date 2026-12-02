@@ -5,16 +5,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import com.tvbox.app.ui.components.TvA11y
 import androidx.activity.compose.BackHandler
-import com.tvbox.app.data.LiveTuningDebugPrefs
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,8 +32,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,8 +46,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,11 +56,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
@@ -89,14 +79,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.BuildConfig
-import com.tvbox.app.data.checkAllLiveSources
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DecoderStrategy
@@ -107,19 +95,15 @@ import com.tvbox.app.domain.FactoryReset
 import com.tvbox.app.domain.ResetTier
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.FastSeekSetting
-import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.HistoryPolicy
 import com.tvbox.app.domain.KidsLockPolicy
-import com.tvbox.app.domain.LiveInfoBannerDuration
 import com.tvbox.app.domain.effectiveKidsLockPinHash
-import com.tvbox.app.domain.metrics
 import com.tvbox.app.domain.PLAYER_SPEED_STEPS
 import com.tvbox.app.domain.PerSourceTimeout
 import com.tvbox.app.domain.PlayerControlLayout
 import com.tvbox.app.domain.PlayerSurface
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.StartupPhase
-import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.ThemeAccent
 import com.tvbox.app.domain.UpdateChannel
 import com.tvbox.app.domain.ThirdPartyLiveProxy
@@ -1374,118 +1358,6 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
 }
-
-@Composable
-private fun TvRemoteDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
-    var showShortcutHelp by remember { mutableStateOf(false) }
-    var showBindingEditor by remember { mutableStateOf(false) }
-    var showProfileDialog by remember { mutableStateOf(false) }
-    SettingsGroup {
-        // 远程管理：通过浏览器 / 手机控制本机
-        SettingsRow(
-            icon = Icons.Default.Build,
-            title = "远程管理",
-            subtitle = "通过浏览器或手机遥控本机，需与电视在同一网络",
-            trailing = {
-                TextButton(onClick = actions::openRemoteManageDialog) {
-                    Text("打开", color = TvColors.Accent)
-                }
-            },
-        )
-        SettingsGroupDivider()
-        // 遥控器快捷键说明
-        SettingsRow(
-            icon = Icons.Default.Build,
-            title = "遥控器快捷键",
-            subtitle = "方向键 / 确认 / 返回 / 菜单 / 数字键 说明",
-            trailing = {
-                TextButton(onClick = { showShortcutHelp = true }) {
-                    Text("查看", color = TvColors.Accent)
-                }
-            },
-        )
-        SettingsGroupDivider()
-        // 自定义键位绑定：单条 (键码, 模式) → Action
-        SettingsRow(
-            icon = Icons.Default.Settings,
-            title = "自定义键位绑定",
-            subtitle = "把物理键码映射到统一动作，跨页面一致",
-            trailing = {
-                TextButton(onClick = { showBindingEditor = true }) {
-                    Text("编辑", color = TvColors.Accent)
-                }
-            },
-        )
-        SettingsGroupDivider()
-        SettingsRow(
-            icon = Icons.Default.Settings,
-            title = "遥控器预设与迁移",
-            subtitle = "标准 / 老盒子 / 无障碍 · 导出导入 remote_profile.json",
-            trailing = {
-                TextButton(onClick = { showProfileDialog = true }) {
-                    Text("管理", color = TvColors.Accent)
-                }
-            },
-        )
-    }
-    if (showBindingEditor) {
-        RemoteKeyBindingEditorDialog(
-            current = state.appSettings.remoteKeyBindings,
-            onAssign = { action, keyCode ->
-                actions.updateAppSettings { s ->
-                    s.copy(remoteKeyBindings = s.remoteKeyBindings.withBinding(action, keyCode))
-                }
-            },
-            onClear = { action ->
-                actions.updateAppSettings { s ->
-                    s.copy(remoteKeyBindings = s.remoteKeyBindings.withoutBinding(action))
-                }
-            },
-            onReset = {
-                actions.updateAppSettings { s -> s.copy(remoteKeyBindings = RemoteKeyBindings.Default) }
-            },
-            onLearn = { action, deviceId, keyCode, scanCode ->
-                actions.updateAppSettings { s ->
-                    s.copy(remoteKeyBindings = s.remoteKeyBindings.learnKey(action, deviceId, keyCode, scanCode))
-                }
-            },
-            onKeep = { action, keyCode ->
-                actions.updateAppSettings { s ->
-                    s.copy(remoteKeyBindings = s.remoteKeyBindings.keepOnly(action, keyCode))
-                }
-            },
-            onDismiss = { showBindingEditor = false },
-        )
-    }
-    if (showProfileDialog) {
-        RemoteProfileDialog(
-            bindings = state.appSettings.remoteKeyBindings,
-            onApply = { next -> actions.updateAppSettings { s -> s.copy(remoteKeyBindings = next) } },
-            onDismiss = { showProfileDialog = false },
-        )
-    }
-    if (showShortcutHelp) {
-        val shortcutHelpText = """
-            方向键（上/下/左/右）：移动焦点、浏览列表；播放时左右=快进/快退，上下=换台/换线路。
-            确认键（OK）：确认选择；电视直播/平台直播播放时打开频道（节目）列表。
-            返回键：返回上一级 / 关闭当前浮层。
-            菜单键：点播时切换倍速；电视直播时打开频道列表；平台直播时强制重连。
-            数字键：首页 1=历史 2=搜索 4=电视 5=直播 6=设置 7=豆瓣热播 8=源管理 9=刷新 0=远程管理；电视直播中直接输入频道号选台。
-            播放/暂停键：播放或暂停。
-            上一集/下一集键（或数字 1/3）：点播时切换剧集。
-            信息键（INFO）：查看线路信息 / 节目单。
-        """.trimIndent()
-        AlertDialog(
-            onDismissRequest = { showShortcutHelp = false },
-            confirmButton = {
-                TextButton(onClick = { showShortcutHelp = false }) { Text("知道了") }
-            },
-            title = { Text("遥控器快捷键") },
-            text = { Text(shortcutHelpText) },
-        )
-    }
-}
-
 @Composable
 private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHistory: () -> Unit) {
     val context = LocalContext.current
@@ -2124,65 +1996,6 @@ private fun SettingsRow(
 private fun InfoRow(icon: ImageVector, title: String, subtitle: String, trailing: @Composable () -> Unit = {}) {
     SettingsRow(icon = icon, title = title, subtitle = subtitle, trailing = trailing)
 }
-
-@Composable
-private fun SkipSecondsRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    seconds: Int,
-    onSecondsChange: (Int) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(TvDimens.SettingsIconBoxSize)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(TvColors.AccentSoft.copy(alpha = 0.6f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = TvColors.Accent, modifier = Modifier.size(TvDimens.SettingsRowIconSize))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = subtitle,
-                    color = TvColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Text(
-                text = "${seconds}s",
-                color = TvColors.Accent,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Slider(
-            value = seconds.toFloat(),
-            onValueChange = { onSecondsChange(it.toInt()) },
-            valueRange = 0f..300f,
-            steps = 59,
-            colors = androidx.compose.material3.SliderDefaults.colors(
-                activeTrackColor = TvColors.Accent,
-                thumbColor = TvColors.Accent,
-                inactiveTrackColor = TvColors.SurfaceRaised,
-            ),
-        )
-    }
-}
-
 @Composable
 private fun BrightnessRow(value: Int, onValueChange: (Int) -> Unit) {
     Column(

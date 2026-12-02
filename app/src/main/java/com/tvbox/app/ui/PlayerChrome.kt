@@ -121,7 +121,6 @@ import kotlinx.coroutines.delay
 internal enum class PlayerPanel { None, Episodes, Sources, Skip, Audio, Subtitle, Info, Url, Settings }
 
 internal const val PLAYER_CHROME_AUTO_HIDE_MS = 5_000L
-internal const val PLAYER_CHROME_LIVE_AUTO_HIDE_MS = 3_000L
 internal const val PLAYER_CHROME_TOUCH_AUTO_HIDE_MS = 4_000L
 
 /**

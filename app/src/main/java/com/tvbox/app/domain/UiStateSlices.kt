@@ -63,19 +63,3 @@ fun deriveSearchProgress(slice: SearchSlice): String = when {
 /** 按来源权重拆分单源超时预算，供 fan-out 工具的 [timeoutForSource] 使用。 */
 fun splitSearchTimeoutBudget(weights: List<Int>, baseTimeoutMs: Long): List<Long> =
     weightedTimeouts(weights, baseTimeoutMs)
-
-/** useCase 编排入口的轻量封装：把首页取数与屏蔽过滤统一到 domain 层。 */
-suspend fun loadHomeFeedSlice(
-    useCase: GetHomeFeedUseCase,
-    apiLineId: String,
-    request: HomeFeedPageRequest,
-    typeIds: List<Int> = emptyList(),
-): Pair<HomeFeedSlice, Int> {
-    val paged = useCase(apiLineId, request.nextPage, typeIds)
-    val slice = HomeFeedSlice(
-        page = request.nextPage,
-        pageCount = paged.pageCount,
-        itemCount = paged.movies.size,
-    )
-    return slice to paged.movies.size
-}

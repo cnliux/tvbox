@@ -1,13 +1,6 @@
 package com.tvbox.app.domain
 
 /**
- * 订阅合并的 schema 版本。当前解码产物（SubscriptionDecoder 的输出，再由调用方
- * 映射为 [SourceEntry]）视为 v2：v1 是旧版无 liveUrls/enabled 的极简结构。
- * 预留 v3+ 用于后续扩展（例如源内多线路、UA/超时覆盖等）。
- */
-const val SUBSCRIPTION_SCHEMA_VERSION = 2
-
-/**
  * 订阅里的单个源，独立轻量结构，不与 [com.tvbox.app.domain.Movie] / 直播频道模型耦合。
  * @param id       稳定标识，作为 diff 的匹配键。
  * @param name     源显示名。

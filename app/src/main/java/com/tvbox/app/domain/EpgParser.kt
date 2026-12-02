@@ -26,9 +26,6 @@ private const val EPG_MAX_PROGRAMME_CHARS = 1 * 1024 * 1024
 /** XMLTV 不允许 `<channel>` / `<programme>` 自嵌套，深度超过即视为畸形/攻击源，截断后续解析。 */
 private const val EPG_MAX_DEPTH = 2
 
-/** XMLTV 不使用 DTD：DOCTYPE 与 ENTITY 声明一律拒绝（实体攻击 / XXE 防护）。 */
-private const val EPG_MAX_ENTITY_DECLARATIONS = 0
-
 /**
  * 真实 DTD 内部子集起始（`<!DOCTYPE tv [ ... ]>`）：内部子集才能声明一般实体/参数实体，
  * 是 XXE 与 billion laughs 的唯一载体，命中即拒绝。

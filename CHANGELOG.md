@@ -4,6 +4,19 @@
 > **修了什么**（技术条目，给贡献者看）、**已知问题**（敢写出来，信任倍增器）。
 > 版本号标题必须保持 `## vX.Y.Z` 开头，`release.yml` 会校验它与 tag 一致。
 
+## v1.0.80 - 2026-12-02 —「全项目死代码清理（净删约 1200 行）」
+
+**你会感觉到**：
+>- 无功能变化：本轮是纯瘦身，删除全项目零引用的死代码，包体与维护面更小，为后续迭代减负。
+
+**修了什么**：
+>- 删除 5 个整文件：`DouyuTuningDebugPrefs`（v1.0.16 兼容门面，调用点已清零）、`LiveTvEpgCard` + 其单测（v1.0.76 DIYP 重做后 EPG 卡片 UI 已不再渲染）、`LiveSourceHealthCheck`（调用点清零）、`StabilityAnnotations`（无运行时角色的约定占位对象）；
+>- 删除零引用顶层声明：`LiveTopBar`/`LiveTopBarTab`（v1.0.75 砍掉的电视直播顶栏残留）、`LivePlayerRemoteShell`/`LiveRemoteNumberAutoCommit`（v1.0.76 路由重做后的旧版 Composable 骨架）、`TvRemoteDetail`/`SkipSecondsRow`/`TvSecondsRow`/`SettingsStatusSummary`/`StatusChip`（设置页死 UI）、`rememberSourceHealthCardModel`、`isPlayerControlVisible`、`isTabletSize`、`loadHomeFeedSlice`、`RemoteKeyLearning`、`appVersionTag`/`bootTimestampMs`/`_bootMs`、`MAX_HISTORY_ITEMS`、`SUBSCRIPTION_SCHEMA_VERSION`、`EPG_MAX_ENTITY_DECLARATIONS`（XXE 防护实际由 EPG_ENTITY_REGEX 实现）、`LIVE_BARS_HIDE_DELAY_MS`/`MAX_CHANNEL_NUMBER_DIGITS`/`LIVE_NUMBER_MATCH_ANIM_MS`/`liveNumberKeyOf`/`LiveTvTrackBg`/`formatClock`/`PLAYER_CHROME_LIVE_AUTO_HIDE_MS` 等；
+>- 连带清理上述删除产生的未用 import 与过期 S1-07 基线；Go 侧扫描确认零死代码。
+
+**已知问题**：
+>- 哔哩解析超时后卡住的桥接线程仍会占用单工作线程直至阻塞解除（v1.0.77 既有问题，重启应用可立即恢复）。
+
 ## v1.0.79 - 2026-12-02 —「频道菜单浏览提速 + 换台内存开销优化」
 
 **你会感觉到**：

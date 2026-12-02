@@ -32,24 +32,6 @@ val deviceHardwareTag: String by lazy {
         ?: "Unknown Device"
 }
 
-/** 当前 App 版本号，用于报告后缀展示。 */
-val appVersionTag: String by lazy {
-    try {
-        val ctx = TvBoxApplicationRef.context
-            ?: return@lazy "Unknown version"
-        val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-        buildString {
-            append(info.versionName ?: "unknown")
-            info.versionCode.let { if (it > 0) append("(v${info.versionCode})") }
-        }
-    } catch (_: Exception) { "version unknown" }
-}
-
-/** 模拟启动时间戳（毫秒 epoch）。首次访问后固定，保证同次运行一致。 */
-internal var _bootMs: Long? = null
-    private set
-fun bootTimestampMs(): Long = _bootMs ?: System.currentTimeMillis().also { _bootMs = it }
-
 /**
  * 应用上下文持有器：由 TvBoxApplication.onCreate 写入，供 JVM 单测返回 null 而不 crash。
  *

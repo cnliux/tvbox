@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -38,7 +35,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,9 +43,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 电视直播页的浮层组件集合（顶部导航条 / 底部状态条按钮 / EPG 窄卡 / 频道浮层 / 线路浮层）。
@@ -89,9 +82,6 @@ internal val LiveTvEpgCurrentBg = Color(0x1AE50914)
 /** 台标占位底色。 */
 internal val LiveTvLogoPlaceholderBg = Color(0xFF1A1A22)
 
-/** 进度条轨道底色。 */
-internal val LiveTvTrackBg = Color(0x33FFFFFF)
-
 internal const val LIVE_LOG_TAG = "TVBoxLive"
 internal const val LIVE_CONNECT_TIMEOUT_MS = 8_000
 internal const val LIVE_READ_TIMEOUT_MS = 12_000
@@ -101,27 +91,16 @@ internal const val LIVE_FREQUENT_BUFFER_COUNT = 3
 internal const val LIVE_CUMULATIVE_BUFFER_THRESHOLD_MS = 12_000L
 internal const val LIVE_PROGRESS_SAMPLE_INTERVAL_MS = 1_000L
 
-/** 顶/底信息条 3 秒无操作淡出。 */
-internal const val LIVE_BARS_HIDE_DELAY_MS = 3_000L
-
 /** 浮层 6 秒无操作自动收起。 */
 internal const val CHANNEL_LIST_HIDE_DELAY_MS = 6_000L
 
 /** 数字键直选：2 秒无输入自动跳转。 */
 internal const val CHANNEL_NUMBER_COMMIT_DELAY_MS = 2_000L
-internal const val MAX_CHANNEL_NUMBER_DIGITS = 4
-
-/** 数字直选输入期间，下方候选列表的淡入淡出时长。 */
-internal const val LIVE_NUMBER_MATCH_ANIM_MS = 120
 
 internal const val PROMPT_HIDE_DELAY_MS = 1_500L
 
 /** 顶栏时钟与 EPG 卡当前节目高亮的刷新节拍。 */
 internal const val CLOCK_REFRESH_INTERVAL_MS = 20_000L
-
-private val LIVE_CLOCK_FORMAT = SimpleDateFormat("HH:mm", Locale.getDefault())
-
-internal fun formatClock(ms: Long): String = LIVE_CLOCK_FORMAT.format(Date(ms))
 
 /** 无台标时的首字占位：字母 + 紧跟数字取两位（CCTV-1 → C1），其余取首字。 */
 internal fun channelInitial(name: String): String {
@@ -133,21 +112,6 @@ internal fun channelInitial(name: String): String {
     } else {
         first.uppercase()
     }
-}
-
-/** 遥控器数字键 → 0..9；非数字键返回 null。 */
-internal fun liveNumberKeyOf(keyCode: Int): Int? = when (keyCode) {
-    android.view.KeyEvent.KEYCODE_0, android.view.KeyEvent.KEYCODE_NUMPAD_0 -> 0
-    android.view.KeyEvent.KEYCODE_1, android.view.KeyEvent.KEYCODE_NUMPAD_1 -> 1
-    android.view.KeyEvent.KEYCODE_2, android.view.KeyEvent.KEYCODE_NUMPAD_2 -> 2
-    android.view.KeyEvent.KEYCODE_3, android.view.KeyEvent.KEYCODE_NUMPAD_3 -> 3
-    android.view.KeyEvent.KEYCODE_4, android.view.KeyEvent.KEYCODE_NUMPAD_4 -> 4
-    android.view.KeyEvent.KEYCODE_5, android.view.KeyEvent.KEYCODE_NUMPAD_5 -> 5
-    android.view.KeyEvent.KEYCODE_6, android.view.KeyEvent.KEYCODE_NUMPAD_6 -> 6
-    android.view.KeyEvent.KEYCODE_7, android.view.KeyEvent.KEYCODE_NUMPAD_7 -> 7
-    android.view.KeyEvent.KEYCODE_8, android.view.KeyEvent.KEYCODE_NUMPAD_8 -> 8
-    android.view.KeyEvent.KEYCODE_9, android.view.KeyEvent.KEYCODE_NUMPAD_9 -> 9
-    else -> null
 }
 
 /** 只响应触点、不参与遥控器焦点（信息条按钮用，避免抢走方向键）。 */
@@ -201,123 +165,6 @@ internal fun LiveChannelLogo(
     }
 }
 
-/**
- * 顶部导航条：52dp，黑 0.75 → 透明渐变。
- * LOGO + 「电视直播｜平台直播」双 Tab（选中红色下划线 3dp）+ 右侧收藏/时间。
- */
-@Composable
-internal fun LiveTopBar(
-    favorite: Boolean,
-    clockText: String,
-    onPlatformLive: () -> Unit,
-    onToggleFavorite: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent),
-                ),
-            ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(LiveTvAccent),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "TV",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Black,
-                )
-            }
-            Spacer(Modifier.width(16.dp))
-            LiveTopBarTab(label = "电视直播", selected = true, onClick = {})
-            Spacer(Modifier.width(16.dp))
-            LiveTopBarTab(label = "平台直播", selected = false, onClick = onPlatformLive)
-            Spacer(Modifier.weight(1f))
-            // 收藏按钮：表情符号本身撑高不足 48dp，外层补足触摸热区并给读屏播报。
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .liveTap(onToggleFavorite)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = if (favorite) "取消收藏当前频道" else "收藏当前频道"
-                        stateDescription = if (favorite) "已收藏" else "未收藏"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (favorite) "♥" else "♡",
-                    color = if (favorite) LiveTvAccent else Color.White.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = clockText,
-                color = Color.White.copy(alpha = 0.75f),
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LiveTopBarTab(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            // 文字 + 下划线实际只有约 26dp 高，触摸模式补足 48dp 最小热区。
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .liveTap(onClick)
-            .semantics {
-                role = Role.Button
-                contentDescription = label
-                stateDescription = if (selected) "已选中" else "未选中"
-            }
-            .padding(horizontal = 2.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
-            maxLines = 1,
-        )
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .width(22.dp)
-                .height(3.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) LiveTvAccent else Color.Transparent),
-        )
-    }
-}
-
-/** 轻提示：半透明黑底居中偏下，1.5 秒自动消失。 */
 @Composable
 internal fun LivePrompt(
     message: String,

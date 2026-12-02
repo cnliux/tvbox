@@ -2,7 +2,6 @@ package com.tvbox.app.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.window.layout.WindowMetricsCalculator
 import com.tvbox.app.domain.DeviceMode
 
 /**
@@ -44,21 +43,4 @@ enum class TvLayoutMode {
     Medium,
     /** 电视/大屏横屏：网格海报 + 焦点导航布局。 */
     Expanded,
-}
-
-/**
- * 判断是否为平板尺寸设备（用于布局决策）。
- *
- * 注意：此函数依赖 WindowManager 服务，应在主线程调用。
- * 返回值仅为估算，实际布局应由 Compose Window Size Class 驱动。
- */
-fun isTabletSize(context: android.content.Context): Boolean {
-    return try {
-        val metrics = WindowMetricsCalculator.getOrCreate()
-            .computeCurrentWindowMetrics(context)
-        val widthDp = (metrics.bounds.width() / context.resources.displayMetrics.density).toInt()
-        widthDp >= 600
-    } catch (_: Exception) {
-        false
-    }
 }

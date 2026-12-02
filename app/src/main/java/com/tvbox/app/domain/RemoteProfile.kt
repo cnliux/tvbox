@@ -112,18 +112,6 @@ fun remoteBindingConflicts(bindings: RemoteKeyBindings): List<RemoteBindingConfl
         .map { (code, actions) -> RemoteBindingConflict(code, actions.toList()) }
 }
 
-/** 按键学习向导的 6 个步骤（↑ ↓ ← → OK 返回）；scanCode 与 keyCode 同时采集。 */
-object RemoteKeyLearning {
-    val steps: List<Pair<RemoteKeyAction, String>> = listOf(
-        RemoteKeyAction.DirectionUp to "按 ↑ 上键",
-        RemoteKeyAction.DirectionDown to "按 ↓ 下键",
-        RemoteKeyAction.DirectionLeft to "按 ← 左键",
-        RemoteKeyAction.DirectionRight to "按 → 右键",
-        RemoteKeyAction.Confirm to "按 OK 确认键",
-        RemoteKeyAction.Back to "按 返回键",
-    )
-}
-
 /** `remote_profile.json` 内存模型。 */
 data class RemoteProfile(
     val schemaVersion: Int = SCHEMA_VERSION,

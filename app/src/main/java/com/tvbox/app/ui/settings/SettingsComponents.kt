@@ -1,15 +1,11 @@
 package com.tvbox.app.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -60,64 +56,6 @@ fun ScanConfigBadge(
 fun DeviceMode.summaryLabel(detected: DeviceMode?): String = when (this) {
     DeviceMode.Auto -> "自动 · 识别为${detected?.displayName ?: "…"}"
     else -> displayName
-}
-
-@Composable
-private fun StatusChip(label: String, value: String, valueColor: Color) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .background(Color(0xFF161616), RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    ) {
-        Text(
-            text = label,
-            color = Color(0xFF8F8F8F),
-            style = MaterialTheme.typography.labelMedium,
-        )
-        Text(
-            text = value,
-            color = valueColor,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
-}
-
-/**
- * 设置页状态摘要（B4）：当前视频源 / 直播源 / AI 模型 / 设备模式。
- * TV 端单行排布；手机端窄屏自动拆行（每行最多 2 个）。
- */
-@Composable
-fun SettingsStatusSummary(
-    items: List<Pair<String, String>>,
-    valueColor: Color = Color(0xFF55F0A1),
-    twoColumns: Boolean = false,
-    modifier: Modifier = Modifier,
-) {
-    if (twoColumns) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier) {
-            items.chunked(2).forEach { rowItems ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowItems.forEach { (label, value) ->
-                        StatusChip(label, value, valueColor)
-                    }
-                }
-            }
-        }
-    } else {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = modifier,
-        ) {
-            items.forEach { (label, value) ->
-                StatusChip(label, value, valueColor)
-            }
-        }
-    }
 }
 
 /** 数量类设置项的可读摘要，例如“当前 6 条，默认 6 条”。 */

@@ -20,7 +20,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -401,18 +400,4 @@ fun SourceHealthCardOverlay(
             modifier = Modifier.padding(horizontal = 48.dp),
         )
     }
-}
-
-/**
- * 从调用方缓存构建体检卡模型：同一数据不重建，避免重组时重复扫描健康表。
- */
-@Composable
-fun rememberSourceHealthCardModel(
-    line: ApiLine,
-    fingerprint: String,
-    health: PlaybackHealthSnapshot,
-    latencies: Map<String, Long?>,
-    settings: AppSettings,
-): SourceHealthCardModel = remember(line, fingerprint, health, latencies, settings) {
-    buildSourceHealthCardModel(line, fingerprint, health, latencies, settings)
 }

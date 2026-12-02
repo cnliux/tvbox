@@ -2,7 +2,6 @@ package com.tvbox.app.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.ui.input.key.type
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.RemoteKeyAction
 import com.tvbox.app.domain.RemoteKeyBindings
-import kotlinx.coroutines.delay
 
 /**
  * 直播播放器遥控状态机。
@@ -407,126 +405,3 @@ fun rememberLiveRootFocusRequester(restoreWhen: Boolean): FocusRequester =
     rememberTvFocusRequest(key = restoreWhen, enabled = restoreWhen).requester
 
 fun Modifier.livePanelAnchor(requester: FocusRequester): Modifier = this.focusRequester(requester)
-
-/** 数字选台 2 秒静默自动提交；nonce 变化会取消上一定时器。 */
-@Composable
-fun LiveRemoteNumberAutoCommit(
-    state: LiveRemoteState,
-    onCommit: () -> Unit,
-    delayMs: Long = 2_000L,
-) {
-    LaunchedEffect(state.numberInputNonce) {
-        if (state.numberInput.isEmpty()) return@LaunchedEffect
-        delay(delayMs)
-        onCommit()
-    }
-}
-
-/**
- * 可直接接入页面的完整 Composable 骨架。
- *
- * - playerContent：播放器画面，调用方必须给它加 .focusable(enabled = state.uiState == FULLSCREEN)，
- *   或者直接把传进来的 modifier 用上（这里已带 focusable 门控）。
- * - controllerContent / channelListContent：把 firstFocusRequester 挂到面板第一个按钮上。
- *   频道列表里选台后调用 onClose()，内部会同步把 uiState 设回 FULLSCREEN，
- *   防止「播放 + 穿透到暂停」两个动作同时发生。
- * - 切源的轻提示由 onShowContinuityHint() 触发，接 showPrompt("已切换至备用线路（自动续流中）")。
- */
-@Composable
-fun LivePlayerRemoteShell(
-    state: LiveRemoteState,
-    onStateChange: (LiveRemoteState) -> Unit,
-    isContinuitySource: () -> Boolean,
-    onPreviousChannel: () -> Unit,
-    onNextChannel: () -> Unit,
-    onPreviousSource: () -> Unit,
-    onNextSource: () -> Unit,
-    onNumberCommitted: (String) -> Unit,
-    onExitLive: () -> Unit,
-    onShowContinuityHint: () -> Unit,
-    /** 数字选台静默自动提交超时（毫秒）；0=手动确认。见 [com.tvbox.app.domain.DirectTuneTimeout]。 */
-    numberAutoCommitMs: Long = com.tvbox.app.domain.DirectTuneTimeout.DefaultMs,
-    playerContent: @Composable (Modifier) -> Unit,
-    controllerContent: @Composable (FocusRequester, onClose: () -> Unit) -> Unit,
-    channelListContent: @Composable (FocusRequester, onPicked: () -> Unit, onClose: () -> Unit) -> Unit,
-    numberEntryContent: @Composable (String) -> Unit,
-) {
-    val router = remember(isContinuitySource) { LiveRemoteKeyRouter(isContinuitySource) }
-    val atFullscreen = state.uiState == UIState.FULLSCREEN && state.numberInput.isEmpty()
-    val rootFocus = rememberLiveRootFocusRequester(atFullscreen)
-    val controllerFocus = rememberLivePanelFocusRequester(state.uiState == UIState.CONTROLLER)
-    val channelListFocus = rememberLivePanelFocusRequester(state.uiState == UIState.CHANNEL_LIST)
-
-    fun closePanel() {
-        onStateChange(state.copy(uiState = UIState.FULLSCREEN))
-        runCatching { rootFocus.requestFocus() }
-    }
-
-    fun commitNumber() {
-        val input = state.numberInput
-        if (input.isEmpty()) return
-        onStateChange(
-            state.copy(
-                numberInput = "",
-                numberInputNonce = state.numberInputNonce + 1,
-            ),
-        )
-        onNumberCommitted(input)
-        runCatching { rootFocus.requestFocus() }
-    }
-
-    Box(
-        modifier = Modifier
-            .livePanelAnchor(rootFocus)
-            // 根节点始终保持可聚焦：面板/数字输入态下也要由它统一接住 BACK。
-            // 真正需要禁用焦点的是背景播放器（见 playerContent 的 focusable 门控）。
-            .focusable()
-            .liveRemoteKeyInput(router, state, onStateChange) { effect ->
-                when (effect) {
-                    LiveRemoteEffect.PreviousChannel -> onPreviousChannel()
-                    LiveRemoteEffect.NextChannel -> onNextChannel()
-                    LiveRemoteEffect.PreviousSource -> onPreviousSource()
-                    LiveRemoteEffect.NextSource -> onNextSource()
-                    LiveRemoteEffect.OpenController,
-                    LiveRemoteEffect.OpenChannelList,
-                    LiveRemoteEffect.ClosePanel,
-                    LiveRemoteEffect.BackToGroupList,
-                    is LiveRemoteEffect.NumberChanged,
-                    is LiveRemoteEffect.NumberMove,
-                    LiveRemoteEffect.TogglePlayback,
-                    LiveRemoteEffect.OpenSettings,
-                    LiveRemoteEffect.OpenInfo,
-                    -> Unit // 该骨架不承载这些能力；页面接入时映射到自己的 action。
-                    is LiveRemoteEffect.SourceSwitched -> if (effect.continuityHint) onShowContinuityHint()
-                    LiveRemoteEffect.CommitNumber -> commitNumber()
-                    LiveRemoteEffect.ExitLive -> onExitLive()
-                }
-            },
-    ) {
-        playerContent(Modifier.matchParentSize().focusable(enabled = atFullscreen))
-
-        when (state.uiState) {
-            UIState.FULLSCREEN -> Unit
-            UIState.CONTROLLER -> Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .livePanelFocusTrap(true, controllerFocus),
-            ) {
-                controllerContent(controllerFocus, ::closePanel)
-            }
-            UIState.CHANNEL_LIST -> Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .livePanelFocusTrap(true, channelListFocus),
-            ) {
-                // 选台成功后 externally 调 onPicked -> closePanel，状态回到 FULLSCREEN；
-                // 面板自己的 onPreviewKeyEvent 必须 return true 消费 DPAD_CENTER，
-                // 否则同一颗确认键的 UP 会穿透到播放器触发暂停。
-                channelListContent(channelListFocus, ::closePanel, ::closePanel)
-            }
-        }
-
-        if (state.numberInput.isNotEmpty()) numberEntryContent(state.numberInput)
-        LiveRemoteNumberAutoCommit(state, ::commitNumber, delayMs = numberAutoCommitMs)
-    }
-}

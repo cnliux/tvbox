@@ -31,12 +31,3 @@ enum class PlayerControlButton(val storageKey: String, val displayName: String) 
             entries.firstOrNull { it.storageKey == value }
     }
 }
-
-/**
- * 判断某个能力对应的按钮是否应当显示：
- * 具备该能力且用户未在设置里隐藏它。
- */
-fun isPlayerControlVisible(
-    hiddenControls: Set<String>,
-    button: PlayerControlButton,
-): Boolean = button.storageKey !in hiddenControls
