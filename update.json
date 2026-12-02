@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.78/20078",
-  "versionCode": 20078,
-  "versionName": "1.0.78",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.78/juhe-video-v1.0.78.apk",
-  "apkSha256": "778be007466927437bca15d09d6de7828f06c624776a2a76438845a45e6e1614",
-  "apkSize": 27029808,
+   "createdBy": "1.0.79/20079",
+  "versionCode": 20079,
+  "versionName": "1.0.79",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.79/juhe-video-v1.0.79.apk",
+  "apkSha256": "e8957c5a7c0374851e5b53f4c05938648ea38a4d27b75fb6f01aba339a1afff5",
+  "apkSize": 27029812,
   "force": false,
   "changelog": [],
-  "release_highlights": ["电视盒子上的抖音直播真正修好了：v1.0.77 在电脑/手机端正常，但在盒子上仍报「页面数据不可用」——根因是盒子用 tv UA 请求时，抖音进房接口和房间页都拒绝返回数据；现在 tv/mobile UA 失败会自动改用 PC web UA 重试，真机实测可正常播放。"],
+  "release_highlights": ["频道菜单里按方向键浏览时更顺滑：修掉了每次按键都触发整页（含播放画面）重新渲染的残留逻辑，低端盒子上连按浏览不再掉帧；", "换台更省内存：播放器内部组件跨换台复用，不再每次换台都重建一遍。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.78/juhe-video-v1.0.78.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.78/juhe-video-v1.0.78.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.79/juhe-video-v1.0.79.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.79/juhe-video-v1.0.79.apk"
   ]
 }
