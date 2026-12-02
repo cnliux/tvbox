@@ -418,6 +418,16 @@ private const val EPG_GUIDE_HOUR_DP = 140
 /** 节目条高度（dp）。 */
 private const val EPG_GUIDE_ROW_DP = 44
 
+/**
+ * 时间轴固定窗口：当前小时前一小时起，共 8 小时。
+ * 老实现按「首个节目 ~ 末个节目」展开，源里带几天节目时会一次生成上千个刻度/节目条，
+ * 是频道菜单打开卡顿的主要来源。窗口固定后组合成本恒定，横向滚动仍可查看窗口内节目。
+ */
+private const val EPG_GUIDE_WINDOW_HOURS = 8
+
+/** 单频道最多渲染的节目条数，防止异常源里密集短节目拖慢重组。 */
+private const val EPG_GUIDE_MAX_PROGRAMS = 32
+
 private fun floorHour(ms: Long): Long {
     val hourMs = 3_600_000L
     return (ms / hourMs) * hourMs
@@ -431,8 +441,9 @@ private fun ceilHour(ms: Long): Long {
 /**
  * DIYP 横向时间轴节目网格：顶部整点时间刻度 + 聚焦频道上下各一个频道的横向节目条。
  *
- * 时间轴窗口取聚焦频道节目的首个整点 ~ 末个整点；每个频道一行，节目条宽度按
- * 节目时长占整点比例换算，左右可横向滚动推进时间轴，上下切换频道（由左栏驱动）。
+ * 时间轴窗口固定为「前一小时 ~ 后七小时」，与 EPG 源覆盖范围无关；节目条宽度按
+ * 窗口内时长占比换算，左右可横向滚动，上下切换频道（由左栏驱动）。窗口固定后
+ * 长时段 EPG 不会一次生成大量刻度与节目条，菜单打开速度稳定。
  * 当前正在播的节目用红色底 + 高亮，当前时刻叠加一条垂直红线。
  */
 @Composable
@@ -453,10 +464,10 @@ private fun LiveEpgGuideGrid(
 
     val focusChannel = channels.getOrNull(focusedIndex)?.value
     val focusPrograms = focusChannel?.let(liveEpgPrograms).orEmpty()
-    // 时间轴窗口：聚焦频道节目的首个整点 ~ 末个整点；无节目时退回当前小时窗口。
-    val axisStart = focusPrograms.firstOrNull()?.let { floorHour(it.startMs) } ?: floorHour(nowMs)
-    val axisEnd = focusPrograms.lastOrNull()?.let { ceilHour(it.stopMs) } ?: (axisStart + 3_600_000L)
-    val spanMs = (axisEnd - axisStart).coerceAtLeast(3_600_000L)
+    // 固定窗口：前一小时 ~ 后七小时（共 8 小时）。无论 EPG 源覆盖多久，渲染成本恒定。
+    val axisStart = floorHour(nowMs - 3_600_000L)
+    val axisEnd = axisStart + EPG_GUIDE_WINDOW_HOURS * 3_600_000L
+    val spanMs = axisEnd - axisStart
     val totalWidthDp = (spanMs / 3_600_000.0 * EPG_GUIDE_HOUR_DP).toFloat().dp
 
     fun offsetDp(ms: Long): Float = (ms - axisStart) / 3_600_000.0f * EPG_GUIDE_HOUR_DP
@@ -533,7 +544,10 @@ private fun LiveEpgGuideGrid(
                     // ── 频道行（聚焦 + 上下各一个，共 3 行） ────────────
                     channels.forEach { entry ->
                         val isFocused = entry.index == channels.getOrNull(focusedIndex)?.index
+                        // 只渲染落在固定窗口内的节目条，并按上限截断。
                         val programs = liveEpgPrograms(entry.value)
+                            .filter { it.stopMs > axisStart && it.startMs < axisEnd }
+                            .take(EPG_GUIDE_MAX_PROGRAMS)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -559,9 +573,12 @@ private fun LiveEpgGuideGrid(
                                     return@forEach
                                 }
                                 val segStart = p.startMs.coerceAtLeast(axisStart)
+                                val segEnd = p.stopMs.coerceAtMost(axisEnd)
                                 val gapMs = (segStart - cursor).coerceAtLeast(0L)
                                 Spacer(Modifier.width((gapMs / 3_600_000.0f * EPG_GUIDE_HOUR_DP).dp))
-                                val w = widthDp(p).coerceAtLeast(12f)
+                                val w = ((segEnd - segStart) / 3_600_000.0f * EPG_GUIDE_HOUR_DP)
+                                    .coerceAtLeast(12f)
+                                    .coerceAtMost(totalWidthDp.value)
                                 val isCurrent = nowMs in p.startMs until p.stopMs
                                 Box(
                                     modifier = Modifier
@@ -586,7 +603,7 @@ private fun LiveEpgGuideGrid(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                cursor = p.stopMs.coerceAtLeast(cursor)
+                                cursor = segEnd.coerceAtLeast(cursor)
                             }
                         }
                     }
