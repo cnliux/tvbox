@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.77/20077",
-  "versionCode": 20077,
-  "versionName": "1.0.77",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.77/juhe-video-v1.0.77.apk",
-  "apkSha256": "6c38c7b03b3b379593dcb5bf49e9e15991c6683993250987179af195fd1fed6a",
+   "createdBy": "1.0.78/20078",
+  "versionCode": 20078,
+  "versionName": "1.0.78",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.78/juhe-video-v1.0.78.apk",
+  "apkSha256": "778be007466927437bca15d09d6de7828f06c624776a2a76438845a45e6e1614",
   "apkSize": 27029808,
   "force": false,
   "changelog": [],
-  "release_highlights": ["抖音直播更稳了：进房接口恢复返回完整数据（此前空响应的根因是请求 Cookie 少了 ttwid 键名），解析优先走 API 路径，不再完全依赖页面解析；", "频道菜单更快更跟手：整块菜单只有一个焦点节点、方向键直接按索引移动高亮（与平台直播列表同一种方式），遥控连按无延迟，且频道列表不再显示 EPG 角标；", "哔哩解析即使卡住也不拖垮其它平台：桥接改为单一常驻线程，卡住最多占用 1 个线程，上一次解析没结束时再按键会立即提示而不是干等。"],
+  "release_highlights": ["电视盒子上的抖音直播真正修好了：v1.0.77 在电脑/手机端正常，但在盒子上仍报「页面数据不可用」——根因是盒子用 tv UA 请求时，抖音进房接口和房间页都拒绝返回数据；现在 tv/mobile UA 失败会自动改用 PC web UA 重试，真机实测可正常播放。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.77/juhe-video-v1.0.77.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.77/juhe-video-v1.0.77.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.78/juhe-video-v1.0.78.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.78/juhe-video-v1.0.78.apk"
   ]
 }
