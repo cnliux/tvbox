@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.75/20075",
-  "versionCode": 20075,
-  "versionName": "1.0.75",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.75/juhe-video-v1.0.75.apk",
-  "apkSha256": "aa810beb18cbb2f5326fff37966c5b20298cb1e487cfb3dbe3825be01298d262",
+   "createdBy": "1.0.76/20076",
+  "versionCode": 20076,
+  "versionName": "1.0.76",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.76/juhe-video-v1.0.76.apk",
+  "apkSha256": "fc84a7278357b11ee48ac3fe50d00890faa1a33e682ebbfe49ec71eacbde66ba",
   "apkSize": 27046192,
   "force": false,
   "changelog": [],
-  "release_highlights": ["电视直播回到 v1.0.70 的经典播放器形态（顶栏/底栏 + 6 秒自动隐藏），撤销 1.0.71 之后引入的纯净模式；聚焦操控随之恢复稳定；", "频道浮层按标准 IPTV 重做：顶部分组条（左右键即切分组）+ 频道列表（台标/频道名/正在播节目/频道号）+ 右栏聚焦频道节目单，不再是两级页面，也没有卡片和时间轴；", "按键、换台、打开浮层不再「卡半秒」：真机 4 次无响应（ANR）日志定位到主线程全表扫描节目单，现改为预建索引，节目单再大也即时响应。"],
+  "release_highlights": ["电视直播改为 DIYP 经典形态：沉浸式全屏播放（去掉常驻顶栏/底栏），换台时左上角浮出频道信息条（台标/频道号/名称/线路/正在播节目与剩余分钟），停几秒自动淡出；", "确认键呼出的频道菜单改为 DIYP 三栏：左侧垂直分组列表（行尾带频道数）+ 中间频道列表 + 右栏节目单；左右键切台、上下键切线路（与主流 IPTV 一致，设置里仍可互换方向语义）；", "抖音直播修好了：此前「页面数据不可用」是抖音房间页全面改版（React RSC 新格式）+ 进房接口返回空导致，已适配新页面格式，真机实测可解析出播放地址；"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.75/juhe-video-v1.0.75.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.75/juhe-video-v1.0.75.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.76/juhe-video-v1.0.76.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.76/juhe-video-v1.0.76.apk"
   ]
 }
