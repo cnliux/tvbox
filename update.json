@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.86/20086",
-  "versionCode": 20086,
-  "versionName": "1.0.86",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.86/juhe-video-v1.0.86.apk",
-  "apkSha256": "041aecc00769838dab3752e3a377879a8f6244984cb3a0dca2072ceeba194f52",
-  "apkSize": 27046196,
+   "createdBy": "1.0.87/20087",
+  "versionCode": 20087,
+  "versionName": "1.0.87",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.87/juhe-video-v1.0.87.apk",
+  "apkSha256": "4d142cdd5746ed9c1d7eec7aa9a7284ea76a6cc55afd639ef27c2b9be9445aaa",
+  "apkSize": 27029808,
   "force": false,
   "changelog": [],
-  "release_highlights": ["首页左上角出现应用图标和「聚合视频」名称，不再是打开就只看到别人家的视频源名。"],
+  "release_highlights": ["搜索页右侧的「首字母 A-Z」列表没了，结果区因此变宽；", "近期搜索里连点 ✕ 删除不再卡住，列表立刻响应。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.86/juhe-video-v1.0.86.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.86/juhe-video-v1.0.86.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.87/juhe-video-v1.0.87.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.87/juhe-video-v1.0.87.apk"
   ]
 }
