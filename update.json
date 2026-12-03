@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.84/20084",
-  "versionCode": 20084,
-  "versionName": "1.0.84",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.84/juhe-video-v1.0.84.apk",
-  "apkSha256": "74f1ea5fb1a8ad3fc371675308e6c38bad842b4fe985bec1e5e20fa7305b956d",
+   "createdBy": "1.0.85/20085",
+  "versionCode": 20085,
+  "versionName": "1.0.85",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.85/juhe-video-v1.0.85.apk",
+  "apkSha256": "c37df2bfa25c9d75a70da2c01cd5e11f56718dfd5c3c3ad93f598adf8c06bd62",
   "apkSize": 27046192,
   "force": false,
   "changelog": [],
-  "release_highlights": ["搜 `bz` 除了「宝珠」，还会带出「宝珠代露娃」「宝珠传奇」这类同系列片；", "「宝珠」仍排第一，后面才是同首字母的无关片（如「不忠」）。"],
+  "release_highlights": ["搜 `bz` 结果区出现「宝珠」之外的片子（如「不忠」「宝珠代露娃」），不再是一屏同名重复；", "同一部片只出现一次，不再因为各来源年份字段不同而重复 3~4 次。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.84/juhe-video-v1.0.84.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.84/juhe-video-v1.0.84.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.85/juhe-video-v1.0.85.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.85/juhe-video-v1.0.85.apk"
   ]
 }
