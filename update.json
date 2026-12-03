@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.82/20082",
-  "versionCode": 20082,
-  "versionName": "1.0.82",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.82/juhe-video-v1.0.82.apk",
-  "apkSha256": "169528935c6cc771324b8a4880a02df5d93b51aa09d70e2be27b29eae97c6c92",
+   "createdBy": "1.0.83/20083",
+  "versionCode": 20083,
+  "versionName": "1.0.83",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.83/juhe-video-v1.0.83.apk",
+  "apkSha256": "111a2956031717d1c97e0a985251e7a22202cb1278f3dee55c069584a1fe5734",
   "apkSize": 27046192,
   "force": false,
   "changelog": [],
-  "release_highlights": ["搜索 `bz` 能搜到「宝珠」了：联想词改从影视站点取，拼音首字母会先翻成真片名再去搜；", "搜索页更好找东西：没输入时给「近期搜索 + 热门搜索」，输入时给「相关搜索」，下方还有一排可直点开的热播；", "手机竖屏点播多了「−10s / +10s」两个按钮（在上一集/下一集之后），长按临时加速从 2 倍变 3 倍。"],
+  "release_highlights": ["手机竖屏点播的传输排（播放 / 上一集 / 下一集 / −10s / +10s）一屏排得下，不再需要手指滑动才能点到「+10s」。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.82/juhe-video-v1.0.82.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.82/juhe-video-v1.0.82.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.83/juhe-video-v1.0.83.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.83/juhe-video-v1.0.83.apk"
   ]
 }
