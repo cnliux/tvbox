@@ -510,6 +510,8 @@ class TvBoxViewModel(
     private var searchHotWordsJob: Job? = null
     /** 「相关搜索」联想的在途任务：换词时取消旧请求，避免迟到联想覆盖新词。 */
     private var searchSuggestJob: Job? = null
+    /** 搜索记录的串行写任务：连续增删时按提交顺序落盘，避免并发读改写。 */
+    private var searchHistoryWriteJob: Job? = null
     /** 「相关内容」推荐的在途任务：进入搜索页时拉一次，失败静默隐藏。 */
     private var searchRelatedJob: Job? = null
     private var detailJob: Job? = null
@@ -961,19 +963,40 @@ class TvBoxViewModel(
         }
     }
 
-    /** 删除单条搜索记录。 */
+    /**
+     * 删除单条搜索记录。
+     *
+     * v1.0.87：先改内存状态再落盘，并串行化写操作。
+     * 旧实现在回调里 `searchHistory.remove()` + `loadSearchHistory()` 两次读盘，
+     * 连续点 ✕ 会并发起 N 个协程、各自读一遍 SharedPreferences JSON，
+     * 低端盒子上表现为「点删除卡住」（v1.0.86 用户反馈近期搜索卡死）。
+     * 现在列表立即消失、写盘在单一串行任务里合并执行，读盘只在进入页面时发生一次。
+     */
     fun removeSearchHistory(keyword: String) {
-        viewModelScope.launch {
-            runCatching { searchHistory.remove(keyword) }
-            loadSearchHistory()
+        val target = keyword.trim()
+        if (target.isEmpty()) return
+        _state.update { current ->
+            current.copy(searchHistory = current.searchHistory.filterNot { it == target })
         }
+        enqueueSearchHistoryWrite { searchHistory.remove(target) }
     }
 
     /** 清空全部搜索记录。 */
     fun clearSearchHistory() {
-        viewModelScope.launch {
-            runCatching { searchHistory.clear() }
-            _state.update { it.copy(searchHistory = emptyList()) }
+        _state.update { it.copy(searchHistory = emptyList()) }
+        enqueueSearchHistoryWrite { searchHistory.clear() }
+    }
+
+    /**
+     * 搜索记录的串行写队列：所有增删改共用一条串行链，
+     * 避免连续点击时多个协程同时读改写 SharedPreferences 造成相互覆盖，
+     * 也避免 UI 线程被一串并发的 JSON 解析拖住。
+     */
+    private fun enqueueSearchHistoryWrite(block: suspend () -> Unit) {
+        val previous = searchHistoryWriteJob
+        searchHistoryWriteJob = viewModelScope.launch {
+            previous?.join()
+            runCatching { block() }
         }
     }
 
