@@ -1025,17 +1025,30 @@ private fun PlayerChromeTouch(
                         // v1.0.82：竖版点播补回 ±10s 快进退，位置固定在「上一集/下一集」之后。
                         // 进度条拖动只适合精确微调，握持手机时单手想后退十几秒很难对准；
                         // 快进退按钮顺序靠在传输键之后，符合「选集 → 微调」的操作习惯。
-                        ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
-                        ControlButton("上一集", { actions.onPrevious(); state.interaction++ }, enabled = data.episodeIndex > 0)
-                        ControlButton("下一集", { actions.onNext(); state.interaction++ }, enabled = data.episodeIndex < data.episodes.lastIndex)
-                        ControlButton("−10s", {
-                            actions.onSeekBy(-FAST_SEEK_STEP_MS)
-                            state.interaction++
-                        }, enabled = data.positionMs > 0)
-                        ControlButton("+10s", {
-                            actions.onSeekBy(FAST_SEEK_STEP_MS)
-                            state.interaction++
-                        }, enabled = data.durationMs <= 0 || data.positionMs < data.durationMs - 1_000L)
+                        //
+                        // 5 个按钮（播放 / 上集 / 下集 / −10s / +10s）按等分宽度排，不用横向滚动：
+                        // 这一排是高频操作，手机上手滑才能点到最后一个按钮是最差体验。
+                        // weight 等分后每个约 (360 - 边距 - 4×8) / 5 ≈ 58dp，仍在 48dp 触摸目标之上。
+                        // 窄屏内边距收紧到 6dp：5 个等分按钮加上 8dp 间距后，
+                        // 默认 18dp 内边距会让「上一集」这类四字标签折行。
+                        val transferPadding = 6.dp
+                        ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ },
+                            primary = true, modifier = Modifier.weight(1.2f), horizontalPadding = transferPadding)
+                        ControlButton("上一集", { actions.onPrevious(); state.interaction++ },
+                            enabled = data.episodeIndex > 0, modifier = Modifier.weight(1.15f),
+                            horizontalPadding = transferPadding)
+                        ControlButton("下一集", { actions.onNext(); state.interaction++ },
+                            enabled = data.episodeIndex < data.episodes.lastIndex, modifier = Modifier.weight(1.15f),
+                            horizontalPadding = transferPadding)
+                        // 快进退用固定 10 秒：按钮文案写了秒数，就必须是确定值，
+                        // 不能跟随设置里给双击手势用的 fastSeekStepSeconds 漂移。
+                        // onSeekBy 内部已做边界钳制、进度保存与「快进 10 秒」提示。
+                        ControlButton("−10s", { actions.onSeekBy(-FAST_SEEK_STEP_MS) },
+                            enabled = data.positionMs > 0, modifier = Modifier.weight(1f),
+                            horizontalPadding = transferPadding)
+                        ControlButton("+10s", { actions.onSeekBy(FAST_SEEK_STEP_MS) },
+                            enabled = data.durationMs <= 0 || data.positionMs < data.durationMs - 1_000L,
+                            modifier = Modifier.weight(1f), horizontalPadding = transferPadding)
                     }
                 } else {
                     Row(
@@ -2114,8 +2127,9 @@ internal fun ControlButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     primary: Boolean = false,
+    horizontalPadding: Dp = 18.dp,
 ) {
-    ControlButton(AnnotatedString(text), onClick, modifier, enabled, primary)
+    ControlButton(AnnotatedString(text), onClick, modifier, enabled, primary, horizontalPadding = horizontalPadding)
 }
 
 @Composable
@@ -2126,6 +2140,11 @@ internal fun ControlButton(
     enabled: Boolean = true,
     primary: Boolean = false,
     minHeight: Dp = 48.dp,
+    /**
+     * 横向内边距。默认 18dp 适合 TV 大屏单行按钮；竖版手机把 5 个传输键等分一排时
+     * 需要收紧到 6dp，否则文字两侧留白会把按钮撑出屏幕。
+     */
+    horizontalPadding: Dp = 18.dp,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(if (primary) 24.dp else 10.dp)
@@ -2147,7 +2166,7 @@ internal fun ControlButton(
             contentColor = if (primary) TvColors.Background else TvColors.TextPrimary.copy(alpha = 0.9f),
             disabledContainerColor = Color.Transparent, disabledContentColor = Color.White.copy(alpha = 0.5f),
         ),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
     ) {
         Text(text, maxLines = 1, style = MaterialTheme.typography.labelLarge)
     }
