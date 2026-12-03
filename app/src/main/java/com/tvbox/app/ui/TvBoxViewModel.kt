@@ -268,6 +268,22 @@ data class TvBoxUiState(
     val searchHotWordsLoading: Boolean = false,
     /** 搜索记录（已提交的关键词，最新在前，去重，上限 SEARCH_HISTORY_MAX_ITEMS）。 */
     val searchHistory: List<String> = emptyList(),
+    /**
+     * 输入联想（「相关搜索」区）：随输入防抖拉取，只在仍对应当前 [searchQuery] 时写回。
+     * 显式提交或清空时复位，避免占着结果区上方的空间。
+     */
+    val searchSuggestions: List<String> = emptyList(),
+    /**
+     * 「相关内容」：搜索页的发现型推荐（豆瓣热播），与近期搜索、热门搜索分工，
+     * 空词态与无结果态用它填充页面，而不是只留一句「没有找到相关影片」。
+     */
+    val searchRelatedContent: List<com.tvbox.app.domain.DoubanHotItem> = emptyList(),
+    val searchRelatedLoading: Boolean = false,
+    /**
+     * 当前结果实际使用的搜索词：拼音首字母被扩展成中文时与 [searchQuery] 不同
+     * （输入 `bz`、实际搜「宝珠」）。结果区顶部据此回显，避免用户以为搜错了。
+     */
+    val searchEffectiveKeyword: String = "",
     val detailMovie: Movie? = null,
     val detailLoading: Boolean = false,
     val detailError: String? = null,
@@ -492,6 +508,10 @@ class TvBoxViewModel(
     )
     private var searchPipelineJob: Job? = null
     private var searchHotWordsJob: Job? = null
+    /** 「相关搜索」联想的在途任务：换词时取消旧请求，避免迟到联想覆盖新词。 */
+    private var searchSuggestJob: Job? = null
+    /** 「相关内容」推荐的在途任务：进入搜索页时拉一次，失败静默隐藏。 */
+    private var searchRelatedJob: Job? = null
     private var detailJob: Job? = null
     /** 最近一次详情请求（movieId 到 apiLineId），用于 detailMovie 尚未加载成功时的重试。 */
     private var lastDetailRequest: Pair<Int, String>? = null
@@ -669,6 +689,7 @@ class TvBoxViewModel(
                                 // PD-3：按快照失败数写错误态——全部失败进错误页，
                                 // 部分失败给横幅提示且仍展示其余来源结果。
                                 searchError = searchErrorForEmission(emission),
+                                searchEffectiveKeyword = emission.effectiveKeyword,
                             )
                         }
                     }
@@ -897,6 +918,31 @@ class TvBoxViewModel(
         _state.update { it.copy(screen = TvScreen.Search, searchError = null) }
         loadSearchHotWords()
         loadSearchHistory()
+        loadSearchRelatedContent()
+    }
+
+    /**
+     * 「相关内容」推荐：复用首页的豆瓣热播仓库（带缓存，30 分钟内不重复请求）。
+     * 失败或为空时整个区块隐藏，搜索主流程不受影响。
+     */
+    private fun loadSearchRelatedContent(forceRefresh: Boolean = false) {
+        if (!forceRefresh && _state.value.searchRelatedContent.isNotEmpty()) return
+        searchRelatedJob = relaunch(searchRelatedJob) {
+            _state.update { it.copy(searchRelatedLoading = true) }
+            val items = runCatching {
+                doubanHotRepository.getRecentHot(
+                    page = 1,
+                    forceRefresh = forceRefresh,
+                    pageSize = SEARCH_RELATED_CONTENT_LIMIT,
+                ).items
+            }.getOrDefault(emptyList())
+            _state.update {
+                it.copy(
+                    searchRelatedContent = items.take(SEARCH_RELATED_CONTENT_LIMIT),
+                    searchRelatedLoading = false,
+                )
+            }
+        }
     }
 
     /** 进入搜索页时读取持久化的搜索记录。 */
@@ -1773,6 +1819,35 @@ class TvBoxViewModel(
         _state.update { it.copy(searchQuery = query, searchError = null) }
         // 输入过程中的自动搜索：走 280ms 防抖，快速输入只保留最后一个字符序列的搜索。
         searchRequests.tryEmit(SearchRequest(query = query.trim(), immediate = false))
+        scheduleSearchSuggestions(query)
+    }
+
+    /**
+     * 输入联想（「相关搜索」区）：防抖后拉取，回包时校验词已变则丢弃。
+     * 空词/纯空白直接清空，不再请求。
+     */
+    private fun scheduleSearchSuggestions(query: String) {
+        searchSuggestJob?.cancel()
+        val normalized = query.trim()
+        if (normalized.isEmpty()) {
+            _state.update { it.copy(searchSuggestions = emptyList()) }
+            return
+        }
+        searchSuggestJob = viewModelScope.launch {
+            delay(SEARCH_SUGGEST_DEBOUNCE_MS)
+            val words = runCatching {
+                searchKeywordExpander.suggest(
+                    normalized,
+                    limit = _state.value.appSettings.searchSuggestionCount,
+                )
+            }.getOrDefault(emptyList())
+            // 迟到回包保护：词已改、或已显式提交进入结果态时不再写回联想。
+            val latest = _state.value
+            if (latest.searchQuery.trim() != normalized || latest.searchLoading) return@launch
+            _state.update {
+                if (it.searchQuery.trim() == normalized) it.copy(searchSuggestions = words) else it
+            }
+        }
     }
 
     /** 空查询/清空搜索时把结果区复位（不写 searchQuery，由调用方负责）。 */
@@ -1786,6 +1861,7 @@ class TvBoxViewModel(
                 searchLoading = false,
                 searchCompletedSources = 0,
                 searchTotalSources = 0,
+                searchEffectiveKeyword = "",
             )
         }
     }
@@ -1793,7 +1869,8 @@ class TvBoxViewModel(
     fun clearSearch() {
         // 清空结果的同时取消仍在流式返回的多源搜索，避免旧结果在返回首页后又写回状态。
         // flatMapLatest 会在收到空查询时取消在途内层流并复位结果区。
-        _state.update { it.copy(searchQuery = "", searchSourceFilter = "") }
+        searchSuggestJob?.cancel()
+        _state.update { it.copy(searchQuery = "", searchSourceFilter = "", searchSuggestions = emptyList()) }
         searchRequests.tryEmit(SearchRequest(query = "", immediate = true))
         resetSearchResultsState()
     }
@@ -1871,10 +1948,13 @@ class TvBoxViewModel(
         // 显式提交（回车/搜索按钮/热词点击）：跳过防抖立即执行，并把结果区复位为加载态。
         // 实际搜索由 init 里的 flatMapLatest 管道承接，这里只发信号，保证乱序回包仍被取消保护。
         recordSearchHistory(query)
+        // 提交后联想区收起（结果已接管页面），并取消在途联想回包。
+        searchSuggestJob?.cancel()
         _state.update {
             it.copy(
                 searchLoading = true,
                 searchError = null,
+                searchSuggestions = emptyList(),
                 searchResults = emptyList(),
                 searchResultsBySource = emptyMap(),
                 searchCompletedSources = 0,
@@ -5923,6 +6003,16 @@ private const val HISTORY_UPDATE_BATCH_TIMEOUT_MS = 15_000L
  * 用户快速输入时只保留最后一个字符序列的搜索，避免逐字符发出三个并发请求。
  */
 private const val SEARCH_DEBOUNCE_MS = 280L
+
+/**
+ * 「相关搜索」联想的防抖窗口：比搜索防抖更长，输入过程中不抢网络与主线程预算。
+ */
+private const val SEARCH_SUGGEST_DEBOUNCE_MS = 450L
+
+/**
+ * 搜索页「相关内容」推荐条数：一行横向卡片刚好铺满 TV 宽屏，手机端两行内可见。
+ */
+private const val SEARCH_RELATED_CONTENT_LIMIT = 12
 
 /**
  * 一次搜索触发请求：query 为已 trim 的关键词，immediate 为 true 表示用户显式提交

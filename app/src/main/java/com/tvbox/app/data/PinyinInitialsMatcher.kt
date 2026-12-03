@@ -32,16 +32,31 @@ object PinyinInitialsMatcher {
         val q = query.trim().lowercase()
         if (q.length !in 2..12) return false
         if (q.any { it !in 'a'..'z' }) return false
+        return initialsOf(name).startsWith(q)
+    }
 
-        val initials = buildString {
-            for (ch in name) {
-                val initial = pinyinInitials[ch]
-                    ?: (if (ch in 'a'..'z' || ch in 'A'..'Z') ch.lowercaseChar() else null)
-                    ?: continue
-                append(initial)
-            }
+    /**
+     * 严格命中：片名首字母序列**恰好等于**查询词（`bz` → 「宝珠」，不含「宝珠传奇」）。
+     *
+     * 用于给「整名就是这个缩写」的片名更高排序档位：只做前缀匹配时，
+     * 「宝珠传奇」(bzcq) 与「宝珠」(bz) 同档，前者会仅因源返回顺序排在前面。
+     */
+    fun matchesExact(name: String, query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.length !in 2..12) return false
+        if (q.any { it !in 'a'..'z' }) return false
+        return initialsOf(name) == q
+    }
+
+    /** 片名 → 拼音首字母序列（跳过表外生僻字与空白；拉丁字母按自身参与）。 */
+    internal fun initialsOf(name: String): String = buildString {
+        for (ch in name) {
+            if (ch.isWhitespace()) continue
+            val initial = pinyinInitials[ch]
+                ?: (if (ch in 'a'..'z' || ch in 'A'..'Z') ch.lowercaseChar() else null)
+                ?: continue
+            append(initial)
         }
-        return initials.startsWith(q)
     }
 
     /**

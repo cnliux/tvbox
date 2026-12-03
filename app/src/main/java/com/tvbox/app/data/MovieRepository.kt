@@ -611,6 +611,15 @@ class DefaultMovieRepository(
     private fun normalizeSearchName(title: String): String = normalizeTitle(title)
 
     /**
+     * 拼音首字母查询的本地保留判定：片名首字母序列必须以查询词开头（`bz` → 宝珠 / 宝珠传奇）。
+     *
+     * 只在查询词本身是纯字母时进入这里；联想扩展后的中文关键词（`bz` → 宝珠）走普通搜索路径，
+     * 由上层相关度排序决定展示顺序，不再二次过滤。
+     */
+    private fun matchesInitialQuery(name: String, keyword: String): Boolean =
+        PinyinInitialsMatcher.matches(name, keyword)
+
+    /**
      * 片名与搜索关键词的相关度分（0~100）：
      * 精确等于 > 前缀匹配 > 包含匹配 > 不相关。
      * 分数用于「准确率优先」排序，让真正命中关键词的片子排在最前。
@@ -691,15 +700,20 @@ class DefaultMovieRepository(
     ): List<Movie> {
         val priorityById = lines.mapIndexed { index, line -> line.id to index }.toMap()
         val query = normalizeTitle(keyword)
-        // 拼音首字母查询（如 "bz"）在 MacCMS 服务端只能模糊匹配 wd=bz，会返回一堆无关标题。
-        // 这里在合并前做本地过滤：只保留片名拼音首字母真能拼出该查询的结果（如 "宝珠" → bz）。
-        // 非纯字母查询不受影响（matches 对非字母查询返回 false，predicate 全通过）。
+        // 拼音首字母查询（如 "bz"）在 MacCMS 服务端只能模糊匹配 wd=bz，会返回一堆
+        // 标题里恰好含 b/z 字母的无关片。这里在合并前做本地过滤：只保留片名首字母
+        // 序列真能拼出该查询的结果（"宝珠" → bz、"宝珠传奇" → bzcq）。
+        //
+        // 关键：这一步只作用于**纯小写字母**的原始查询。联想扩展产生的中文候选
+        // （"bz" → 宝珠）走普通搜索路径，由相关度排序（精确/前缀/包含）决定顺序，
+        // 不再二次过滤 —— 否则「宝珠电视剧」「宝珠之驯夫记」会因首字母是 bzd/bzzx
+        // 被误删，表现为「联想给了宝珠，结果区却还是空」。
         val isInitialQuery = isPinyinInitialQuery(keyword)
         val filteredByLine: Map<String, List<Movie>> = if (!isInitialQuery) {
             moviesByLine
         } else {
             moviesByLine.mapValues { (_, list) ->
-                list.filter { movie -> PinyinInitialsMatcher.matches(movie.name, keyword) }
+                list.filter { movie -> matchesInitialQuery(movie.name, keyword) }
             }
         }
         val bestByKey = HashMap<String, Movie>()

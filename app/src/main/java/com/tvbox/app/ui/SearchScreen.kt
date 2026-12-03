@@ -86,6 +86,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.tvbox.app.ui.components.MediaCard
+import com.tvbox.app.ui.components.DoubanHotPosterCard
 import com.tvbox.app.ui.components.rememberTvImageLoader
 import com.tvbox.app.data.PinyinInitialsMatcher
 import com.tvbox.app.domain.DeviceMode
@@ -113,12 +114,12 @@ private val FallbackSearchHotWords = listOf(
     "三体",
 )
 
-/** 窄屏一体化搜索网格里，结果卡片之前的固定全宽 item 数（搜索框 + 结果状态区）。 */
+/**
+ * 窄屏一体化搜索网格里，结果卡片之前的固定全宽 item 数（搜索框 + 结果状态区）。
+ * 结果卡片存在时查询词一定非空，此时热词/近期搜索/相关搜索都不在网格里，
+ * 因此这个偏移量与历史记录无关（v1.0.82 起候选区按输入状态互斥显示）。
+ */
 private const val SEARCH_RESULT_LEADING_ITEMS = 2
-
-/** PD-9：搜索历史非空时，窄屏网格在结果卡前还多一条 search-history item，恢复映射须计入。 */
-private fun searchResultLeadingItems(hasHistory: Boolean) =
-    SEARCH_RESULT_LEADING_ITEMS + if (hasHistory) 1 else 0
 
 @Composable
 fun SearchScreen(
@@ -150,9 +151,18 @@ fun SearchScreen(
     // 时挂在第一张卡上（从详情返回后就不再挂载），request() 会静默失败，焦点卡死在输入框。
     // 依次回退：结果锚点 → 第一张卡的 ReturnFocus 请求器 → 焦点系统 moveFocus(Down)。
     val focusManager = LocalFocusManager.current
+    val focusCandidates: () -> Boolean = {
+        runCatching { candidatesFocus.requester.requestFocus() }.isSuccess
+    }
     val moveToResults: () -> Unit = {
         when {
-            state.searchResults.isEmpty() -> candidatesFocus.request()
+            // 候选区为空（如联想尚未返回、或输入态没有联想词）时锚点不存在，
+            // 直接 request 会静默失败、焦点卡在输入框；退回焦点系统下移，
+            // 让它落到键盘或其他可聚焦控件上。
+            state.searchResults.isEmpty() ->
+                if (!focusCandidates()) {
+                    focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+                }
             resultsFocus.request() -> Unit
             state.searchResults.firstOrNull()
                 ?.let { returnFocus.request("${it.apiLineId}:${it.id}") } == true -> Unit
@@ -260,7 +270,7 @@ fun SearchScreen(
                 grid,
                 (alphaMovies ?: state.searchResults).mapIndexed { index, item ->
                     "${item.apiLineId}:${item.id}" to (
-                        index + if (wideLayout) 0 else searchResultLeadingItems(state.searchHistory.isNotEmpty())
+                        index + if (wideLayout) 0 else SEARCH_RESULT_LEADING_ITEMS
                         )
                 },
             )
@@ -281,10 +291,6 @@ fun SearchScreen(
                         onDelete = ::deleteKey,
                         onMoveToResults = moveToResults,
                         tvMode = state.effectiveDeviceMode != com.tvbox.app.domain.DeviceMode.Mobile,
-                        hotWords = hotWords,
-                        onSelectCandidate = ::searchHotWord,
-                        onClearHistory = actions::clearSearchHistory,
-                        onRemoveHistory = actions::removeSearchHistory,
                         modifier = Modifier
                             .width(356.dp)
                             .fillMaxHeight(),
@@ -304,19 +310,30 @@ fun SearchScreen(
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        HotSearchPanel(
-                            hotWords = hotWords,
-                            onSelect = ::searchHotWord,
-                            focusRequester = candidatesFocus.requester,
-                            modifier = Modifier.weight(1f),
-                        )
-                        // 搜索记录：放在热词下方同一栏，都是「输入前的候选词」。
-                        if (state.searchHistory.isNotEmpty()) {
-                            SearchHistoryPanel(
-                                history = state.searchHistory,
+                        // 候选区按「输入状态」分配：空词给热门+记录（发现），有词给相关搜索（联想），
+                        // 同一栏位只呈现当下有用的候选，避免历史和热词在输入时挤占视线。
+                        if (state.searchQuery.isBlank()) {
+                            HotSearchPanel(
+                                hotWords = hotWords,
                                 onSelect = ::searchHotWord,
-                                onRemove = actions::removeSearchHistory,
-                                onClear = actions::clearSearchHistory,
+                                focusRequester = candidatesFocus.requester,
+                                modifier = Modifier.weight(1f),
+                            )
+                            // 近期搜索：放在热词下方同一栏，都是「输入前的候选词」。
+                            if (state.searchHistory.isNotEmpty()) {
+                                SearchHistoryPanel(
+                                    history = state.searchHistory,
+                                    onSelect = ::searchHotWord,
+                                    onRemove = actions::removeSearchHistory,
+                                    onClear = actions::clearSearchHistory,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        } else {
+                            RelatedSearchPanel(
+                                suggestions = state.searchSuggestions,
+                                onSelect = ::searchHotWord,
+                                focusRequester = candidatesFocus.requester,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -417,15 +434,24 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
         item(key = "search-hot", span = { GridItemSpan(maxLineSpan) }) {
             HotSearchStrip(hotWords = hotWords, onSelect = onSelectHotWord, focusRequester = candidatesFocus)
         }
+        // 近期搜索：空词态下与热门搜索同屏，两条「发现型」候选区各占一条横向 chips。
+        if (state.searchHistory.isNotEmpty()) {
+            item(key = "search-history", span = { GridItemSpan(maxLineSpan) }) {
+                SearchHistoryStrip(
+                    history = state.searchHistory,
+                    onSelect = onSelectHotWord,
+                    onRemove = actions::removeSearchHistory,
+                    onClear = actions::clearSearchHistory,
+                )
+            }
+        }
     }
-    // 搜索记录：热词条下方，点选即重新搜索；可单条删除或一键清空。
-    if (state.searchHistory.isNotEmpty()) {
-        item(key = "search-history", span = { GridItemSpan(maxLineSpan) }) {
-            SearchHistoryStrip(
-                history = state.searchHistory,
+    // 相关搜索：输入过程中（尚未提交出结果）展示联想词，点选即用该词提交。
+    if (state.searchQuery.isNotBlank() && state.searchSuggestions.isNotEmpty() && state.searchResults.isEmpty()) {
+        item(key = "search-related", span = { GridItemSpan(maxLineSpan) }) {
+            RelatedSearchStrip(
+                suggestions = state.searchSuggestions,
                 onSelect = onSelectHotWord,
-                onRemove = actions::removeSearchHistory,
-                onClear = actions::clearSearchHistory,
             )
         }
     }
@@ -452,8 +478,17 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
 
         state.searchResults.isEmpty() -> {
             item(key = "search-empty", span = { GridItemSpan(maxLineSpan) }) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    SearchEmptyState(query = state.searchQuery)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (state.searchRelatedContent.isNotEmpty()) {
+                        RelatedContentStrip(
+                            items = state.searchRelatedContent,
+                            resolvingId = state.resolvingDoubanHotId,
+                            onClick = actions::openDoubanHotDetail,
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        SearchEmptyState(query = state.searchQuery)
+                    }
                 }
             }
         }
@@ -497,10 +532,6 @@ private fun SearchControlPanel(
     onDelete: () -> Unit,
     onMoveToResults: () -> Unit,
     tvMode: Boolean,
-    hotWords: List<String>,
-    onSelectCandidate: (String) -> Unit,
-    onClearHistory: () -> Unit,
-    onRemoveHistory: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val softwareKeyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -572,60 +603,8 @@ private fun SearchControlPanel(
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
-        // 候选词：搜索记录（Accent 绿）与热门（琥珀）合并在同一区，用颜色区分；
-        // 放在键盘上方，遥控器从输入框下键可先经过候选词直达结果，不再卡在键盘。
-        if (state.searchQuery.isBlank() && state.searchResults.isEmpty() && !state.searchLoading) {
-            if (state.searchHistory.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "搜索记录",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TvColors.Accent,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "清空",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TvColors.TextTertiary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button, onClick = onClearHistory)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
-                }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(end = 8.dp),
-                ) {
-                    items(state.searchHistory, key = { "history-$it" }) { word ->
-                        SearchHistoryChip(
-                            word = word,
-                            onSelect = { onSelectCandidate(word) },
-                            onRemove = { onRemoveHistory(word) },
-                        )
-                    }
-                }
-            }
-            Text(
-                text = "热门搜索",
-                style = MaterialTheme.typography.titleSmall,
-                color = TvColors.Warning,
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(end = 8.dp),
-            ) {
-                items(hotWords, key = { "hot-$it" }) { word ->
-                    HotSearchWord(
-                        word = word,
-                        onClick = { onSelectCandidate(word) },
-                    )
-                }
-            }
-        }
+        // 候选词（近期搜索 / 热门搜索 / 相关搜索）统一由中栏承载，左栏只留输入与遥控键盘：
+        // 同一份候选在两栏各画一遍既浪费 164dp 宽度，也让遥控器上下键在两处重复命中。
         Text(
             text = "遥控器键盘",
             style = MaterialTheme.typography.labelMedium,
@@ -638,7 +617,7 @@ private fun SearchControlPanel(
         )
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "支持中文、拼音首字母（如 xclf）和遥控器输入，也可以点击热门搜索。",
+            text = "支持中文、拼音首字母（如 bz→宝珠、xclf）和遥控器输入；候选词在中间栏选择。",
             style = MaterialTheme.typography.bodySmall,
             color = TvColors.TextTertiary,
         )
@@ -787,6 +766,55 @@ private fun HotSearchStrip(
     }
 }
 
+/** TV 宽屏右侧候选栏的「相关搜索」面板：输入过程中展示联想词，点选即搜。 */
+@Composable
+private fun RelatedSearchPanel(
+    suggestions: List<String>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "相关搜索",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(bottom = 2.dp),
+        )
+        if (suggestions.isEmpty()) {
+            Text(
+                text = "输入关键词后显示相关片名",
+                style = MaterialTheme.typography.bodySmall,
+                color = TvColors.TextTertiary,
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 12.dp),
+            ) {
+                items(suggestions, key = { "related-$it" }) { word ->
+                    HotSearchWord(
+                        word = word,
+                        onClick = { onSelect(word) },
+                        modifier = if (focusRequester != null && suggestions.firstOrNull() == word) {
+                            Modifier
+                                .fillMaxWidth()
+                                .then(Modifier.focusRequester(focusRequester))
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** TV 宽屏左侧栏的搜索记录面板：竖向列表，单条右侧删除 + 顶部一键清空。 */
 @Composable
 private fun SearchHistoryPanel(
@@ -805,8 +833,9 @@ private fun SearchHistoryPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "搜索记录",
+                text = "近期搜索",
                 style = MaterialTheme.typography.titleMedium,
+                color = TvColors.Accent,
                 modifier = Modifier.weight(1f),
             )
             Text(
@@ -897,7 +926,7 @@ private fun SearchHistoryStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "搜索记录",
+                text = "近期搜索",
                 style = MaterialTheme.typography.titleSmall,
                 color = TvColors.Accent,
                 modifier = Modifier.weight(1f),
@@ -921,6 +950,31 @@ private fun SearchHistoryStrip(
                     word = word,
                     onSelect = { onSelect(word) },
                     onRemove = { onRemove(word) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RelatedSearchStrip(
+    suggestions: List<String>,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "相关搜索",
+            style = MaterialTheme.typography.titleSmall,
+            color = TvColors.Success,
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(end = 8.dp),
+        ) {
+            items(suggestions, key = { "related-$it" }) { word ->
+                HotSearchWord(
+                    word = word,
+                    onClick = { onSelect(word) },
                 )
             }
         }
@@ -1101,6 +1155,16 @@ private fun SearchResultsHeader(state: TvBoxUiState) {
                 )
             }
         }
+        // 拼音首字母被扩展时回显实际搜索词：「bz → 宝珠」。否则用户会以为结果搜错了词。
+        val effective = state.searchEffectiveKeyword
+        if (effective.isNotBlank() && effective != state.searchQuery.trim()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "按「$effective」搜索",
+                color = TvColors.Accent,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         progress?.let {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -1184,15 +1248,52 @@ private fun SearchResultsPanel(
                     text = loadingProgress ?: "正在搜索多个影视来源",
                 )
 
-                !inAlphaMode && state.searchResults.isEmpty() && state.searchQuery.isBlank() ->
-                    SearchEmptyState(query = state.searchQuery)
+                !inAlphaMode && state.searchResults.isEmpty() && state.searchQuery.isBlank() -> Column(
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    // 空词态：先给「相关内容」推荐片，能直接点开；再给一句操作提示。
+                    if (state.searchRelatedContent.isNotEmpty()) {
+                        RelatedContentStrip(
+                            items = state.searchRelatedContent,
+                            resolvingId = state.resolvingDoubanHotId,
+                            onClick = actions::openDoubanHotDetail,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SearchEmptyState(query = state.searchQuery)
+                    }
+                }
 
                 !inAlphaMode && state.searchError != null && state.searchResults.isEmpty() -> ErrorState(
                     message = state.searchError,
                     onRetry = actions::submitSearch,
                 )
 
-                !inAlphaMode && state.searchResults.isEmpty() -> SearchEmptyState(query = state.searchQuery)
+                // 无结果态也要给出口：上排「相关内容」推荐，下面才是空态提示。
+                !inAlphaMode && state.searchResults.isEmpty() -> Column(
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (state.searchRelatedContent.isNotEmpty()) {
+                        RelatedContentStrip(
+                            items = state.searchRelatedContent,
+                            resolvingId = state.resolvingDoubanHotId,
+                            onClick = actions::openDoubanHotDetail,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SearchEmptyState(query = state.searchQuery)
+                    }
+                }
 
                 else -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 132.dp),
@@ -1224,6 +1325,42 @@ private fun SearchResultsPanel(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 「相关内容」推荐横条：搜索页空词态/无结果态用豆瓣热播填充，避免只剩一句空话。
+ * 与「近期搜索」（自己的历史）、「热门搜索」（榜单词）分工：这里给的是可直接点开的片。
+ */
+@Composable
+private fun RelatedContentStrip(
+    items: List<com.tvbox.app.domain.DoubanHotItem>,
+    resolvingId: String?,
+    onClick: (com.tvbox.app.domain.DoubanHotItem) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "相关内容",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(end = 8.dp),
+        ) {
+            items(items, key = { "related-content-${it.doubanId}" }) { item ->
+                DoubanHotPosterCard(
+                    item = item,
+                    resolving = resolvingId == item.doubanId,
+                    onClick = { onClick(item) },
+                    modifier = Modifier.width(118.dp),
+                )
             }
         }
     }
@@ -1625,23 +1762,113 @@ internal fun MobileSearchScreen(
 
                     state.searchResults.isEmpty() && state.searchQuery.isBlank() -> {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            // 热门搜索：用标签流式排列（横向不再二次缩进，与结果卡左缘对齐）
+                            // 空词态 = 发现型候选：近期搜索（回溯自己搜过什么）在上，
+                            // 热门搜索（看看别人在看什么）在下，两块用不同标题色区分。
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                if (state.searchHistory.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                "近期搜索",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = TvColors.Accent,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                "清空",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TvColors.TextTertiary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable(role = Role.Button, onClick = actions::clearSearchHistory)
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                        HotSearchChips(
+                                            hotWords = state.searchHistory,
+                                            onWordClick = { word ->
+                                                fieldValue = queryFieldValue(word)
+                                                actions.updateSearchQuery(word)
+                                                actions.submitSearch()
+                                            },
+                                            onRemove = actions::removeSearchHistory,
+                                        )
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        "热门搜索",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TvColors.Warning,
+                                    )
+                                    HotSearchChips(hotWords = hotWords, onWordClick = { word ->
+                                        fieldValue = queryFieldValue(word)
+                                        actions.updateSearchQuery(word)
+                                        actions.submitSearch()
+                                    })
+                                }
+                                if (state.searchRelatedContent.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            "相关内容",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White,
+                                        )
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            contentPadding = PaddingValues(end = 8.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            items(
+                                                state.searchRelatedContent,
+                                                key = { "related-content-${it.doubanId}" },
+                                            ) { item ->
+                                                DoubanHotPosterCard(
+                                                    item = item,
+                                                    resolving = state.resolvingDoubanHotId == item.doubanId,
+                                                    onClick = { actions.openDoubanHotDetail(item) },
+                                                    modifier = Modifier.width(104.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 输入中（尚未提交/尚无结果）：展示联想词，点一下就按该词搜索。
+                    state.searchResults.isEmpty() &&
+                        state.searchQuery.isNotBlank() &&
+                        state.searchSuggestions.isNotEmpty() -> {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    "热门搜索",
+                                    "相关搜索",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
+                                    color = TvColors.Success,
                                 )
-                                HotSearchChips(hotWords = hotWords, onWordClick = { word ->
-                                    fieldValue = queryFieldValue(word)
-                                    actions.updateSearchQuery(word)
-                                    actions.submitSearch()
-                                })
+                                HotSearchChips(
+                                    hotWords = state.searchSuggestions,
+                                    onWordClick = { word ->
+                                        fieldValue = queryFieldValue(word)
+                                        actions.updateSearchQuery(word)
+                                        actions.submitSearch()
+                                    },
+                                )
                             }
                         }
                     }
@@ -1726,6 +1953,7 @@ internal fun MobileSearchScreen(
 private fun HotSearchChips(
     hotWords: List<String>,
     onWordClick: (String) -> Unit,
+    onRemove: ((String) -> Unit)? = null,
 ) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1744,15 +1972,33 @@ private fun HotSearchChips(
                     modifier = Modifier
                         // 热词原先由文字撑高（约 36dp），统一抬到 48dp 触摸目标。
                         .heightIn(min = 48.dp)
-                        .padding(horizontal = 14.dp),
+                        .padding(start = 14.dp, end = if (onRemove == null) 14.dp else 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = word,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = word,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        if (onRemove != null) {
+                            // 单条删除：48dp 触摸目标，点 ✕ 不会误触发外层重搜。
+                            Text(
+                                text = "✕",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TvColors.TextTertiary,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .wrapContentHeight(Alignment.CenterVertically)
+                                    .clickable(role = Role.Button) { onRemove(word) }
+                                    .padding(horizontal = 10.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

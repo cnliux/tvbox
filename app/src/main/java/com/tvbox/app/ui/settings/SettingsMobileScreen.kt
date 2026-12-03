@@ -957,7 +957,7 @@ private fun ControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         BoolSettingRow("横向拖动：进度", state.appSettings.gestureHorizontalSeekEnabled) { actions.updateAppSettings { s -> s.copy(gestureHorizontalSeekEnabled = it) } }
         BoolSettingRow("双击侧边：±10s", state.appSettings.gestureDoubleTapSideEnabled) { actions.updateAppSettings { s -> s.copy(gestureDoubleTapSideEnabled = it) } }
         BoolSettingRow("双击中心：播放/暂停", state.appSettings.gestureDoubleTapCenterEnabled) { actions.updateAppSettings { s -> s.copy(gestureDoubleTapCenterEnabled = it) } }
-        BoolSettingRow("长按 2×：临时加速", state.appSettings.gestureLongPressSpeedEnabled) { actions.updateAppSettings { s -> s.copy(gestureLongPressSpeedEnabled = it) } }
+        BoolSettingRow("长按 3×：临时加速", state.appSettings.gestureLongPressSpeedEnabled) { actions.updateAppSettings { s -> s.copy(gestureLongPressSpeedEnabled = it) } }
         BoolSettingRow("双指缩放：画面填充", state.appSettings.gesturePinchZoomEnabled) { actions.updateAppSettings { s -> s.copy(gesturePinchZoomEnabled = it) } }
         BoolSettingRow("顶部横滑：返回（防误触默认关）", state.appSettings.gestureTopSwipeBackEnabled) { actions.updateAppSettings { s -> s.copy(gestureTopSwipeBackEnabled = it) } }
         SettingsGroupDivider()

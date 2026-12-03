@@ -26,6 +26,12 @@ data class SearchEmission(
      * 部分失败仍按已有结果展示，仅「无结果且有失败」时才进入错误态。
      */
     val failedSources: Int = 0,
+    /**
+     * 实际生效的搜索词（拼音首字母被扩展成中文时与用户输入不同）：
+     * 例如输入 `bz` 实际搜的是「宝珠」。UI 据此在结果区顶部回显，
+     * 避免用户看到一堆「宝珠…」结果却以为搜错了词。
+     */
+    val effectiveKeyword: String = "",
 )
 
 /**
@@ -78,6 +84,9 @@ fun buildSearchFlow(
     // 不再依赖 BooleanArray 元素写入恰好被其他线程看到。
     val primaryFound = AtomicBoolean(false)
     val failedSources = AtomicInteger(0)
+    // 实际产出结果的第一个关键词：拼音首字母被扩展时（bz → 宝珠）回显给 UI，
+    // 让用户知道「搜的是宝珠，不是 bz 这个字符串」。多候选并发，用原子引用保证可见性。
+    val effectiveKeyword = java.util.concurrent.atomic.AtomicReference("")
     // 多候选 launch 会并发 collect；合并状态必须在同一把锁内 read-modify-write，
     // 否则在 Default/IO 调度器上会丢失回包。持锁只生成快照，send 在锁外挂起。
     val mergeMutex = Mutex()
@@ -93,6 +102,9 @@ fun buildSearchFlow(
                             totalSources = maxOf(totalSources, update.totalSources)
                             lastCompletedSources = maxOf(lastCompletedSources, update.completedSources)
                             if (update.movies.isNotEmpty() && index == 0) primaryFound.set(true)
+                            if (update.movies.isNotEmpty() && effectiveKeyword.get().isEmpty()) {
+                                effectiveKeyword.set(keyword)
+                            }
                             mergedResults = mergeMoviesBySourceAndId(mergedResults, update.movies)
                             mergedBySource = mergeMoviesBySourceMap(mergedBySource, update.moviesBySource)
                             SearchEmission(
@@ -101,6 +113,7 @@ fun buildSearchFlow(
                                 completedSources = update.completedSources,
                                 totalSources = maxOf(totalSources, update.completedSources),
                                 failedSources = failedSources.get(),
+                                effectiveKeyword = effectiveKeyword.get(),
                             )
                         }
                         // channelFlow 允许多个 launch 子协程并发 send；外层取消时自动关闭通道，
@@ -129,6 +142,7 @@ fun buildSearchFlow(
                 completedSources = lastCompletedSources,
                 totalSources = totalSources,
                 failedSources = failed,
+                effectiveKeyword = effectiveKeyword.get(),
             )
         )
     }

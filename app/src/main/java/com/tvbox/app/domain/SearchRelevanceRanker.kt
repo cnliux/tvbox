@@ -25,15 +25,18 @@ import com.tvbox.app.data.PinyinInitialsMatcher
  */
 object SearchRelevanceRanker {
 
-    /** 标题匹配档位分值：精确 > 前缀 > 子串 > 拼音首字母 > 不相关(0)。公开供测试断言。 */
+    /** 标题匹配档位分值：精确 > 前缀 > 子串 > 拼音完全一致 > 拼音前缀 > 不相关(0)。公开供测试断言。 */
     const val EXACT_TIER = 100
     const val PREFIX_TIER = 60
     const val SUBSTRING_TIER = 30
+    /** 片名首字母序列与查询词**完全相等**（`bz` → 宝珠），比只有前缀更可信。 */
+    const val PINYIN_EXACT_TIER = 24
     const val PINYIN_TIER = 15
 
     private const val EXACT = EXACT_TIER
     private const val PREFIX = PREFIX_TIER
     private const val SUBSTRING = SUBSTRING_TIER
+    private const val PINYIN_EXACT = PINYIN_EXACT_TIER
     private const val PINYIN = PINYIN_TIER
 
     /**
@@ -54,9 +57,12 @@ object SearchRelevanceRanker {
     }
 
     /**
-     * 标题匹配档位：精确(100) > 前缀(60) > 子串(30) > 拼音首字母(15) > 不相关(0)。
+     * 标题匹配档位：精确(100) > 前缀(60) > 子串(30) > 拼音完全一致(24) > 拼音前缀(15) > 不相关(0)。
      * 比较前对查询与标题做空白归一化（去掉全部空白字符）：很多源的标题/简介带空格
      * 或间隔号（如「庆 余年」），不做归一化会把本该命中的结果判成不相关。
+     *
+     * 拼音为何分两档：`bz` 同时命中「宝珠」(bz) 与「宝珠传奇」(bzcq)，但用户搜缩写时
+     * 想找的是**整名就是这两个音**的那部片；同档会让「宝珠传奇」仅因源返回顺序压过「宝珠」。
      */
     internal fun titleTier(query: String, title: String): Int {
         val q = query.trim().removeWhitespace()
@@ -66,6 +72,8 @@ object SearchRelevanceRanker {
             name.equals(q, ignoreCase = true) -> EXACT
             name.startsWith(q, ignoreCase = true) -> PREFIX
             name.contains(q, ignoreCase = true) -> SUBSTRING
+            // 拼音完全一致：片名首字母序列长度与查询词一致且以它开头。
+            PinyinInitialsMatcher.matchesExact(name, q) -> PINYIN_EXACT
             PinyinInitialsMatcher.matches(name, q) -> PINYIN
             else -> 0
         }

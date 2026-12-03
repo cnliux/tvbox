@@ -31,4 +31,20 @@ class PinyinInitialsMatcherTest {
         assertFalse(PinyinInitialsMatcher.matches("宝珠", "宝珠"))
         assertFalse(PinyinInitialsMatcher.matches("Frozen", "frozen2"))
     }
+
+    @Test
+    fun `严格命中只认首字母完全相等的片名`() {
+        // 排序用：`bz` 应把「宝珠」判为严格命中，而「宝珠传奇」(bzcq) 只算前缀命中。
+        assertTrue(PinyinInitialsMatcher.matchesExact("宝珠", "bz"))
+        assertFalse(PinyinInitialsMatcher.matchesExact("宝珠传奇", "bz"))
+        assertTrue(PinyinInitialsMatcher.matchesExact("Frozen", "frozen"))
+        assertFalse(PinyinInitialsMatcher.matchesExact("Frozen II", "frozen"))
+    }
+
+    @Test
+    fun `空白不参与首字母序列`() {
+        // 源标题常带空格（「庆 余年」），严格命中也应忽略空白。
+        assertTrue(PinyinInitialsMatcher.matchesExact("庆 余年", "qyn"))
+        assertTrue(PinyinInitialsMatcher.matches("庆 余年", "qyn"))
+    }
 }

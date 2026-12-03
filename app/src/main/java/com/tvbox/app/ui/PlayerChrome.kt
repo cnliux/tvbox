@@ -124,6 +124,15 @@ internal const val PLAYER_CHROME_AUTO_HIDE_MS = 5_000L
 internal const val PLAYER_CHROME_TOUCH_AUTO_HIDE_MS = 4_000L
 
 /**
+ * 竖版点播「快进 / 快退」按钮的固定步长：10 秒。
+ *
+ * 刻意不跟随设置里的 `fastSeekStepSeconds`：那个值是双击手势的步长，
+ * 用户可能设成 30s（双击跳一整段），而控制栏按钮上必须显示确定的秒数，
+ * 跟随即会导致按钮文案与行为一起漂移。需要更大步长时用手势或进度条。
+ */
+internal const val FAST_SEEK_STEP_MS = 10_000L
+
+/**
  * 共享控件状态：四个播放页不再各自维护 visible / panel / 自动隐藏 / 焦点恢复。
  * 页面只把根节点的 FocusRequester 接到 [rootFocus]。
  */
@@ -1013,11 +1022,20 @@ private fun PlayerChromeTouch(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // v1.0.69 双端按钮统一：传输排按 TV 点播按钮设计——样式复用 ControlButton
-                        // （播放/暂停为白底胶囊 primary），±10s 快进退移除（进度条拖动已覆盖细调）。
+                        // v1.0.82：竖版点播补回 ±10s 快进退，位置固定在「上一集/下一集」之后。
+                        // 进度条拖动只适合精确微调，握持手机时单手想后退十几秒很难对准；
+                        // 快进退按钮顺序靠在传输键之后，符合「选集 → 微调」的操作习惯。
                         ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
                         ControlButton("上一集", { actions.onPrevious(); state.interaction++ }, enabled = data.episodeIndex > 0)
                         ControlButton("下一集", { actions.onNext(); state.interaction++ }, enabled = data.episodeIndex < data.episodes.lastIndex)
+                        ControlButton("−10s", {
+                            actions.onSeekBy(-FAST_SEEK_STEP_MS)
+                            state.interaction++
+                        }, enabled = data.positionMs > 0)
+                        ControlButton("+10s", {
+                            actions.onSeekBy(FAST_SEEK_STEP_MS)
+                            state.interaction++
+                        }, enabled = data.durationMs <= 0 || data.positionMs < data.durationMs - 1_000L)
                     }
                 } else {
                     Row(

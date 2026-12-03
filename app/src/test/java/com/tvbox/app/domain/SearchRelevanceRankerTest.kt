@@ -145,4 +145,30 @@ class SearchRelevanceRankerTest {
         assertEquals(SearchRelevanceRanker.SUBSTRING_TIER, SearchRelevanceRanker.titleTier("庆余年", "大宋之庆余年"))
         assertEquals(0, SearchRelevanceRanker.titleTier("庆余年", "三体"))
     }
+
+    /**
+     * v1.0.82 回归：用户搜 `bz` 期望看到「宝珠」。
+     *
+     * 这条链路有两段：联想把 `bz` 扩展成「宝珠」，再用中文去搜。
+     * 中文查询时 titleTier 走 contains 分支，「宝珠」「宝珠传奇」都能命中并被排到前面；
+     * 而 `bz` 这类纯字母查询在过滤/排序后不会误删这些结果。
+     */
+    @Test
+    fun pinyinInitialsKeepsBaoZhuFamilyInResults() {
+        val results = listOf(
+            movie("三体", 1),
+            movie("宝珠传奇", 2),
+            movie("宝珠", 3),
+            movie("狂飙", 4),
+        )
+
+        // 中文候选（联想扩展后的实际搜索词）：「宝珠」精确命中排最前。
+        val rankedByChinese = SearchRelevanceRanker.rank("宝珠", results)
+        assertEquals("宝珠", rankedByChinese.first().name)
+        assertEquals(listOf("宝珠", "宝珠传奇", "三体", "狂飙"), idsOf(rankedByChinese))
+
+        // 纯字母查询：拼音档仍把两部「宝珠…」提到不命中的片前面。
+        val rankedByInitials = SearchRelevanceRanker.rank("bz", results)
+        assertEquals(listOf("宝珠", "宝珠传奇"), idsOf(rankedByInitials.take(2)))
+    }
 }

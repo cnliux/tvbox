@@ -140,7 +140,7 @@ fun PlayerScreen(
     }
     // 长按临时倍速必须跨重组保存：提示文案与 250ms 进度快照都会触发重组，
     // 普通局部变量每次重组都被重新初始化成 1f，导致松手后原倍速丢失。
-    // 声明放在 Player.Listener 之前，监听器才能读到 active 标记、避免把瞬时 2x 写入偏好。
+    // 声明放在 Player.Listener 之前，监听器才能读到 active 标记、避免把瞬时 3x 写入偏好。
     var longPressOriginalSpeed by remember { mutableFloatStateOf(1f) }
     var longPressSpeedActive by remember { mutableStateOf(false) }
     val initialScreenBrightness = remember(activity) {
@@ -621,7 +621,7 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
-                // 长按 2x 是瞬时倍速，不能写进用户偏好；松手恢复时也不该重复落盘。
+                // 长按 3x 是瞬时倍速，不能写进用户偏好；松手恢复时也不该重复落盘。
                 if (longPressSpeedActive) return
                 actions.updatePlaybackSpeed(playbackParameters.speed)
             }
@@ -886,7 +886,7 @@ fun PlayerScreen(
     PromptTimer(nonce = seekGesturePromptNonce, hideDelayMs = 1_000L) { seekGesturePrompt = null }
 
     val showLongPressSpeedPrompt = {
-        seekGesturePrompt = "2x 倍速播放"
+        seekGesturePrompt = "${LONG_PRESS_PLAYBACK_SPEED.toString().trimEnd('0').trimEnd('.')}x 倍速播放"
         seekGesturePromptNonce++
     }
     val togglePlaybackByGesture = {
@@ -1602,7 +1602,7 @@ private enum class VideoDisplayMode(
     Landscape(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
 }
 
-private const val LONG_PRESS_PLAYBACK_SPEED = 2f
+private const val LONG_PRESS_PLAYBACK_SPEED = 3f
 private const val PORTRAIT_VIDEO_ASPECT_RATIO_MAX = 0.8f
 private const val LANDSCAPE_VIDEO_ASPECT_RATIO_MIN = 1.1f
 // #262/#50：切集遮罩淡入/淡出时长与完全遮盖的保持时长（毫秒）。

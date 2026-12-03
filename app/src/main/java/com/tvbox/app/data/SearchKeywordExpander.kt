@@ -5,12 +5,24 @@ import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.data.network.executeCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
+/**
+ * 搜索词扩展：把「拼音首字母」翻译成真实片名，并为搜索页提供输入联想。
+ *
+ * 背景（v1.0.82 修复）：此前只用 360 搜索建议。360 对 `bz` 返回的是「b站 / 壁纸 / b站官网」，
+ * 拿这些词去各影视源搜索自然搜不到「宝珠」；随后拼音首字母过滤再把「b站」类结果全滤掉，
+ * 用户看到的就是「搜 bz 什么都没有」。影视垂直联想源（爱奇艺 / 腾讯视频）对 `bz` 直接给出
+ * 「宝珠」，再用首字母校验一遍，才能既召回正确片名又不引入无关词。
+ */
 interface SearchKeywordExpander {
     /**
      * 将拼音首字母（如 xclf）扩展为候选中文片名。
@@ -20,45 +32,179 @@ interface SearchKeywordExpander {
         query: String,
         limit: Int = QuantitySettings.SearchSuggestionCount.default,
     ): List<String>
+
+    /**
+     * 输入联想：不做拼音校验，供搜索页「相关搜索」区展示（中文/英文输入同样可用）。
+     * 网络失败返回空列表，UI 直接隐藏该区，不影响搜索主流程。
+     */
+    suspend fun suggest(
+        query: String,
+        limit: Int = QuantitySettings.SearchSuggestionCount.default,
+    ): List<String> = emptyList()
 }
 
 class DefaultSearchKeywordExpander(
     private val client: OkHttpClient = HttpClients.probe,
-    private val endpoint: String = SUGGEST_ENDPOINT,
+    /** 单个联想源的单次预算：联想只是增强项，不能拖慢搜索主流程。 */
+    private val perProviderTimeoutMs: Long = PROVIDER_TIMEOUT_MS,
 ) : SearchKeywordExpander {
+
+    /**
+     * 原始候选缓存：`updateSearchQuery` 的「相关搜索」与搜索管线的拼音扩展会对同一个词各请求一次，
+     * 共用缓存后只打一轮网络；遥控器逐字符输入时也避免每个前缀都重新打三个源。
+     * 只缓存合并后的原始候选，过滤/排序仍按各自语义实时计算。
+     */
+    private val rawCache = object : LinkedHashMap<String, CacheEntry>(CACHE_MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean =
+            size > CACHE_MAX_ENTRIES
+    }
+
+    private class CacheEntry(val words: List<String>, val fetchedAtMs: Long)
+
     override suspend fun expandInitials(query: String, limit: Int): List<String> = withContext(Dispatchers.IO) {
         val normalized = query.trim()
         if (!isPinyinInitialQuery(normalized)) {
             return@withContext emptyList()
         }
-        try {
-            val request = Request.Builder()
-                .url("$endpoint?word=$normalized&encodein=utf-8&encodeout=utf-8")
-                .header("User-Agent", MOBILE_USER_AGENT)
-                .build()
-            client.executeCancellable(request).use { response ->
-                val body = response.body.string().orEmpty()
-                extractTitleCandidates(parseSuggestionWords(body), limit = limit)
+        // 总预算兜底：联想只是让搜索更准，不能把「输入 bz 回车」拖成好几秒。
+        val fetched = candidatesFor(normalized)
+        // 候选数直接决定搜索扇出（每个候选 × 全部视频源）。首字母查询只需最像的几条，
+        // 6 个候选会把一次搜索放大成 6 轮，低端盒子上明显变慢；上限 3 条即可覆盖
+        // 「宝珠 / 宝珠传奇 / 宝珠电视剧」这类同前缀片名。
+        selectInitialCandidates(fetched, normalized, limit.coerceAtMost(MAX_INITIAL_CANDIDATES))
+    }
+
+    override suspend fun suggest(query: String, limit: Int): List<String> = withContext(Dispatchers.IO) {
+        val normalized = query.trim()
+        if (normalized.isEmpty()) return@withContext emptyList()
+        candidatesFor(normalized).take(limit)
+    }
+
+    /** 取候选：命中未过期缓存直接用，否则带总预算拉一轮并写入缓存。 */
+    private suspend fun candidatesFor(normalized: String): List<String> {
+        val now = System.currentTimeMillis()
+        synchronized(rawCache) {
+            rawCache[normalized]?.let { entry ->
+                if (now - entry.fetchedAtMs <= CACHE_TTL_MS) return entry.words
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            // 联想只是增强项，网络/解析失败时退回原始关键词搜索。
-            emptyList()
         }
+        val fetched = withTimeoutOrNull(TOTAL_TIMEOUT_MS) { fetchAll(normalized) }.orEmpty()
+        if (fetched.isNotEmpty()) {
+            synchronized(rawCache) { rawCache[normalized] = CacheEntry(fetched, now) }
+        }
+        return fetched
+    }
+
+    /** 并行请求全部联想源；单源失败/超时只丢该源，不影响其它源。 */
+    private suspend fun fetchAll(query: String): List<String> = coroutineScope {
+        val requests = providers.map { provider ->
+            async {
+                runCatching { fetch(provider, query) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            }
+        }
+        mergeCandidates(requests.awaitAll())
+    }
+
+    private suspend fun fetch(provider: SuggestProvider, query: String): List<String> {
+        val request = Request.Builder()
+            .url(provider.url(query))
+            .header("User-Agent", MOBILE_USER_AGENT)
+            .build()
+        val body = withTimeoutOrNull(perProviderTimeoutMs) {
+            client.executeCancellable(request).use { response -> response.body.string() }
+        } ?: return emptyList()
+        return runCatching { provider.parse(body) }.getOrDefault(emptyList())
     }
 
     private companion object {
-        const val SUGGEST_ENDPOINT = "https://sug.so.360.cn/suggest"
+        const val PROVIDER_TIMEOUT_MS = 3_500L
+        /** 联想总预算：超时就用已拿到的候选，剩下的交给原文关键词兜底。 */
+        const val TOTAL_TIMEOUT_MS = 6_000L
+        /** 候选缓存条数（Lru 语义）：遥控器逐字符输入时前缀词不多，32 条足够。 */
+        const val CACHE_MAX_ENTRIES = 32
+        /** 候选缓存有效期：联想词变化慢，10 分钟内重复搜索不必重打网络。 */
+        const val CACHE_TTL_MS = 10L * 60L * 1000L
+        /**
+         * 首字母查询最多用几个候选词扇出。每个候选会对全部视频源各发一轮请求，
+         * 低端盒子上多一轮就多几百毫秒。3 条覆盖「宝珠 / 宝珠传奇 / 宝珠电视剧」，
+         * 备选只在主候选零结果时才有机会被采纳（见 buildSearchFlow 的主候选锁定）。
+         */
+        const val MAX_INITIAL_CANDIDATES = 3
         const val MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
     }
 }
 
+/**
+ * 从多源候选里挑出「拼音首字母能拼出查询词」的片名并排序。
+ *
+ * 按精确度分三档，只取命中的最高档，避免把歧义一起放大成多轮搜索：
+ * 1. 完全档：首字母序列**等于**查询词（`bz` → 宝珠），最可信，单独命中时只用它；
+ * 2. 前缀档：首字母以查询词开头（`bz` → 宝珠传奇），完全档为空时的主力；
+ * 3. 包含档：首字母序列包含查询词（英文/数字前缀片名），前两档都空时兜底。
+ *
+ * 为什么必须分档：`bz` 同时是「宝珠」「不忠」「北辙南辕」的首字母，
+ * 全塞进候选会让一次点击变成 3 轮 × 全源请求，且把无关片混进结果区。
+ */
+internal fun selectInitialCandidates(
+    candidates: List<String>,
+    query: String,
+    limit: Int,
+): List<String> {
+    if (candidates.isEmpty()) return emptyList()
+    val normalized = query.trim().lowercase()
+    if (normalized.isEmpty()) return candidates.take(limit)
+    val initials = candidates.map { it to initialsOf(it) }
+    val exact = initials.filter { (_, seq) -> seq == normalized }.map { it.first }
+    if (exact.isNotEmpty()) return rankInitialCandidates(exact, normalized).take(limit)
+    val prefix = initials.filter { (_, seq) -> seq.startsWith(normalized) }.map { it.first }
+    if (prefix.isNotEmpty()) return rankInitialCandidates(prefix, normalized).take(limit)
+    val loose = initials.filter { (_, seq) -> seq.contains(normalized) }.map { it.first }
+    return rankInitialCandidates(loose, normalized).take(limit)
+}
+
+/**
+ * 联想源顺序即优先级：影视垂直源在前（支持拼音首字母），综合搜索源垫底兜底。
+ * 每个源只贡献清洗后的片名候选，统一由 [mergeCandidates] 去重计分。
+ */
+private val providers: List<SuggestProvider> = listOf(
+    SuggestProvider(
+        name = "iqiyi",
+        url = { query -> "https://suggest.video.iqiyi.com/?if=mobile&key=${encodeQuery(query)}" },
+        parse = ::parseIqiyiSuggestions,
+    ),
+    SuggestProvider(
+        name = "tencent",
+        url = { query ->
+            "https://tv.aiseet.atianqi.com/i-tvbin/qtv_video/search/get_search_smart_box" +
+                "?format=json&page_num=0&page_size=10&key=${encodeQuery(query)}"
+        },
+        parse = ::parseTencentSuggestions,
+    ),
+    SuggestProvider(
+        name = "360",
+        url = { query -> "https://sug.so.360.cn/suggest?word=${encodeQuery(query)}&encodein=utf-8&encodeout=utf-8" },
+        // 360 是综合搜索源，返回「b站 / 壁纸 / b站官网」这类营销长词条；
+        // 走一遍出现频次统计再裁后缀，能滤掉一批纯站点名，剩下的交给拼音首字母校验。
+        parse = { raw -> extractTitleCandidates(parseSuggestionWords(raw), limit = 6) },
+    ),
+)
+
+private class SuggestProvider(
+    val name: String,
+    val url: (String) -> String,
+    val parse: (String) -> List<String>,
+)
+
+private fun encodeQuery(query: String): String =
+    java.net.URLEncoder.encode(query, "UTF-8")
 
 private val suggestionJson = Json {
     ignoreUnknownKeys = true
     coerceInputValues = true
+    isLenient = true
 }
 
 @Serializable
@@ -70,6 +216,61 @@ private data class SuggestionItem(val word: String = "")
 internal fun parseSuggestionWords(rawResponse: String): List<String> =
     runCatching {
         suggestionJson.decodeFromString<SuggestionResponse>(rawResponse).result.map { it.word }
+    }.getOrDefault(emptyList())
+
+@Serializable
+private data class IqiyiResponse(val data: List<IqiyiItem> = emptyList())
+
+@Serializable
+private data class IqiyiItem(val name: String = "")
+
+/** 爱奇艺联想：`data[].name` 直接就是片名，对拼音首字母支持最好（bz → 宝珠）。 */
+internal fun parseIqiyiSuggestions(rawResponse: String): List<String> =
+    runCatching {
+        suggestionJson.decodeFromString<IqiyiResponse>(rawResponse).data
+            .mapNotNull { normalizeSuggestionTitle(it.name) }
+    }.getOrDefault(emptyList())
+
+@Serializable
+private data class TencentResponse(val data: TencentData? = null)
+
+@Serializable
+private data class TencentData(val search_data: TencentSearch? = null)
+
+@Serializable
+private data class TencentSearch(val vecGroupData: List<TencentGroup> = emptyList())
+
+@Serializable
+private data class TencentGroup(val group_data: List<TencentItem> = emptyList())
+
+@Serializable
+private data class TencentItem(
+    val action: TencentAction? = null,
+    val cell_info: TencentCellInfo? = null,
+)
+
+@Serializable
+private data class TencentAction(val actionArgs: TencentArgs? = null)
+
+@Serializable
+private data class TencentArgs(val search_keyword: TencentStringValue? = null)
+
+@Serializable
+private data class TencentStringValue(val strVal: String = "")
+
+@Serializable
+private data class TencentCellInfo(val title: String = "")
+
+/** 腾讯视频「猜你想搜」：片名藏在 actionArgs.search_keyword.strVal，缺失时退回 cell_info.title。 */
+internal fun parseTencentSuggestions(rawResponse: String): List<String> =
+    runCatching {
+        suggestionJson.decodeFromString<TencentResponse>(rawResponse).data
+            ?.search_data?.vecGroupData.orEmpty()
+            .flatMap { it.group_data }
+            .mapNotNull { item ->
+                val keyword = item.action?.actionArgs?.search_keyword?.strVal.orEmpty()
+                normalizeSuggestionTitle(keyword.ifBlank { item.cell_info?.title.orEmpty() })
+            }
     }.getOrDefault(emptyList())
 
 private val pinyinInitialPattern = Regex("[a-zA-Z]{2,12}")
@@ -99,7 +300,7 @@ private val titleNoiseMarkers = listOf(
 private val titleSuffixes = listOf("电视剧", "电影", "综艺", "动漫", "动画", "纪录片")
 
 /**
- * 360 搜索建议返回的是“小城良方电视剧在线观看完整版”这类长词条，
+ * 联想源返回的是「宝珠电视剧在线观看完整版」这类长词条，
  * 这里裁掉营销后缀并统计候选片名，出现次数越多的片名越可信。
  */
 internal fun extractTitleCandidates(words: List<String>, limit: Int = 3): List<String> {
@@ -118,6 +319,39 @@ internal fun extractTitleCandidates(words: List<String>, limit: Int = 3): List<S
         .map { it.key }
         .filter { it.length in 2..14 }
         .take(limit)
+}
+
+/** 多源候选合并：保持源优先级顺序去重（前序源的结果更可信）。 */
+internal fun mergeCandidates(groups: List<List<String>>): List<String> {
+    val merged = LinkedHashSet<String>()
+    groups.forEach { group -> group.forEach { if (it.isNotBlank()) merged.add(it.trim()) } }
+    return merged.toList()
+}
+
+/**
+ * 拼音首字母候选排序：首字母**完全等于**查询词的片名最可信
+ * （`bz` → 「宝珠」= bz，而「宝珠电视剧」= bzd 只是前缀命中），同档再取更短的。
+ */
+internal fun rankInitialCandidates(candidates: List<String>, query: String): List<String> {
+    val normalized = query.trim().lowercase()
+    if (normalized.isEmpty()) return candidates
+    return candidates.sortedWith(
+        compareBy<String> { candidate ->
+            when (initialsOf(candidate)) {
+                normalized -> 0
+                else -> 1
+            }
+        }.thenBy { it.length },
+    )
+}
+
+/** 片名的拼音首字母序列（与 [PinyinInitialsMatcher.matches] 同口径，供排序使用）。 */
+private fun initialsOf(name: String): String = buildString {
+    for (ch in name) {
+        if (ch.isWhitespace()) continue
+        val initial = PinyinInitialsMatcher.firstInitial(ch.toString()) ?: continue
+        append(initial.lowercaseChar())
+    }
 }
 
 internal fun normalizeSuggestionTitle(raw: String): String? {
