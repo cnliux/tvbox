@@ -33,7 +33,7 @@ typealias PlatformLiveCategoryTree = com.tvbox.app.domain.PlatformLiveCategoryTr
  */
 class EmbeddedPlatformLiveRepository(
     context: Context? = null,
-) : PlatformLiveRepository {
+) : PlatformLiveRepository, AutoCloseable {
     private val appContext = context?.applicationContext
 
     companion object {
@@ -57,6 +57,18 @@ class EmbeddedPlatformLiveRepository(
         ignoreUnknownKeys = true
         coerceInputValues = true
         explicitNulls = false
+    }
+
+    /**
+     * ViewModel 销毁时释放桥接线程：singleThreadExecutor 的核心线程不会自行超时，
+     * 不 shutdown 会随每次 Activity 重建累积一个 daemon 线程（GC root）。
+     * 卡住的 JNI 无法被中断，cancel(true) 只是尽力而为，shutdownNow 回收线程资源。
+     */
+    override fun close() {
+        runCatching { lastBridgeFuture?.cancel(true) }
+        lastBridgeFuture = null
+        lastBridgeTimedOut = false
+        runCatching { bridgeExecutor.shutdownNow() }
     }
 
     override suspend fun getChannels(): List<PlatformLiveChannel> = withContext(Dispatchers.IO) {

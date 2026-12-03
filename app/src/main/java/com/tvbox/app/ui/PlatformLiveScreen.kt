@@ -125,8 +125,28 @@ import com.tvbox.app.ui.theme.TvLayout
 import com.tvbox.app.util.logSafeHeaderNames
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.util.logSafeUrl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/**
+ * 代理 close 的专用作用域：close() 是同步 JNI，Go 侧最多阻塞 2s，不能在主线程执行。
+ * 这里用进程级单例作用域而不是每次 awaitDispose 都 new 一个 CoroutineScope：
+ * - 不受单个组合生命周期影响，页面退出时已提交的 close 仍能完成；
+ * - 任务天然有界（每个 Go proxy close ≤ 2s），不会长期持有对象。
+ */
+private val PlatformLiveProxyCloseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+private fun closeProxyOnIo(handle: com.tvbox.app.data.live.LiveProxyHandle) {
+    PlatformLiveProxyCloseScope.launch {
+        runCatching { handle.close() }
+    }
+}
 
 @Composable
 fun PlatformLiveScreen(
@@ -933,7 +953,13 @@ private fun PlatformLivePlayerScreen(
             proxyStarting = false
             return@produceState
         }
-        val handle = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // 内存泄漏修复：JNI start 期间若 key 变化（快速换房/切线路/返回），produceState
+        // 会被取消；普通 withContext 在 JNI 返回后抛 CancellationException，已创建的 Go
+        // handle 来不及交给 awaitDispose，Go 全局注册表会永久持有 listener/goroutine。
+        // NonCancellable 保证阻塞调用完整返回并拿到 handle，再主动关闭。
+        val handle = kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO + NonCancellable,
+        ) {
             CrashHandler.recordOperation(
                 "flv.proxy.start",
                 "site=${room.site} room=${room.id} idx=${resolved.safeActiveCandidateIndex}",
@@ -945,6 +971,13 @@ private fun PlatformLivePlayerScreen(
                 url = candidateUrl,
                 headers = resolved.headers,
             )
+        }
+        // JNI 返回后自检：协程若在阻塞期间已被取消，awaitDispose 可能永远不会注册，
+        // 这里必须主动 close（Go close 幂等，后续即使再调用一次也安全）。
+        if (!currentCoroutineContext().isActive && handle != null) {
+            closeProxyOnIo(handle)
+            proxyStarting = false
+            return@produceState
         }
         value = handle
         proxyStarting = false
@@ -965,9 +998,9 @@ private fun PlatformLivePlayerScreen(
             // 挂起的 close 会正常完成；句柄已换新时旧 handle 独立关闭，无引用竞争。
             val staleHandle = handle
             if (staleHandle != null) {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                    runCatching { staleHandle.close() }
-                }
+                // 用进程级 close 作用域，避免每次 dispose 都 new 一个无主 scope；
+                // 旧 handle 的 close 仍会在 IO 完成，不受本组合取消影响。
+                closeProxyOnIo(staleHandle)
             }
         }
     }
@@ -1311,7 +1344,9 @@ private fun PlatformLivePlayerScreen(
     // 周期性播放健康采样（每 10s）：汇总分辨率、解码/丢弃帧、缓冲、码率、当前线路，
     // 直接用于监控虎牙/斗鱼“卡顿/重连换流/重复画面”等问题，无需进播放信息面板。
     // 退到后台时由 repeatOnLifecycle 自动暂停，避免无意义的定时唤醒与日志刷屏。
-    LaunchedEffect(lifecycleOwner, continuityProxy) {
+    // player 必须进 key：切解码策略/重建播放器后，旧实现会继续持有并轮询已 release 的
+    // ExoPlayer，既泄漏对象也让健康采样永远作用在新播放器之外。
+    LaunchedEffect(player, lifecycleOwner, continuityProxy) {
         if (player == null) return@LaunchedEffect
         // 解码丢帧看门狗的窗口基线：记录上次采样的渲染/丢弃帧计数，差值即本窗口增量。
         var lastRendered: Long = -1L

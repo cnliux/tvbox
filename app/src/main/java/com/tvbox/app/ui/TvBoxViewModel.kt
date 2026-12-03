@@ -5969,6 +5969,9 @@ class TvBoxViewModel(
     }
 
     override fun onCleared() {
+        // 平台直播桥接线程池是 GC root，不随 ViewModel 释放；Activity 重建后
+        // 会累积 "platform-live-bridge" 线程。这里统一收口。
+        (platformLiveRepository as? AutoCloseable)?.let { runCatching { it.close() } }
         remoteManageServer?.stop()
         remoteManageServer = null
         super.onCleared()
