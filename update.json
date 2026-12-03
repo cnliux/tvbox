@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.85/20085",
-  "versionCode": 20085,
-  "versionName": "1.0.85",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.85/juhe-video-v1.0.85.apk",
-  "apkSha256": "c37df2bfa25c9d75a70da2c01cd5e11f56718dfd5c3c3ad93f598adf8c06bd62",
-  "apkSize": 27046192,
+   "createdBy": "1.0.86/20086",
+  "versionCode": 20086,
+  "versionName": "1.0.86",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.86/juhe-video-v1.0.86.apk",
+  "apkSha256": "041aecc00769838dab3752e3a377879a8f6244984cb3a0dca2072ceeba194f52",
+  "apkSize": 27046196,
   "force": false,
   "changelog": [],
-  "release_highlights": ["搜 `bz` 结果区出现「宝珠」之外的片子（如「不忠」「宝珠代露娃」），不再是一屏同名重复；", "同一部片只出现一次，不再因为各来源年份字段不同而重复 3~4 次。"],
+  "release_highlights": ["首页左上角出现应用图标和「聚合视频」名称，不再是打开就只看到别人家的视频源名。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.85/juhe-video-v1.0.85.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.85/juhe-video-v1.0.85.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.86/juhe-video-v1.0.86.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.86/juhe-video-v1.0.86.apk"
   ]
 }
