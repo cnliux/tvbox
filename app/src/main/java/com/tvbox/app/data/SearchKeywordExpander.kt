@@ -140,15 +140,15 @@ class DefaultSearchKeywordExpander(
 /**
  * 从多源候选里挑出「拼音首字母能拼出查询词」的片名，按可信度排好序返回。
  *
- * 排序优先级（v1.0.84 起）：
+ * 排序优先级（v1.0.84 起，交错取用以保证候选「换片」）：
  * 1. 主片名：完全档第一名（`bz` → 宝珠），源优先级保证影视源候选在前；
- * 2. 同系列：以主片名开头的候选（宝珠 → 宝珠代露娃 / 宝珠传奇）；
- * 3. 其余完全档与前缀档（不忠 / 兵自风中來）——同首字母但通常不是用户想要的；
- * 4. 包含档（英文/数字前缀片名），前几档凑不满时兜底。
+ * 2. 其它完全档：与主片名无关但同为首字母的候选（不忠 / 北辙南辕）；
+ * 3. 同系列：以主片名开头的候选（宝珠 → 宝珠代露娃 / 宝珠传奇）；
+ * 4. 前缀档与包含档，前几档凑不满时兜底。
  *
- * 为什么把「同系列」提到第二位：`bz` 的完全档里混着「不忠」这种同首字母的无关片，
- * 按「完全档优先」排会让它挤掉「宝珠代露娃」，用户看到的仍是「搜索 bz 只有宝珠」。
- * 主片名的字面前缀是比拼音更可靠的同类线索。
+ * 为什么把「其它完全档」插到「同系列」前面：三个候选全落在同一系列时
+ * （宝珠 / 宝珠电视剧 / 宝珠代露娃），搜出来的仍是同一部片的不同来源，
+ * 用户看到的还是「只有宝珠」。交错取一条不同片，结果区才有真正的多部影片。
  *
  * 为什么要 limit 上限：每个候选都会对全部视频源各发一轮请求，
  * 上限由调用方控制（当前 3 条），避免一次点击放大成 6~8 轮。
@@ -176,8 +176,6 @@ internal fun selectInitialCandidates(
     // 主片名：完全档的第一名（源优先级已保证影视源的候选在前）。
     val primary = exact.firstOrNull()
     // 同系列：以主片名开头的候选（「宝珠」→「宝珠代露娃 / 宝珠传奇」）。
-    // `bz` 的完全档里常混进「不忠」这种同首字母但毫无关系的片，
-    // 把同系列排在它们之前，用户搜缩写时才看得到自己想要的「宝珠…」。
     val family = if (primary == null) {
         emptyList()
     } else {
@@ -186,14 +184,24 @@ internal fun selectInitialCandidates(
             normalized,
         )
     }
-    val others = exact.drop(1) + rankInitialCandidates(prefix, normalized) +
-        rankInitialCandidates(loose, normalized)
+    // 其它完全档（「不忠」「北辙南辕」）：与主片名无关，但同样是 bz 的合法候选。
+    val otherExact = exact.drop(1)
+    val prefixed = rankInitialCandidates(prefix, normalized)
+    val looseRanked = rankInitialCandidates(loose, normalized)
 
-    // 先去重再按优先级拼接：同一个片名可能既被影视源返回又被 360 返回。
+    // 交错取用，保证候选「换片」而不是全落在同一系列里：
+    // 只按「主片名 + 同系列」取，搜 bz 得到的是「宝珠 / 宝珠电视剧 / 宝珠代露娃」，
+    // 三个候选搜出来的仍是同一部片的不同来源，结果区看起来还是「只有宝珠」。
+    // 按 主片名 → 其它完全档 → 同系列 → 前缀档 → 包含档 的顺序各取一条，
+    // 结果区才会同时出现「宝珠」和「不忠」这类不同的片。
     val ordered = LinkedHashSet<String>()
     primary?.let { ordered.add(it) }
-    family.forEach { ordered.add(it) }
-    others.forEach { ordered.add(it) }
+    otherExact.firstOrNull()?.let { ordered.add(it) }
+    family.firstOrNull()?.let { ordered.add(it) }
+    otherExact.drop(1).forEach { ordered.add(it) }
+    family.drop(1).forEach { ordered.add(it) }
+    prefixed.forEach { ordered.add(it) }
+    looseRanked.forEach { ordered.add(it) }
     return ordered.take(limit)
 }
 

@@ -720,7 +720,10 @@ class DefaultMovieRepository(
         val bestScore = HashMap<String, Int>()
         filteredByLine.values.forEach { list ->
             list.forEach { movie ->
-                val key = "${normalizeTitle(movie.name)}:${movie.year.trim()}"
+                // v1.0.84：跨源去重只按归一化片名，不再拼年份。
+                // 同一部片在各源的年份字段一致性很差（「宝珠」有的源留空、有的写 2026），
+                // 拼上 year 会让同一部片出现 3~4 次，用户看到的就是「搜 bz 只有一堆宝珠」。
+                val key = normalizeTitle(movie.name)
                 val relevance = scoreNameRelevance(movie.name, query)
                 val existing = bestByKey[key]
                 // 同相关度时按源优先级决胜：主来源固定排在备选来源之前。

@@ -64,17 +64,16 @@ class SearchKeywordExpanderInitialsTest {
     }
 
     @Test
-    fun `同首字母的无关片不挤掉同系列`() {
-        // 「不忠」首字母也是 bz，但它与「宝珠」毫无关系。
-        // 若按「完全档优先」，它会挤掉同系列的「宝珠代露娃」，
-        // 用户看到的仍然是「搜 bz 只有宝珠」。
+    fun `候选交错取用保证换片`() {
+        // 三个候选全落在「宝珠」系列时，搜出来的仍是同一部片的不同来源，
+        // 结果区看起来还是「只有宝珠」。交错插入一部不同的片（不忠）才有多部影片。
         val selected = selectInitialCandidates(
             candidates = listOf("宝珠", "不忠", "宝珠代露娃", "兵自风中來"),
             query = "bz",
             limit = 3,
         )
 
-        assertEquals(listOf("宝珠", "宝珠代露娃", "不忠"), selected)
+        assertEquals(listOf("宝珠", "不忠", "宝珠代露娃"), selected)
     }
 
     @Test
@@ -94,9 +93,9 @@ class SearchKeywordExpanderInitialsTest {
 
         val selected = selectInitialCandidates(candidates, "bz", limit = 6)
 
-        // 主片名「宝珠」→ 同系列（宝珠电视剧 / 宝珠传奇，字面以宝珠开头）
-        // → 其余完全档（b站 / 壁纸，首字母同为 bz 但无关）。
-        assertEquals(listOf("宝珠", "宝珠传奇", "宝珠电视剧", "b站", "壁纸"), selected)
+        // 主片名「宝珠」→ 其它完全档（b站）→ 同系列（宝珠传奇）→
+        // 其余完全档（壁纸）→ 同系列余项（宝珠电视剧）：交错取用，保证候选覆盖不同影片。
+        assertEquals(listOf("宝珠", "b站", "宝珠传奇", "壁纸", "宝珠电视剧"), selected)
     }
 
     @Test
