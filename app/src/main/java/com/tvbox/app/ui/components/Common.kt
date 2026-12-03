@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -50,6 +51,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,12 +66,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.tvbox.app.R
 import com.tvbox.app.data.DOUBAN_REFERER
 import com.tvbox.app.data.DOUBAN_USER_AGENT
 import com.tvbox.app.domain.DoubanHotItem
@@ -105,16 +109,25 @@ fun AppHeader(
         Column(
             modifier = Modifier.weight(1f),
         ) {
-            if (titleContent != null) {
-                titleContent()
-            } else {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            // v1.0.86：品牌标识固定在最左，`titleContent` 只负责它右侧的内容。
+            // 原先 titleContent 会整体替换标题，首页因此只剩「视频源名 ▾」，
+            // 应用自身没有图标也没有名称（用户反馈「不显示 LOGO」）。
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppBrandLogo(iconSize = 40.dp)
+                Spacer(Modifier.width(14.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (titleContent != null) {
+                        titleContent()
+                    } else {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             Text(
                 text = subtitle,
@@ -122,6 +135,7 @@ fun AppHeader(
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 54.dp),
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -945,3 +959,50 @@ fun CollapsibleDescription(
     }
 }
 
+
+/**
+ * 应用品牌标识：启动器图标 + 「聚合视频」文字。
+ *
+ * 背景（v1.0.86）：首页顶栏此前把 `title` 交给 [AppHeader] 的 `titleContent` 插槽后，
+ * 只渲染「当前视频源名 ▾」下拉，应用自身既没有图标也没有名称 —— 用户看到的是
+ * 「打开应用只有别人家的源名」，反馈为「不显示 LOGO」。
+ *
+ * 直接复用启动器图标（adaptive icon 的 mipmap 版本），不额外维护一份品牌图：
+ * 桌面与应用内始终是同一个标识，改图标只需改一处。
+ *
+ * 可选 [onClick]：点 LOGO 回到首页顶部（部分页面复用顶栏时给出返回入口）。
+ */
+@Composable
+fun AppBrandLogo(
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 40.dp,
+    showWordmark: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val base = modifier
+        .clip(RoundedCornerShape(10.dp))
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+    Row(
+        modifier = base,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Image(
+            painter = painterResource(id = R.mipmap.ic_launcher),
+            contentDescription = if (showWordmark) null else "聚合视频",
+            modifier = Modifier
+                .size(iconSize)
+                .clip(RoundedCornerShape(iconSize / 4)),
+            contentScale = ContentScale.Fit,
+        )
+        if (showWordmark) {
+            Text(
+                text = "聚合视频",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TvColors.TextPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}
