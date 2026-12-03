@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.90/20090",
-  "versionCode": 20090,
-  "versionName": "1.0.90",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.90/juhe-video-v1.0.90.apk",
-  "apkSha256": "762a47ac2b9db598cd8a65b0be6605660b988c9680bcbc53c3de3fe046d23832",
+   "createdBy": "1.0.91/20091",
+  "versionCode": 20091,
+  "versionName": "1.0.91",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.91/juhe-video-v1.0.91.apk",
+  "apkSha256": "bc7616d26280a98d11b84e3b17b527a2f4965cd6e2718237cf20f639d73f9197",
   "apkSize": 27196461,
   "force": false,
   "changelog": [],
-  "release_highlights": ["应用图标回到之前那枚紫青色玻璃质感播放键，不再是 v1.0.89 的深色圆角方块。"],
+  "release_highlights": ["搜索页遥控打字、逐源回结果时更跟手，低端电视盒子上少一顿一顿。", "搜索结果的排序更稳，标题更准确、刚看过的片子会靠前。", "结果列表滚动时海报加载更稳，手机端长时间翻页内存占用更低。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.90/juhe-video-v1.0.90.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.90/juhe-video-v1.0.90.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.91/juhe-video-v1.0.91.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.91/juhe-video-v1.0.91.apk"
   ]
 }
