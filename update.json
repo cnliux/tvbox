@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.89/20089",
-  "versionCode": 20089,
-  "versionName": "1.0.89",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.89/juhe-video-v1.0.89.apk",
-  "apkSha256": "6c646e5786fff43c2682f3447ae8e31b00552100872734c45b9fb2deef547c12",
-  "apkSize": 27172817,
+   "createdBy": "1.0.90/20090",
+  "versionCode": 20090,
+  "versionName": "1.0.90",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.90/juhe-video-v1.0.90.apk",
+  "apkSha256": "762a47ac2b9db598cd8a65b0be6605660b988c9680bcbc53c3de3fe046d23832",
+  "apkSize": 27196461,
   "force": false,
   "changelog": [],
-  "release_highlights": ["Android 7.x 电视桌面（ATV Launcher 等）上的「聚合视频」图标不再是空白绿块，能显示青绿播放键图标。"],
+  "release_highlights": ["应用图标回到之前那枚紫青色玻璃质感播放键，不再是 v1.0.89 的深色圆角方块。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.89/juhe-video-v1.0.89.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.89/juhe-video-v1.0.89.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.90/juhe-video-v1.0.90.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.90/juhe-video-v1.0.90.apk"
   ]
 }
