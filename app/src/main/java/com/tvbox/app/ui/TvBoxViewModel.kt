@@ -658,7 +658,7 @@ class TvBoxViewModel(
                                 // v1.0.67：只取最近 20 条作为「最近观看」加权，避免全部历史都算“最近”。
                                 // v1.0.68：先做相关度过滤（剔除标题零命中的模糊召回，借鉴 webhtv
                                 // 精准命中优先；全不命中时原样返回保召回），再排序。
-                                // v1.0.90：filterAndRank 把「过滤 + 排序」合成一次遍历，标题档位每条
+                                // v1.0.91：filterAndRank 把「过滤 + 排序」合成一次遍历，标题档位每条
                                 // 只算一遍，避免低端盒子上每回源都做两轮字符串归一化。
                                 val recentKeys = SearchRelevanceRanker.watchKeys(
                                     _state.value.historyItems.take(20),
