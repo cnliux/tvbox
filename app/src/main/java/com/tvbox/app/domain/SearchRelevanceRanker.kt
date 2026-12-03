@@ -46,6 +46,9 @@ object SearchRelevanceRanker {
      */
     private const val RECENCY_BONUS = 10
 
+    /** 计数排序的分数跨度上限；档位分 + 最近观看 + 源权重通常远小于此值。 */
+    private const val MAX_SCORE_BUCKETS = 512
+
     /**
      * 计算单条结果相对 [query] 的相关度分（标题匹配度 + 最近观看叠加）。
      * [sourceHealthBonus] 不在这里加，交给 [rank] 统一处理，便于单独测试标题分。
@@ -64,17 +67,20 @@ object SearchRelevanceRanker {
      * 拼音为何分两档：`bz` 同时命中「宝珠」(bz) 与「宝珠传奇」(bzcq)，但用户搜缩写时
      * 想找的是**整名就是这两个音**的那部片；同档会让「宝珠传奇」仅因源返回顺序压过「宝珠」。
      */
-    internal fun titleTier(query: String, title: String): Int {
-        val q = query.trim().removeWhitespace()
+    internal fun titleTier(query: String, title: String): Int =
+        titleTierWithNormalizedQuery(query.trim().removeWhitespace(), title)
+
+    /** [normalizedQuery] 必须与 [titleTier] 的查询结果同口径（trim + 去空白）。 */
+    private fun titleTierWithNormalizedQuery(normalizedQuery: String, title: String): Int {
         val name = title.trim().removeWhitespace()
-        if (q.isEmpty() || name.isEmpty()) return 0
+        if (normalizedQuery.isEmpty() || name.isEmpty()) return 0
         return when {
-            name.equals(q, ignoreCase = true) -> EXACT
-            name.startsWith(q, ignoreCase = true) -> PREFIX
-            name.contains(q, ignoreCase = true) -> SUBSTRING
+            name.equals(normalizedQuery, ignoreCase = true) -> EXACT
+            name.startsWith(normalizedQuery, ignoreCase = true) -> PREFIX
+            name.contains(normalizedQuery, ignoreCase = true) -> SUBSTRING
             // 拼音完全一致：片名首字母序列长度与查询词一致且以它开头。
-            PinyinInitialsMatcher.matchesExact(name, q) -> PINYIN_EXACT
-            PinyinInitialsMatcher.matches(name, q) -> PINYIN
+            PinyinInitialsMatcher.matchesExact(name, normalizedQuery) -> PINYIN_EXACT
+            PinyinInitialsMatcher.matches(name, normalizedQuery) -> PINYIN
             else -> 0
         }
     }
@@ -120,6 +126,89 @@ object SearchRelevanceRanker {
                     .thenBy { it.first }
             )
             .map { it.second }
+    }
+
+    /**
+     * 搜索写回 UI 的合并入口：等价于 `rank(query, filterRelevant(query, results), recentWatchKeys,
+     * sourceHealthBonus)`，但每条结果只做一次标题归一化。
+     *
+     * 低端电视盒子上每回源都会触发一次全量重排，老链路会为每个条目算两遍 titleTier
+     * （过滤一遍、排序一遍），每遍都重新构造查询词与片名的归一化字符串；这里把档位一次
+     * 算出并复用，再用稳定计数排序（分数跨度小）替代 Triple + O(N log N) 比较。
+     * 全部不命中时沿用 [filterRelevant] 的保召回策略：原样保留所有结果。
+     */
+    fun filterAndRank(
+        query: String,
+        results: List<Movie>,
+        recentWatchKeys: Set<String> = emptySet(),
+        sourceHealthBonus: Map<String, Int> = emptyMap(),
+    ): List<Movie> {
+        if (results.size <= 1 || query.isBlank()) return results
+        val normalizedQuery = query.trim().removeWhitespace()
+        if (normalizedQuery.isEmpty()) return results
+
+        val size = results.size
+        val scores = IntArray(size)
+        val relevant = BooleanArray(size)
+        var anyRelevant = false
+        var minScore = Int.MAX_VALUE
+        var maxScore = Int.MIN_VALUE
+        for (i in results.indices) {
+            val movie = results[i]
+            val tier = titleTierWithNormalizedQuery(normalizedQuery, movie.name)
+            relevant[i] = tier > 0
+            if (tier > 0) anyRelevant = true
+            // 与 [score] 同口径：空片名直接 0 分，避免拼音/最近观看给它意外加权。
+            val score = if (movie.name.trim().isEmpty()) {
+                0
+            } else {
+                tier +
+                    (if (watchKey(movie) in recentWatchKeys) RECENCY_BONUS else 0) +
+                    (sourceHealthBonus[movie.apiLineId] ?: 0)
+            }
+            scores[i] = score
+            if (score < minScore) minScore = score
+            if (score > maxScore) maxScore = score
+        }
+
+        var keptCount = 0
+        val kept = IntArray(size)
+        for (i in results.indices) {
+            if (!anyRelevant || relevant[i]) kept[keptCount++] = i
+        }
+        if (keptCount == size && !needsReorder(kept, scores)) return results
+
+        // 分数档位有限（0~100 + 最近观看 10 + 健康度权重），用小跨度计数排序：
+        // 从后往前按「累计结束下标」落位，天然保持同分时的原始顺序（稳定排序）。
+        val span = maxScore - minScore + 1
+        if (span in 1..MAX_SCORE_BUCKETS) {
+            val counts = IntArray(span)
+            for (i in 0 until keptCount) counts[scores[kept[i]] - minScore]++
+            for (i in 1 until span) counts[i] += counts[i - 1]
+            val ordered = arrayOfNulls<Movie>(keptCount)
+            for (i in keptCount - 1 downTo 0) {
+                val index = kept[i]
+                ordered[--counts[scores[index] - minScore]] = results[index]
+            }
+            val output = ArrayList<Movie>(keptCount)
+            for (movie in ordered) output.add(movie!!)
+            return output
+        }
+        // 自定义健康度权重跨度异常大时回退到比较排序，仍保持分数降序 + 原下标升序。
+        return kept.take(keptCount)
+            .sortedWith { a, b ->
+                val byScore = scores[b].compareTo(scores[a])
+                if (byScore != 0) byScore else a.compareTo(b)
+            }
+            .map { results[it] }
+    }
+
+    /** 已按分数降序时直接复用原列表，省掉一次数组分配。 */
+    private fun needsReorder(kept: IntArray, scores: IntArray): Boolean {
+        for (i in 1 until kept.size) {
+            if (scores[kept[i]] > scores[kept[i - 1]]) return true
+        }
+        return false
     }
 
     /** 与 [WatchHistoryItem] 的键口径一致：`apiLineId` + `movieId`。 */

@@ -82,12 +82,12 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
-import coil.compose.AsyncImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.tvbox.app.ui.components.MediaCard
 import com.tvbox.app.ui.components.DoubanHotPosterCard
-import com.tvbox.app.ui.components.rememberTvImageLoader
+import com.tvbox.app.ui.components.PosterImage
+import com.tvbox.app.ui.components.PosterKind
 import com.tvbox.app.data.PinyinInitialsMatcher
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.Movie
@@ -249,15 +249,16 @@ fun SearchScreen(
                 .padding(padding),
         ) {
             val wideLayout = maxWidth >= 860.dp
-            RestoreGridFocus(
-                returnFocus,
-                grid,
+            // 焦点索引表只在结果列表/布局真正变化时重建：每次输入一个字符都会重组整页，
+            // 之前每轮都给上百条结果重新拼 key 字符串，低端盒子遥控输入会明显顿一下。
+            val focusItems = remember(state.searchResults, wideLayout) {
                 state.searchResults.mapIndexed { index, item ->
                     "${item.apiLineId}:${item.id}" to (
                         index + if (wideLayout) 0 else SEARCH_RESULT_LEADING_ITEMS
                         )
-                },
-            )
+                }
+            }
+            RestoreGridFocus(returnFocus, grid, focusItems)
             if (wideLayout) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     SearchControlPanel(
@@ -1044,6 +1045,7 @@ fun SearchKeyboard(
     onClear: () -> Unit,
 ) {
     val keys = remember { (('A'..'Z') + ('0'..'9')).map { it.toString() } }
+    val keyRows = remember(keys) { keys.chunked(6) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1060,7 +1062,7 @@ fun SearchKeyboard(
                 modifier = Modifier.weight(1f),
             )
         }
-        keys.chunked(6).forEach { rowKeys ->
+        keyRows.forEach { rowKeys ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1149,8 +1151,12 @@ private fun SearchResultsHeader(state: TvBoxUiState) {
             )
         }
         if (state.searchLoading && state.searchResults.isNotEmpty()) {
+            // 有结果时用确定进度条替代无限循环动画：低端盒子上 indeterminate 动画会
+            // 一直占用合成线程，且此时上方文字已给出「X/Y 个来源」进度，动画信息冗余。
+            val totalSources = state.searchTotalSources.coerceAtLeast(1)
+            val fraction = state.searchCompletedSources.coerceIn(0, totalSources).toFloat() / totalSources
             Spacer(modifier = Modifier.height(8.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
         }
         if (state.searchError != null && state.searchResults.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -1874,13 +1880,15 @@ private fun SearchResultCardMobile(
         badge = movie.remarks.takeIf { it.isNotBlank() },
         cover = {
             if (movie.posterUrl.isNotBlank() && !posterFailed) {
-                AsyncImage(
-                    model = movie.posterUrl,
+                // S5-28：搜索结果同样走全仓海报档位，避免焦点/尺寸抖动导致缓存 key 漂移、
+                // 同一张图按 View 原始尺寸反复解码（低端机滚动时最 noticeable 的卡顿源）。
+                PosterImage(
+                    url = movie.posterUrl,
+                    kind = PosterKind.CARD,
                     contentDescription = movie.name,
                     contentScale = ContentScale.Crop,
                     onError = { posterFailed = true },
                     modifier = Modifier.fillMaxSize(),
-                    imageLoader = rememberTvImageLoader(),
                 )
             } else {
                 Text(

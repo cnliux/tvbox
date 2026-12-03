@@ -78,6 +78,10 @@ fun buildSearchFlow(
         .distinct()
     var mergedResults: List<Movie> = emptyList()
     var mergedBySource: Map<String, List<Movie>> = emptyMap()
+    // 增量合并会话级复用去重集合：搜索过程中结果只增不减，不必每条回包重建几百个 key 字符串。
+    // 与 mergedResults / mergedBySource 一样只在 mergeMutex 内读写。
+    val mergedKeys = HashSet<String>()
+    val mergedKeysBySource = HashMap<String, MutableSet<String>>()
     var totalSources = 0
     var lastCompletedSources = 0
     val failedSources = AtomicInteger(0)
@@ -106,8 +110,12 @@ fun buildSearchFlow(
                             if (update.movies.isNotEmpty() && effectiveKeyword.get().isEmpty()) {
                                 effectiveKeyword.set(keyword)
                             }
-                            mergedResults = mergeMoviesBySourceAndId(mergedResults, update.movies)
-                            mergedBySource = mergeMoviesBySourceMap(mergedBySource, update.moviesBySource)
+                            mergedResults = mergeMoviesBySourceAndId(mergedResults, update.movies, mergedKeys)
+                            mergedBySource = mergeMoviesBySourceMap(
+                                mergedBySource,
+                                update.moviesBySource,
+                                mergedKeysBySource,
+                            )
                             SearchEmission(
                                 results = mergedResults,
                                 resultsBySource = mergedBySource,
@@ -153,11 +161,15 @@ fun buildSearchFlow(
 internal fun mergeMoviesBySourceMap(
     existing: Map<String, List<Movie>>,
     incoming: Map<String, List<Movie>>,
+    seenBySource: MutableMap<String, MutableSet<String>> = HashMap(),
 ): Map<String, List<Movie>> {
     if (incoming.isEmpty()) return existing
     val merged = existing.toMutableMap()
     incoming.forEach { (sourceId, movies) ->
-        merged[sourceId] = mergeMoviesBySourceAndId(merged[sourceId].orEmpty(), movies)
+        val seen = seenBySource.getOrPut(sourceId) {
+            merged[sourceId].orEmpty().mapTo(HashSet()) { movieIdentityKey(it) }
+        }
+        merged[sourceId] = mergeMoviesBySourceAndId(merged[sourceId].orEmpty(), movies, seen)
     }
     return merged
 }

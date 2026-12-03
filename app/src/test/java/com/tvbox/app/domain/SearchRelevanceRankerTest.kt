@@ -138,6 +138,33 @@ class SearchRelevanceRankerTest {
     }
 
     @Test
+    fun filterAndRankMatchesFilterThenRank() {
+        // 合并入口必须与旧的「先过滤、再排序」完全等价：档位、最近观看、
+        // 源健康加权、全不命中保召回、空白查询/单项直通都要保持。
+        val results = listOf(
+            movie("三体", 1, apiLineId = "slow"),
+            movie("庆余年", 2, apiLineId = "fast"),
+            movie("大宋之庆余年", 3, apiLineId = "slow"),
+            movie("少年庆余年", 4, apiLineId = "fast"),
+            movie("宝珠传奇", 5, apiLineId = "fast"),
+        )
+        val recent = setOf("slow:3", "fast:4")
+        val bonus = mapOf("fast" to 20, "slow" to 0)
+        for (query in listOf("庆余年", "bz", "不存在的片名", "  ")) {
+            val expected = SearchRelevanceRanker.rank(
+                query,
+                SearchRelevanceRanker.filterRelevant(query, results),
+                recent,
+                bonus,
+            )
+            val actual = SearchRelevanceRanker.filterAndRank(query, results, recent, bonus)
+            assertEquals("query=$query", idsOf(expected), idsOf(actual))
+        }
+        val single = listOf(results.first())
+        assertTrue(SearchRelevanceRanker.filterAndRank("三体", single) === single)
+    }
+
+    @Test
     fun whitespaceInTitleOrQueryStillMatches() {
         // 源标题/查询词带空格：归一化后仍按精确/前缀/子串命中。
         assertEquals(SearchRelevanceRanker.EXACT_TIER, SearchRelevanceRanker.titleTier("庆余年", "庆 余年"))

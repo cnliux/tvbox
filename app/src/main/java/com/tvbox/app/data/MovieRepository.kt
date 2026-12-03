@@ -624,14 +624,16 @@ class DefaultMovieRepository(
      * 精确等于 > 前缀匹配 > 包含匹配 > 不相关。
      * 分数用于「准确率优先」排序，让真正命中关键词的片子排在最前。
      */
-    private fun scoreNameRelevance(movieName: String, keyword: String): Int {
-        val name = normalizeSearchName(movieName)
-        val query = normalizeSearchName(keyword)
-        if (query.isEmpty()) return 0
+    private fun scoreNameRelevance(movieName: String, keyword: String): Int =
+        scoreNormalizedName(normalizeSearchName(movieName), normalizeSearchName(keyword))
+
+    /** [normalizedName] / [normalizedQuery] 必须已走 [normalizeTitle]，供合并热路径复用避免重复归一化。 */
+    private fun scoreNormalizedName(normalizedName: String, normalizedQuery: String): Int {
+        if (normalizedQuery.isEmpty()) return 0
         return when {
-            name == query -> 100
-            name.startsWith(query) -> 70
-            name.contains(query) -> 40
+            normalizedName == normalizedQuery -> 100
+            normalizedName.startsWith(normalizedQuery) -> 70
+            normalizedName.contains(normalizedQuery) -> 40
             else -> 0
         }
     }
@@ -723,8 +725,10 @@ class DefaultMovieRepository(
                 // v1.0.84：跨源去重只按归一化片名，不再拼年份。
                 // 同一部片在各源的年份字段一致性很差（「宝珠」有的源留空、有的写 2026），
                 // 拼上 year 会让同一部片出现 3~4 次，用户看到的就是「搜 bz 只有一堆宝珠」。
+                // 片名归一化结果同时用于去重 key 与相关度分：每部片只做一次 lowercase/filter，
+                // 关键词也已在上文归一化，避免每个回包都重复扫一遍全部片名。
                 val key = normalizeTitle(movie.name)
-                val relevance = scoreNameRelevance(movie.name, query)
+                val relevance = scoreNormalizedName(key, query)
                 val existing = bestByKey[key]
                 // 同相关度时按源优先级决胜：主来源固定排在备选来源之前。
                 // 不能依赖 moviesByLine 的迭代顺序（HashMap 无序），否则同名影片
@@ -743,16 +747,16 @@ class DefaultMovieRepository(
                 }
             }
         }
-        return bestByKey.values
+        // 去重时已把每部片的相关度记录在 bestScore：排序直接查表，
+        // 不再在 O(N log N) 次比较里反复 normalize 片名/关键词。
+        return bestByKey.entries
             .sortedWith(
-                compareByDescending<Movie> { relevanceOf(it, query) }
-                    .thenByDescending { healthScore(it.apiLineId) }
-                    .thenBy { priorityById[it.apiLineId] ?: Int.MAX_VALUE },
+                compareByDescending<Map.Entry<String, Movie>> { bestScore[it.key] ?: 0 }
+                    .thenByDescending { healthScore(it.value.apiLineId) }
+                    .thenBy { priorityById[it.value.apiLineId] ?: Int.MAX_VALUE },
             )
+            .map { it.value }
     }
-
-    /** 片名与关键词的相关度分，去重时已记录在 bestScore，排序时复算以保证一致。 */
-    private fun relevanceOf(movie: Movie, query: String): Int = scoreNameRelevance(movie.name, query)
 
     private companion object {
         const val MAX_PARALLEL_SOURCE_REQUESTS = 6
