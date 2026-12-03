@@ -179,16 +179,23 @@ object SearchRelevanceRanker {
         if (keptCount == size && !needsReorder(kept, scores)) return results
 
         // 分数档位有限（0~100 + 最近观看 10 + 健康度权重），用小跨度计数排序：
-        // 从后往前按「累计结束下标」落位，天然保持同分时的原始顺序（稳定排序）。
+        // counts 保存「该分数段的起始下标」，从高分桶往低分桶累加得到；
+        // 再按原顺序落位，同分时天然保持原始相对顺序（稳定排序，分数降序）。
         val span = maxScore - minScore + 1
         if (span in 1..MAX_SCORE_BUCKETS) {
             val counts = IntArray(span)
             for (i in 0 until keptCount) counts[scores[kept[i]] - minScore]++
-            for (i in 1 until span) counts[i] += counts[i - 1]
+            var nextOffset = 0
+            for (bucket in span - 1 downTo 0) {
+                val count = counts[bucket]
+                counts[bucket] = nextOffset
+                nextOffset += count
+            }
             val ordered = arrayOfNulls<Movie>(keptCount)
-            for (i in keptCount - 1 downTo 0) {
+            for (i in 0 until keptCount) {
                 val index = kept[i]
-                ordered[--counts[scores[index] - minScore]] = results[index]
+                val bucket = scores[index] - minScore
+                ordered[counts[bucket]++] = results[index]
             }
             val output = ArrayList<Movie>(keptCount)
             for (movie in ordered) output.add(movie!!)
