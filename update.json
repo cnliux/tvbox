@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.81/20081",
-  "versionCode": 20081,
-  "versionName": "1.0.81",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.81/juhe-video-v1.0.81.apk",
-  "apkSha256": "a0f65fcab68c4c7c6daf113b062c12798957a95aef86a94899a4c8419425dc29",
-  "apkSize": 27029808,
+   "createdBy": "1.0.82/20082",
+  "versionCode": 20082,
+  "versionName": "1.0.82",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.82/juhe-video-v1.0.82.apk",
+  "apkSha256": "169528935c6cc771324b8a4880a02df5d93b51aa09d70e2be27b29eae97c6c92",
+  "apkSize": 27046192,
   "force": false,
   "changelog": [],
-  "release_highlights": ["界面更统一：详情页剧集格、卡片、搜索页、投影视窗等处的颜色全部改用主题令牌，换肤/对比度调节时不再出现漏改的硬编码色；无功能行为变化。"],
+  "release_highlights": ["搜索 `bz` 能搜到「宝珠」了：联想词改从影视站点取，拼音首字母会先翻成真片名再去搜；", "搜索页更好找东西：没输入时给「近期搜索 + 热门搜索」，输入时给「相关搜索」，下方还有一排可直点开的热播；", "手机竖屏点播多了「−10s / +10s」两个按钮（在上一集/下一集之后），长按临时加速从 2 倍变 3 倍。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.81/juhe-video-v1.0.81.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.81/juhe-video-v1.0.81.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.82/juhe-video-v1.0.82.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.82/juhe-video-v1.0.82.apk"
   ]
 }
