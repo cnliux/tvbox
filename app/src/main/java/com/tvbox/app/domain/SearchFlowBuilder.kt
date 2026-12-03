@@ -1,6 +1,5 @@
 package com.tvbox.app.domain
 
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
@@ -54,7 +53,8 @@ fun searchErrorForEmission(emission: SearchEmission): String? {
  *
  * 职责（与旧 ViewModel.submitSearch 内联逻辑等价，但提升为纯 Flow）：
  * 1. 拼音首字母（如 xclf）先扩展为候选中文片名，多候选并行搜索以缩短总延迟；
- * 2. 主候选（可信度最高）一旦产出结果，忽略其余低可信候选的增量，避免稀释主结果；
+ * 2. 全部候选的结果都并入同一列表（v1.0.84 起不再「主候选命中就丢弃其他候选」）：
+ *    `bz` 的完全档「宝珠」与前缀档「宝珠传奇」都要能出现，排序交给相关度排序器；
  * 3. 增量结果按 (apiLineId, movieId) 去重合并后逐个发射；
  * 4. 来源失败（搜索流异常或主候选零回包）计入 failedSources，
  *    供 UI 区分「没有结果」与「全部失败」（PD-3）。
@@ -80,9 +80,6 @@ fun buildSearchFlow(
     var mergedBySource: Map<String, List<Movie>> = emptyMap()
     var totalSources = 0
     var lastCompletedSources = 0
-    // PE-9：主候选是否已产出结果。AtomicBoolean 显式保证跨协程可见性，
-    // 不再依赖 BooleanArray 元素写入恰好被其他线程看到。
-    val primaryFound = AtomicBoolean(false)
     val failedSources = AtomicInteger(0)
     // 实际产出结果的第一个关键词：拼音首字母被扩展时（bz → 宝珠）回显给 UI，
     // 让用户知道「搜的是宝珠，不是 bz 这个字符串」。多候选并发，用原子引用保证可见性。
@@ -97,11 +94,15 @@ fun buildSearchFlow(
                 try {
                     search(selectedApiLineId, 1, keyword).collect { update ->
                         updates++
-                        if (index > 0 && primaryFound.get()) return@collect
+                        // v1.0.84：不再「主候选一命中就丢弃其他候选」。
+                        // 拼音首字母（bz）的完全档通常只有「宝珠」一部，前缀档的
+                        // 「宝珠传奇 / 宝珠电视剧」才是用户想一起看到的同类片；
+                        // 丢掉低优先候选会让结果区只剩孤零零一部片。
+                        // 结果顺序由 ViewModel 的 SearchRelevanceRanker 收敛，
+                        // 精确命中仍排最前，不依赖回包时序。
                         val emission = mergeMutex.withLock {
                             totalSources = maxOf(totalSources, update.totalSources)
                             lastCompletedSources = maxOf(lastCompletedSources, update.completedSources)
-                            if (update.movies.isNotEmpty() && index == 0) primaryFound.set(true)
                             if (update.movies.isNotEmpty() && effectiveKeyword.get().isEmpty()) {
                                 effectiveKeyword.set(keyword)
                             }

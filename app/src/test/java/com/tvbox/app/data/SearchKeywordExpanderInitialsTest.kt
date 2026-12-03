@@ -51,16 +51,30 @@ class SearchKeywordExpanderInitialsTest {
     }
 
     @Test
-    fun `首字母完全相等时只取完全档`() {
-        // v1.0.82：分档后 `bz` 有「宝珠」这个完全命中，就不再顺带扇出「宝珠传奇」——
-        // 每个候选都会对全部视频源发一轮请求，多带两条只是徒增耗时与无关噪声。
+    fun `完全档排最前且带出同系列片`() {
+        // v1.0.84 回归：用户搜 bz 期望看到「宝珠」，也期望看到「宝珠传奇」这类同系列。
+        // 只取完全档会让结果区只剩孤零零一部片（用户反馈「只显示宝珠」）。
         val selected = selectInitialCandidates(
             candidates = listOf("宝珠传奇", "宝珠", "宝珠之驯夫记"),
             query = "bz",
             limit = 3,
         )
 
-        assertEquals(listOf("宝珠"), selected)
+        assertEquals(listOf("宝珠", "宝珠传奇", "宝珠之驯夫记"), selected)
+    }
+
+    @Test
+    fun `同首字母的无关片不挤掉同系列`() {
+        // 「不忠」首字母也是 bz，但它与「宝珠」毫无关系。
+        // 若按「完全档优先」，它会挤掉同系列的「宝珠代露娃」，
+        // 用户看到的仍然是「搜 bz 只有宝珠」。
+        val selected = selectInitialCandidates(
+            candidates = listOf("宝珠", "不忠", "宝珠代露娃", "兵自风中來"),
+            query = "bz",
+            limit = 3,
+        )
+
+        assertEquals(listOf("宝珠", "宝珠代露娃", "不忠"), selected)
     }
 
     @Test
@@ -75,15 +89,26 @@ class SearchKeywordExpanderInitialsTest {
     }
 
     @Test
-    fun `首字母候选按分档过滤无关词`() {
+    fun `分档顺序决定候选优先级`() {
         val candidates = listOf("宝珠", "宝珠电视剧", "b站", "壁纸", "宝珠传奇")
 
         val selected = selectInitialCandidates(candidates, "bz", limit = 6)
 
-        // 完全档：宝珠 / b站 / 壁纸 的首字母都恰好是 bz，这一档无法靠拼音区分；
-        // 但「宝珠传奇」(bzcq) 只算前缀档，「宝珠电视剧」(bzdss) 同理，都不会挤进来。
-        assertEquals(listOf("宝珠", "b站", "壁纸"), selected)
-        assertFalse("前缀档不应混入完全档", selected.contains("宝珠传奇"))
+        // 主片名「宝珠」→ 同系列（宝珠电视剧 / 宝珠传奇，字面以宝珠开头）
+        // → 其余完全档（b站 / 壁纸，首字母同为 bz 但无关）。
+        assertEquals(listOf("宝珠", "宝珠传奇", "宝珠电视剧", "b站", "壁纸"), selected)
+    }
+
+    @Test
+    fun `候选数量受 limit 约束`() {
+        // 每个候选都要对全部视频源各发一轮，limit 是防止扇出失控的硬上限。
+        val selected = selectInitialCandidates(
+            candidates = listOf("宝珠", "宝珠传奇", "宝珠电视剧", "宝珠之驯夫记"),
+            query = "bz",
+            limit = 3,
+        )
+        assertEquals(3, selected.size)
+        assertEquals("宝珠", selected.first())
     }
 
     @Test

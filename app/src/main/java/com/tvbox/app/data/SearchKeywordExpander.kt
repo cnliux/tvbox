@@ -68,10 +68,10 @@ class DefaultSearchKeywordExpander(
         }
         // 总预算兜底：联想只是让搜索更准，不能把「输入 bz 回车」拖成好几秒。
         val fetched = candidatesFor(normalized)
-        // 候选数直接决定搜索扇出（每个候选 × 全部视频源）。首字母查询只需最像的几条，
-        // 6 个候选会把一次搜索放大成 6 轮，低端盒子上明显变慢；上限 3 条即可覆盖
-        // 「宝珠 / 宝珠传奇 / 宝珠电视剧」这类同前缀片名。
-        selectInitialCandidates(fetched, normalized, limit.coerceAtMost(MAX_INITIAL_CANDIDATES))
+        // 候选数直接决定搜索扇出（每个候选 × 全部视频源）。首字母查询只需最像的几条：
+        // 上限 3 条正好覆盖「宝珠（完全档）+ 宝珠传奇 / 宝珠电视剧（前缀档）」，
+        // 再多就把一次点击放大成 6~8 轮，低端盒子上明显变慢。
+        selectInitialCandidates(fetched, normalized, MAX_INITIAL_CANDIDATES)
     }
 
     override suspend fun suggest(query: String, limit: Int): List<String> = withContext(Dispatchers.IO) {
@@ -128,8 +128,8 @@ class DefaultSearchKeywordExpander(
         const val CACHE_TTL_MS = 10L * 60L * 1000L
         /**
          * 首字母查询最多用几个候选词扇出。每个候选会对全部视频源各发一轮请求，
-         * 低端盒子上多一轮就多几百毫秒。3 条覆盖「宝珠 / 宝珠传奇 / 宝珠电视剧」，
-         * 备选只在主候选零结果时才有机会被采纳（见 buildSearchFlow 的主候选锁定）。
+         * 低端盒子上多一轮就多几百毫秒。3 条正好覆盖
+         * 「宝珠（完全档）+ 宝珠传奇 / 宝珠电视剧（前缀档）」，都能进入结果列表。
          */
         const val MAX_INITIAL_CANDIDATES = 3
         const val MOBILE_USER_AGENT =
@@ -138,31 +138,63 @@ class DefaultSearchKeywordExpander(
 }
 
 /**
- * 从多源候选里挑出「拼音首字母能拼出查询词」的片名并排序。
+ * 从多源候选里挑出「拼音首字母能拼出查询词」的片名，按可信度排好序返回。
  *
- * 按精确度分三档，只取命中的最高档，避免把歧义一起放大成多轮搜索：
- * 1. 完全档：首字母序列**等于**查询词（`bz` → 宝珠），最可信，单独命中时只用它；
- * 2. 前缀档：首字母以查询词开头（`bz` → 宝珠传奇），完全档为空时的主力；
- * 3. 包含档：首字母序列包含查询词（英文/数字前缀片名），前两档都空时兜底。
+ * 排序优先级（v1.0.84 起）：
+ * 1. 主片名：完全档第一名（`bz` → 宝珠），源优先级保证影视源候选在前；
+ * 2. 同系列：以主片名开头的候选（宝珠 → 宝珠代露娃 / 宝珠传奇）；
+ * 3. 其余完全档与前缀档（不忠 / 兵自风中來）——同首字母但通常不是用户想要的；
+ * 4. 包含档（英文/数字前缀片名），前几档凑不满时兜底。
  *
- * 为什么必须分档：`bz` 同时是「宝珠」「不忠」「北辙南辕」的首字母，
- * 全塞进候选会让一次点击变成 3 轮 × 全源请求，且把无关片混进结果区。
+ * 为什么把「同系列」提到第二位：`bz` 的完全档里混着「不忠」这种同首字母的无关片，
+ * 按「完全档优先」排会让它挤掉「宝珠代露娃」，用户看到的仍是「搜索 bz 只有宝珠」。
+ * 主片名的字面前缀是比拼音更可靠的同类线索。
+ *
+ * 为什么要 limit 上限：每个候选都会对全部视频源各发一轮请求，
+ * 上限由调用方控制（当前 3 条），避免一次点击放大成 6~8 轮。
  */
 internal fun selectInitialCandidates(
     candidates: List<String>,
     query: String,
     limit: Int,
 ): List<String> {
-    if (candidates.isEmpty()) return emptyList()
+    if (candidates.isEmpty() || limit <= 0) return emptyList()
     val normalized = query.trim().lowercase()
     if (normalized.isEmpty()) return candidates.take(limit)
     val initials = candidates.map { it to initialsOf(it) }
-    val exact = initials.filter { (_, seq) -> seq == normalized }.map { it.first }
-    if (exact.isNotEmpty()) return rankInitialCandidates(exact, normalized).take(limit)
-    val prefix = initials.filter { (_, seq) -> seq.startsWith(normalized) }.map { it.first }
-    if (prefix.isNotEmpty()) return rankInitialCandidates(prefix, normalized).take(limit)
-    val loose = initials.filter { (_, seq) -> seq.contains(normalized) }.map { it.first }
-    return rankInitialCandidates(loose, normalized).take(limit)
+    val exact = rankInitialCandidates(
+        initials.filter { (_, seq) -> seq == normalized }.map { it.first },
+        normalized,
+    )
+    val prefix = initials
+        .filter { (_, seq) -> seq.length > normalized.length && seq.startsWith(normalized) }
+        .map { it.first }
+    val loose = initials
+        .filter { (_, seq) -> seq.contains(normalized) && !seq.startsWith(normalized) }
+        .map { it.first }
+
+    // 主片名：完全档的第一名（源优先级已保证影视源的候选在前）。
+    val primary = exact.firstOrNull()
+    // 同系列：以主片名开头的候选（「宝珠」→「宝珠代露娃 / 宝珠传奇」）。
+    // `bz` 的完全档里常混进「不忠」这种同首字母但毫无关系的片，
+    // 把同系列排在它们之前，用户搜缩写时才看得到自己想要的「宝珠…」。
+    val family = if (primary == null) {
+        emptyList()
+    } else {
+        rankInitialCandidates(
+            candidates.filter { it != primary && it.startsWith(primary) },
+            normalized,
+        )
+    }
+    val others = exact.drop(1) + rankInitialCandidates(prefix, normalized) +
+        rankInitialCandidates(loose, normalized)
+
+    // 先去重再按优先级拼接：同一个片名可能既被影视源返回又被 360 返回。
+    val ordered = LinkedHashSet<String>()
+    primary?.let { ordered.add(it) }
+    family.forEach { ordered.add(it) }
+    others.forEach { ordered.add(it) }
+    return ordered.take(limit)
 }
 
 /**

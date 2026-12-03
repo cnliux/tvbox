@@ -82,40 +82,33 @@ class SearchFlowBuilderTest {
 
     /** 拼音首字母扩展出多个候选：主候选出结果后，低可信候选增量被忽略，不稀释主结果。 */
     @Test
-    fun buildSearchFlow_ignoresLowConfidenceCandidateAfterPrimaryFound() = runTest {
+    fun buildSearchFlow_keepsAllCandidatesSoRelatedTitlesAppear() = runTest {
+        // v1.0.84 回归：拼音首字母（如 bz）的完全档常常只有一部片，
+        // 前缀档的同系列片（宝珠传奇 / 宝珠电视剧）必须也能出现。
+        // 旧实现在主候选一命中后就丢掉其余候选，结果区只剩孤零零一部片。
         val search: suspend (String, Int, String) -> Flow<MultiSourceSearchUpdate> = { _, _, keyword ->
-            when (keyword) {
-                // 主候选（首个）先返回，包含主结果。
-                "西游记" -> flowOf(
-                    MultiSourceSearchUpdate(
-                        movies = listOf(movie("line1", 1, "西游记")),
-                        completedSources = 1,
-                        totalSources = 1,
-                        moviesBySource = mapOf("line1" to listOf(movie("line1", 1, "西游记"))),
-                    ),
-                )
-                // 低可信候选「戏说西游」后返回，应被忽略。
-                else -> flowOf(
-                    MultiSourceSearchUpdate(
-                        movies = listOf(movie("line1", 99, "戏说西游")),
-                        completedSources = 1,
-                        totalSources = 1,
-                        moviesBySource = mapOf("line1" to listOf(movie("line1", 99, "戏说西游"))),
-                    ),
-                )
-            }
+            flowOf(
+                MultiSourceSearchUpdate(
+                    movies = listOf(movie("line1", keyword.hashCode(), keyword)),
+                    completedSources = 1,
+                    totalSources = 1,
+                    moviesBySource = mapOf("line1" to listOf(movie("line1", keyword.hashCode(), keyword))),
+                ),
+            )
         }
         val emissions = buildSearchFlow(
-            query = "xyj",
+            query = "bz",
             selectedApiLineId = "line1",
-            expandInitials = { _, _ -> listOf("西游记", "戏说西游") },
+            expandInitials = { _, _ -> listOf("宝珠", "宝珠传奇", "宝珠电视剧") },
             suggestionCount = 5,
             search = search,
         ).toList()
 
         val final = emissions.last()
-        // 只保留主候选「西游记」，低可信候选「戏说西游」被忽略。
-        assertEquals(listOf("西游记"), final.results.map { it.name })
+        // 三个候选全部保留（排序由 ViewModel 的相关度排序器负责，不在这里断言顺序）。
+        assertEquals(setOf("宝珠", "宝珠传奇", "宝珠电视剧"), final.results.map { it.name }.toSet())
+        // 回显的搜索词是最先产出结果的候选。
+        assertEquals("宝珠", final.effectiveKeyword)
     }
 
     /**
