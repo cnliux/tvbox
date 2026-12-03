@@ -87,6 +87,11 @@ platform_live_go/flv_proxy_diag_test.go
 .ref/
 .trae/
 *.png
+# 应用资源必须入库：banner / 启动器图标是构建产物的一部分，
+# 全局忽略 *.png 会让 CI 检出后缺图（v1.0.88 桌面 LOGO 修复依赖这些横幅）。
+!app/src/main/res/drawable-*/app_banner.png
+!app/src/main/res/mipmap-*/*.png
+!app/src/main/res/drawable/*.png
 
 # 本地 UI 调参/预览页（如 mobile-history-preview.html），不入库
 mobile-history-preview.html
