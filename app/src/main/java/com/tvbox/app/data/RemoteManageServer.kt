@@ -251,8 +251,18 @@ class RemoteManageServer(
                         val message = runCatching { onSubmit(request) }
                             .getOrElse { "操作失败（${it.javaClass.simpleName}）" }
                             ?: "操作成功"
+                        // 视频源相关操作后带 #video 锚点回页，避免跳回顶部看不到展开的分类。
+                        val anchor = if (
+                            request.action.startsWith("source-") ||
+                            request.action.startsWith("category-") ||
+                            request.action.startsWith("video-")
+                        ) {
+                            "#video"
+                        } else {
+                            ""
+                        }
                         val location = "/?" +
-                            "message=" + URLEncoder.encode(message, StandardCharsets.UTF_8.name())
+                            "message=" + URLEncoder.encode(message, StandardCharsets.UTF_8.name()) + anchor
                         writeRedirect(socket, location)
                     }
                     else -> writeHtmlResponse(socket, "不支持的请求。", status = "405 Method Not Allowed")
@@ -342,57 +352,108 @@ class RemoteManageServer(
             <html lang="zh-CN">
             <head>
               <meta charset="utf-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>聚合视频 远程管理</title>
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+              <meta name="theme-color" content="#0b0f18" />
+              <title>聚合视频 · 远程管理</title>
               <style>
-                :root { --bg:#10141f; --card:#1a2130; --line:#2b3446; --ink:#f5f7fb; --dim:#8f9bb3; --accent:#28d0b0; --danger:#ffb4ab; }
-                * { box-sizing:border-box; }
-                body { margin:0; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); }
-                main { max-width:820px; margin:0 auto; padding:20px 16px 48px; }
-                header.top { margin-bottom:4px; }
-                h1 { font-size:22px; margin:0; }
-                .hint { color:var(--dim); font-size:13px; line-height:1.6; margin:6px 0 0; }
-                /* ── 标签页：视频源 / IPTV 分离，纯客户端切换，无网络依赖 ── */
-                nav.tabs { display:flex; gap:8px; margin:18px 0 14px; position:sticky; top:0; background:var(--bg); padding:8px 0; z-index:2; }
-                nav.tabs a { flex:1; text-align:center; text-decoration:none; color:var(--dim); font-weight:700; font-size:14px; padding:11px 0; border-radius:10px; background:#171d2a; border:1px solid var(--line); }
+                :root {
+                  --bg:#0b0f18; --panel:#141c2c; --panel2:#101725; --line:#26324a;
+                  --ink:#eef3fb; --dim:#8fa0bd; --faint:#5f6f8c;
+                  --accent:#2ee6bd; --accent2:#12b495; --accent-ink:#04241d;
+                  --danger:#ff9a94; --danger-bg:#3a1f24; --ok-bg:#12352c;
+                }
+                * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+                html { color-scheme:dark; }
+                body { margin:0; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+                  background:var(--bg); color:var(--ink); line-height:1.5; }
+                .glow { position:fixed; top:0; left:0; right:0; height:340px; pointer-events:none;
+                  background:radial-gradient(60% 100% at 18% 0%, rgba(46,230,189,.14), transparent 70%),
+                             radial-gradient(50% 90% at 85% 0%, rgba(77,168,255,.10), transparent 70%); }
+                main { position:relative; max-width:860px; margin:0 auto; padding:22px 16px 40px; }
+                header.top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+                .brand { display:flex; align-items:center; gap:12px; }
+                .logo { width:44px; height:44px; border-radius:13px; display:flex; align-items:center;
+                  justify-content:center; background:linear-gradient(135deg, var(--accent), #18b7ff);
+                  color:var(--accent-ink); font-size:16px; font-weight:900; }
+                h1 { font-size:20px; margin:0; letter-spacing:.5px; }
+                .brand-sub { margin:1px 0 0; font-size:12px; color:var(--dim); }
+                .refresh { text-decoration:none; color:var(--dim); border:1px solid var(--line);
+                  background:var(--panel2); padding:9px 15px; border-radius:999px; font-size:13px; font-weight:600; }
+                .refresh:active { color:var(--accent); border-color:var(--accent); }
+                .hint { color:var(--dim); font-size:13px; margin:14px 2px 0; }
+                .message { background:var(--ok-bg); border:1px solid #2f6b58; color:#9ff2d8;
+                  border-radius:13px; padding:11px 14px; margin-top:12px; font-size:14px; }
+                .message::before { content:"✓ "; font-weight:800; }
+                /* ── 标签栏：位于分区上方，点击切换分区，默认停留在视频源 ── */
+                nav.tabs { display:flex; gap:4px; padding:5px; margin-top:14px;
+                  background:var(--panel2); border:1px solid var(--line); border-radius:14px; }
+                nav.tabs a { flex:1; text-align:center; text-decoration:none; color:var(--dim);
+                  font-weight:700; font-size:14px; padding:11px 0; border-radius:12px;
+                  transition:color .15s, background .15s; }
                 nav.tabs a:hover { color:var(--ink); }
-                nav.tabs a.active { color:var(--accent); border-color:var(--accent); background:#13232a; }
-                section.panel { display:none; background:var(--card); border:1px solid #2f3a4f; border-radius:14px; padding:16px; margin-top:14px; }
-                section.panel.active { display:block; }
-                .panel > h2 { font-size:16px; margin:0 0 4px; display:flex; align-items:center; gap:8px; }
-                .panel > h2 .count { font-size:12px; color:var(--dim); font-weight:400; }
-                .panel > p.lead { color:var(--dim); font-size:13px; margin:4px 0 10px; line-height:1.5; }
-                .row { display:flex; align-items:center; gap:8px; padding:10px 0; border-top:1px solid var(--line); flex-wrap:wrap; }
+                nav.tabs a.active { color:var(--accent-ink); background:linear-gradient(135deg, var(--accent), var(--accent2)); }
+                section.panel { display:none; background:var(--panel); border:1px solid var(--line);
+                  border-radius:18px; padding:18px 16px; margin-top:14px; box-shadow:0 10px 30px rgba(3,8,18,.35); }
+                section.panel.active { display:block; animation:fade .18s ease; }
+                @keyframes fade { from { opacity:0; transform:translateY(4px); } to { opacity:1; } }
+                /* 视频源行下方就地展开的分类选择块 */
+                .cats { margin:2px 4px 14px; padding:12px 14px; background:var(--panel2);
+                  border:1px solid var(--line); border-radius:13px; }
+                .cats-title { color:var(--accent); font-size:13px; font-weight:700; margin:0 0 2px; }
+                .panel > h2 { font-size:16px; margin:0; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+                .panel > h2 .count { font-size:11px; color:var(--accent); background:rgba(46,230,189,.12);
+                  border:1px solid rgba(46,230,189,.35); border-radius:999px; padding:2px 9px; font-weight:600; }
+                .panel > p.lead { color:var(--dim); font-size:13px; margin:6px 0 12px; }
+                .row { display:flex; align-items:center; gap:8px; padding:11px 4px; border-top:1px solid var(--line); flex-wrap:wrap; }
                 .row:first-of-type { border-top:0; }
                 .grow { flex:1; min-width:0; }
                 .name { font-weight:700; word-break:break-all; }
                 .url { color:var(--dim); font-size:12px; word-break:break-all; margin-top:2px; }
-                .tag { color:#6ad6a8; font-size:11px; background:#1c3a33; border-radius:6px; padding:2px 7px; margin-right:4px; }
-                .tag.off { color:var(--danger); background:#3a1f22; }
-                input, textarea { box-sizing:border-box; border:1px solid #4a5568; border-radius:8px; padding:10px; font-size:14px; background:#171d2a; color:#fff; font-family:inherit; }
+                .tag { color:#6ad6a8; font-size:11px; background:#17392f; border:1px solid #2b5c4b;
+                  border-radius:999px; padding:1px 8px; margin:4px 4px 0 0; display:inline-block; }
+                .tag.off { color:var(--danger); background:var(--danger-bg); border-color:#5c2f34; }
+                .row form { display:inline-flex; margin-left:6px; }
+                input, textarea { border:1px solid #3a4a68; border-radius:11px; padding:11px 12px; font-size:14px;
+                  background:#0e1524; color:var(--ink); font-family:inherit; }
+                input:focus, textarea:focus { outline:none; border-color:var(--accent);
+                  box-shadow:0 0 0 3px rgba(46,230,189,.15); }
                 input.text, textarea.text { width:100%; }
-                textarea { margin-top:6px; resize:vertical; }
-                button { border:0; border-radius:8px; padding:9px 13px; font-size:13px; font-weight:700; color:#051b17; background:var(--accent); cursor:pointer; }
-                button.ghost { background:#2a3446; color:var(--ink); }
-                button.danger { background:#4a2a2f; color:var(--danger); }
-                .form-row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+                textarea { margin-top:8px; resize:vertical; }
+                button { border:0; border-radius:999px; padding:9px 15px; font-size:13px; font-weight:700;
+                  color:var(--accent-ink); background:linear-gradient(135deg, var(--accent), var(--accent2)); cursor:pointer; }
+                button:active { transform:scale(.97); }
+                button.ghost { background:#22304a; color:var(--ink); border:1px solid var(--line); }
+                button.danger { background:var(--danger-bg); color:var(--danger); border:1px solid #5c2f34; }
+                .form-row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center; }
                 .form-row input { flex:1; min-width:140px; }
-                .message { background:#1c3a33; border:1px solid #2f6b58; color:#8ff0cf; border-radius:10px; padding:10px 12px; margin-top:12px; font-size:14px; }
-                .empty { color:var(--dim); font-size:13px; }
-                .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
-                .chip { background:#2a3446; color:var(--ink); border-radius:999px; padding:8px 14px; font-weight:600; font-size:13px; border:0; }
-                .chip.blocked { background:#5a2a2a; color:var(--danger); text-decoration:line-through; }
+                .empty { color:var(--faint); font-size:13px; text-align:center; padding:16px 0;
+                  border:1px dashed var(--line); border-radius:12px; }
+                .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+                .chips form { display:inline-flex; }
+                .chip { background:#22304a; color:var(--ink); border-radius:999px; padding:9px 15px;
+                  font-weight:600; font-size:13px; border:1px solid var(--line); }
+                .chip.blocked { background:var(--danger-bg); color:var(--danger); text-decoration:line-through;
+                  border-color:#5c2f34; }
                 a { color:#6ad6a8; }
-                footer { color:#6f7b93; font-size:12px; margin-top:24px; text-align:center; }
-                .divider { height:1px; background:var(--line); margin:14px 0; }
+                footer { color:var(--faint); font-size:12px; margin-top:26px; text-align:center; }
+                .divider { height:1px; background:var(--line); margin:16px 0; }
+                .sub { color:var(--dim); font-size:13px; font-weight:700; margin:14px 2px 2px; }
               </style>
             </head>
             <body>
+              <div class="glow"></div>
               <main>
                 <header class="top">
-                  <h1>聚合视频 远程管理</h1>
+                  <div class="brand">
+                    <span class="logo">▶</span>
+                    <div>
+                      <h1>聚合视频</h1>
+                      <p class="brand-sub">局域网远程管理</p>
+                    </div>
+                  </div>
+                  <a class="refresh" href="/">刷新</a>
                 </header>
-                <p class="hint">同一局域网内访问，修改会立即同步到电视并保存。视频源与 IPTV 分区管理，互不影响。</p>
+                <p class="hint">与电视处于同一局域网即可使用，所有修改立即同步到电视并保存。视频源与 IPTV 分区管理，互不影响。</p>
                 ${message?.takeIf { it.isNotBlank() }?.let { "<div class=\"message\">${it.htmlEscape()}</div>" }.orEmpty()}
 
                 <nav class="tabs">
@@ -401,38 +462,7 @@ class RemoteManageServer(
                   <a href="#platform" data-tab="platform">平台站点</a>
                 </nav>
 
-                <!-- ═══════════ 视频源（点播 / MacCms 接口）— 独立分区 ═══════════ -->
-                <section class="panel active" id="video">
-                  <h2>视频源 <span class="count">${data.videoSources.size} 个 · 点播接口</span></h2>
-                  <p class="lead">点播影片的数据来源。可设首页、屏蔽/删除、测速排序，支持订阅地址导入。</p>
-                  ${if (data.videoSources.isEmpty()) {
-                      "<p class=\"empty\">暂无视频源，请在下方添加或导入订阅。</p>"
-                  } else {
-                      data.videoSources.joinToString("") { source ->
-                          itemRow(
-                              title = source.name,
-                              subtitle = source.url,
-                              tag = videoSourceTag(source),
-                              actions = videoSourceActions(source),
-                          )
-                      }
-                  }}
-                  <div class="form-row">
-                    ${toggleForm("source-test", "", "全部测速并排序")}
-                  </div>
-                  <div class="divider"></div>
-                  ${addForm("video-add", "接口名称", "MacCms 地址，例如 https://example.com/api.php/provide/vod", "添加接口")}
-                  <p class="url" style="margin-top:12px">通过订阅地址导入（支持 JSON 与 TVBox 格式）</p>
-                  <form method="post">
-                    <input type="hidden" name="action" value="source-import" />
-                    <input class="text" name="url" placeholder="https://example.com/config.json" autocomplete="off" />
-                    <textarea class="text" name="content" rows="3" placeholder="也可以直接粘贴配置内容"></textarea>
-                    <div class="form-row"><button>导入订阅</button></div>
-                  </form>
-                  ${categoryBlock(data)}
-                </section>
-
-                <!-- ═══════════ IPTV（直播源 / EPG 节目单）— 与视频源完全独立 ═══════════ -->
+                <!-- ═══════════ IPTV（直播源 / EPG 节目单）— 独立标签分区 ═══════════ -->
                 <section class="panel" id="iptv">
                   <h2>IPTV 直播源 <span class="count">${data.customLiveUrls.size} 个 · M3U / TXT</span></h2>
                   <p class="lead">电视直播频道来源，与点播视频源相互独立、互不影响。留空则使用内置频道。</p>
@@ -478,10 +508,45 @@ class RemoteManageServer(
                   }}
                 </section>
 
-                <footer>聚合视频 局域网远程管理</footer>
+                <!-- ═══════════ 视频源（点播 / MacCms 接口）— 订阅输入在上、接口列表在底部 ═══════════ -->
+                <section class="panel active" id="video">
+                  <h2>视频源 <span class="count">${data.videoSources.size} 个 · 点播接口</span></h2>
+                  <p class="lead">上方填写订阅地址或接口信息，下方管理已添加的视频源接口；
+                    点击某一源的“分类”即可在该源下方展开分类，点击分类进行屏蔽/恢复。</p>
+                  <p class="url">通过订阅地址导入（支持 JSON 与 TVBox 格式）</p>
+                  <form method="post">
+                    <input type="hidden" name="action" value="source-import" />
+                    <input class="text" name="url" placeholder="https://example.com/config.json" autocomplete="off" />
+                    <textarea class="text" name="content" rows="3" placeholder="也可以直接粘贴配置内容"></textarea>
+                    <div class="form-row"><button>导入订阅</button></div>
+                  </form>
+                  ${addForm("video-add", "接口名称", "MacCms 地址，例如 https://example.com/api.php/provide/vod", "添加接口")}
+                  <div class="form-row">
+                    ${toggleForm("source-test", "", "全部测速并排序")}
+                  </div>
+                  // 已屏蔽分类汇总放在接口列表（源1）上方，一眼可见当前屏蔽了哪些分类。
+                  ${blockedCategoryBlock(data)}
+                  <p class="sub">视频源接口（${data.videoSources.size} 个）</p>
+                  ${if (data.videoSources.isEmpty()) {
+                      "<p class=\"empty\">暂无视频源，请在上方填写订阅地址导入或添加接口。</p>"
+                  } else {
+                      data.videoSources.joinToString("") { source ->
+                          itemRow(
+                              title = source.name,
+                              subtitle = source.url,
+                              tag = videoSourceTag(source),
+                              actions = videoSourceActions(source, expanded = source.id == data.categorySourceId),
+                          ) +
+                              // 展开态：分类选择直接嵌在该源行下方。
+                              if (source.id == data.categorySourceId) categoryExpand(data) else ""
+                      }
+                  }}
+                </section>
+
+                <footer>聚合视频 · 仅局域网可达 · 电视端退出本页后服务停止</footer>
               </main>
               <script>
-                // 标签页切换：点击后只显示对应分区，其余隐藏（IPTV 与视频源完全分离）。
+                // 标签页切换：点击后只显示对应分区，默认视频源（订阅输入在上、接口列表在下）。
                 (function () {
                   var links = document.querySelectorAll('nav.tabs a[data-tab]');
                   var panels = document.querySelectorAll('section.panel');
@@ -496,9 +561,17 @@ class RemoteManageServer(
                       if (history.replaceState) history.replaceState(null, '', '#' + a.dataset.tab);
                     });
                   });
-                  // 带 hash 进入时定位到对应分区。
+                  // 带 hash 进入（含操作后重定向）时定位到对应分区。
                   var initial = (location.hash || '').replace('#', '');
                   if (initial && document.getElementById(initial)) show(initial);
+                  // 操作成功提示 4 秒后淡出，不长期挤占首屏。
+                  var msg = document.querySelector('.message');
+                  if (msg) {
+                    setTimeout(function () {
+                      msg.style.transition = 'opacity .8s';
+                      msg.style.opacity = '0';
+                    }, 4000);
+                  }
                 })();
               </script>
             </body>
@@ -515,11 +588,15 @@ class RemoteManageServer(
         return parts.joinToString(" · ")
     }
 
-    private fun videoSourceActions(source: RemoteManageVideoSource): String = buildString {
+    private fun videoSourceActions(source: RemoteManageVideoSource, expanded: Boolean): String = buildString {
         if (!source.blocked && !source.isHome) {
             append(hiddenForm("source-home", source.id, "设为首页"))
         }
-        append(hiddenForm("source-categories", source.id, "分类"))
+        if (expanded) {
+            append(hiddenForm("source-categories-hide", source.id, "收起分类"))
+        } else {
+            append(hiddenForm("source-categories", source.id, "分类"))
+        }
         append(
             hiddenForm(
                 if (source.blocked) "source-unblock" else "source-block",
@@ -576,23 +653,28 @@ class RemoteManageServer(
         """.trimIndent()
     }
 
-    private fun categoryBlock(data: RemoteManageSnapshot): String {
-        val heading = if (data.categorySourceId.isBlank()) {
-            "<p class=\"url\" style=\"margin-top:16px\">屏蔽分类</p>" +
-                "<p class=\"empty\">先点击上方视频源的“分类”按钮获取该源分类，再点分类按钮即可屏蔽/恢复。</p>"
+    /** 展开在某个视频源行下方的分类选择块：点击分类 chip 即屏蔽/恢复该分类。 */
+    private fun categoryExpand(data: RemoteManageSnapshot): String {
+        val chips = if (data.knownVideoCategories.isEmpty()) {
+            "<p class=\"empty\">该源没有返回分类。</p>"
         } else {
-            "<p class=\"url\" style=\"margin-top:16px\">“${data.categorySourceName.htmlEscape()}”的分类（点击屏蔽/恢复）</p>" +
-                if (data.knownVideoCategories.isEmpty()) {
-                    "<p class=\"empty\">该源没有返回分类。</p>"
-                } else {
-                    "<div class=\"chips\">" + data.knownVideoCategories.joinToString("") { category ->
-                        val blocked = category in data.blockedVideoCategories
-                        "<form method=\"post\"><input type=\"hidden\" name=\"action\" value=\"category-toggle\" />" +
-                            "<input type=\"hidden\" name=\"name\" value=\"${category.htmlEscape()}\" />" +
-                            "<button class=\"chip${if (blocked) " blocked" else ""}\">${category.htmlEscape()}</button></form>"
-                    } + "</div>"
-                }
+            "<div class=\"chips\">" + data.knownVideoCategories.joinToString("") { category ->
+                val blocked = category in data.blockedVideoCategories
+                "<form method=\"post\"><input type=\"hidden\" name=\"action\" value=\"category-toggle\" />" +
+                    "<input type=\"hidden\" name=\"name\" value=\"${category.htmlEscape()}\" />" +
+                    "<button class=\"chip${if (blocked) " blocked" else ""}\">${category.htmlEscape()}</button></form>"
+            } + "</div>"
         }
+        return """
+            <div class="cats">
+              <p class="cats-title">“${data.categorySourceName.htmlEscape()}”的分类（点击屏蔽/恢复）</p>
+              $chips
+            </div>
+        """.trimIndent()
+    }
+
+    /** 视频源分区底部的已屏蔽分类汇总：跨源可见，支持手动添加与恢复。 */
+    private fun blockedCategoryBlock(data: RemoteManageSnapshot): String {
         val blockedList = if (data.blockedVideoCategories.isEmpty()) {
             "<p class=\"empty\">尚未屏蔽任何分类。</p>"
         } else {
@@ -602,9 +684,9 @@ class RemoteManageServer(
                     "<button class=\"chip blocked\">${category.htmlEscape()} · 恢复</button></form>"
             } + "</div>"
         }
-        return heading +
-            "<p class=\"url\" style=\"margin-top:12px\">已屏蔽 ${data.blockedVideoCategories.size} 个分类" +
-            "（常驻 blocked_categories.json）：</p>" +
+        return "<div class=\"divider\"></div>" +
+            "<p class=\"sub\">已屏蔽 ${data.blockedVideoCategories.size} 个分类" +
+            "（点击恢复；常驻 blocked_categories.json）</p>" +
             blockedList +
             "<form method=\"post\"><input type=\"hidden\" name=\"action\" value=\"category-block\" />" +
             "<div class=\"form-row\"><input name=\"name\" placeholder=\"手动输入分类名，例如 伦理片\" required />" +

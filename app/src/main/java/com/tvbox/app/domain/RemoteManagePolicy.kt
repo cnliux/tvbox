@@ -7,7 +7,7 @@ package com.tvbox.app.domain
  * 手机通过电视端二维码/网址即可在局域网内访问，不再需要会话 token。
  */
 object RemoteManagePolicy {
-    const val PREFERRED_PORT = 9978
+    const val PREFERRED_PORT = 9527
     const val LAN_HOST = "0.0.0.0"
 
     /** PF-3：单条请求头部行的字符数上限（UTF-8 解码后计数），超限视为恶意洪泛。 */

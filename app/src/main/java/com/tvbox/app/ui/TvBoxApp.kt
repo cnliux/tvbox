@@ -2,7 +2,6 @@ package com.tvbox.app.ui
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import android.view.KeyEvent as AndroidKeyEvent
@@ -89,7 +88,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -107,8 +105,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -141,6 +137,7 @@ import com.tvbox.app.ui.components.RetryableError
 import com.tvbox.app.ui.components.SkeletonGrid
 import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.history.MobileHistoryScreen
+import com.tvbox.app.ui.settings.RemoteManagePage
 import com.tvbox.app.ui.settings.SettingsMobileScreen
 import com.tvbox.app.ui.settings.SettingsTvSplitScreen
 import com.tvbox.app.ui.settings.source.SOURCE_HEALTH_CARD_HOLD_MS
@@ -198,12 +195,12 @@ fun TvBoxApp(
             onInstallUpdate = onInstallUpdate,
             onSaveUpdateApk = onSaveUpdateApk,
         )
-        // 远程管理弹窗必须渲染在 TvBoxApp 根层：TV 首页的数字 0 快捷键会直接
+        // 远程管理全屏页必须渲染在 TvBoxApp 根层：TV 首页的数字 0 快捷键会直接
         // openRemoteManageDialog()（HomeScreen 的 shortcutMap），若只在设置页渲染，
         // 首页按 0 后无任何可见反馈、HTTP 服务却在后台静默启动，直到用户进入设置
-        // 页才看到弹窗（PD-6）。放在根层后任何页面按 0 都立即出现弹窗。
+        // 页才看到界面（PD-6）。放在根层后任何页面按 0 都立即出现全屏页。
         if (state.remoteManageDialogVisible) {
-            RemoteManageDialog(state = state, actions = actions)
+            RemoteManagePage(state = state, actions = actions, isMobile = isMobile)
         }
         UpdateDownloadCard(
             state = state,
@@ -1055,91 +1052,6 @@ private fun SettingsScreen(
 }
 
 @Composable
-public fun RemoteManageDialog(
-    state: TvBoxUiState,
-    actions: TvBoxViewModel,
-) {
-    val configUrl = state.remoteManageServerUrl
-    AlertDialog(
-        onDismissRequest = actions::closeRemoteManageDialog,
-        title = { Text("手机远程管理") },
-        text = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(22.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (configUrl == null) {
-                    Box(
-                        modifier = Modifier.size(220.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("正在启动远程管理服务...")
-                    }
-                } else {
-                    val qrBitmap = remember(configUrl) { createQrBitmap(configUrl, 320) }
-                    if (qrBitmap != null) {
-                        Image(
-                            bitmap = qrBitmap.asImageBitmap(),
-                            contentDescription = "远程管理二维码",
-                            modifier = Modifier.size(220.dp),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier.size(220.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("二维码生成失败，请用下方网址访问")
-                        }
-                    }
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "手机扫码，或同一局域网浏览器访问：",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = configUrl ?: "正在生成地址...",
-                        color = TvColors.Accent,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "可管理视频源与直播源、导入订阅、删除平台站点，并屏蔽视频分类。",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "页面里的修改会立即同步到电视。",
-                        color = TvColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (state.remoteManageMessage != null) {
-                        Text(
-                            text = state.remoteManageMessage,
-                            color = TvColors.Accent,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                    if (state.remoteManageServerError != null) {
-                        Text(
-                            text = state.remoteManageServerError,
-                            color = TvColors.Danger,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            SettingsActionButton(text = "完成", onClick = actions::closeRemoteManageDialog)
-        },
-    )
-}
-
-
-@Composable
 private fun SettingsActionButton(
     text: String,
     onClick: () -> Unit,
@@ -1898,26 +1810,6 @@ private fun Category.allChildrenLabel(): String {
     val baseName = name.removeSuffix("片")
     return "全部$baseName"
 }
-
-/**
- * 生成二维码；超长/非法 URL 时 QRCodeWriter.encode 会抛 WriterException，
- * 组合内抛异常会直接崩溃，这里降级为 null，由调用方展示空态。
- */
-private fun createQrBitmap(content: String, size: Int): Bitmap? = runCatching {
-    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
-    val pixels = IntArray(size * size)
-    for (y in 0 until size) {
-        for (x in 0 until size) {
-            pixels[y * size + x] = if (matrix[x, y]) {
-                android.graphics.Color.BLACK
-            } else {
-                android.graphics.Color.WHITE
-            }
-        }
-    }
-    Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
-}.getOrNull()
-
 
 // ===== Source Management Screens =====
 
@@ -2709,10 +2601,6 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                 }
             }
         }
-    }
-
-    if (state.remoteManageDialogVisible) {
-        RemoteManageDialog(state = state, actions = actions)
     }
 
     if (actionLineId != null) {

@@ -114,7 +114,6 @@ import com.tvbox.app.domain.keepOnly
 import com.tvbox.app.domain.learnKey
 import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
 import com.tvbox.app.ui.settings.remote.remoteBindingRows
-import com.tvbox.app.ui.RemoteManageDialog
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.components.ChoiceChips
@@ -142,9 +141,6 @@ fun SettingsMobileScreen(
     var confirmResetCategory by remember { mutableStateOf<MobileSettingCategory?>(null) }
     var selectedCategory by remember { mutableStateOf<MobileSettingCategory?>(null) }
 
-    if (state.remoteManageDialogVisible) {
-        RemoteManageDialog(state = state, actions = actions)
-    }
     if (confirmClearHistory) {
         DangerConfirmDialog(
             title = "清空历史记录",

@@ -1710,6 +1710,11 @@ class TvBoxViewModel(
                     }
                 }
             }
+            "source-categories-hide" -> {
+                remoteCategorySourceId = ""
+                remoteCategoryNames = emptyList()
+                "已收起分类列表。"
+            }
             "category-toggle" -> {
                 val name = request.name.trim()
                 if (name.isBlank()) {
