@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.91/20091",
-  "versionCode": 20091,
-  "versionName": "1.0.91",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.91/juhe-video-v1.0.91.apk",
-  "apkSha256": "bc7616d26280a98d11b84e3b17b527a2f4965cd6e2718237cf20f639d73f9197",
-  "apkSize": 27196461,
+   "createdBy": "1.0.92/20092",
+  "versionCode": 20092,
+  "versionName": "1.0.92",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.92/juhe-video-v1.0.92.apk",
+  "apkSha256": "8d7b56dbde1a87af958d6bc379b9979c660390409e7a9cdf34cdf3b2616b5a74",
+  "apkSize": 27212849,
   "force": false,
   "changelog": [],
-  "release_highlights": ["搜索页遥控打字、逐源回结果时更跟手，低端电视盒子上少一顿一顿。", "搜索结果的排序更稳，标题更准确、刚看过的片子会靠前。", "结果列表滚动时海报加载更稳，手机端长时间翻页内存占用更低。"],
+  "release_highlights": ["虎牙/斗鱼「一起看」在旧系统电视盒子上更稳：开局撞上证书校验失败的第三方线路时，不再反复重试撞墙。", "个别线路全抖动的房间不再高速重连刷屏，改为低频试探，线路恢复后自动回到正常节奏。", "健康房间播放完全不受影响，维持零重连连续播放。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.91/juhe-video-v1.0.91.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.91/juhe-video-v1.0.91.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.92/juhe-video-v1.0.92.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.92/juhe-video-v1.0.92.apk"
   ]
 }
