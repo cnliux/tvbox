@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.92/20092",
-  "versionCode": 20092,
-  "versionName": "1.0.92",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.92/juhe-video-v1.0.92.apk",
-  "apkSha256": "8d7b56dbde1a87af958d6bc379b9979c660390409e7a9cdf34cdf3b2616b5a74",
-  "apkSize": 27212849,
+   "createdBy": "1.0.93/20093",
+  "versionCode": 20093,
+  "versionName": "1.0.93",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.93/juhe-video-v1.0.93.apk",
+  "apkSha256": "9cd0606d9742371bafda7886e4e80e437936e5a35ac199611c78852209c8586f",
+  "apkSize": 27229233,
   "force": false,
   "changelog": [],
-  "release_highlights": ["虎牙/斗鱼「一起看」在旧系统电视盒子上更稳：开局撞上证书校验失败的第三方线路时，不再反复重试撞墙。", "个别线路全抖动的房间不再高速重连刷屏，改为低频试探，线路恢复后自动回到正常节奏。", "健康房间播放完全不受影响，维持零重连连续播放。"],
+  "release_highlights": ["直播换台明显更快：本次使用中被确认坏的线路直接跳过，不再每次换台都撞同一条死线。", "按上/下一台时出画面更快——稳定播放后已在后台悄悄预热了相邻频道的优选线路。", "老盒子开机进直播，节目单不再空着干等：先显示 24 小时内的缓存（带「~」标记），后台静默刷新。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.92/juhe-video-v1.0.92.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.92/juhe-video-v1.0.92.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.93/juhe-video-v1.0.93.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.93/juhe-video-v1.0.93.apk"
   ]
 }
