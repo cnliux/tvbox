@@ -1,7 +1,7 @@
 package com.tvbox.app.data
 
-import android.util.Log
 import com.tvbox.app.domain.EpgProgram
+import com.tvbox.app.util.TLog
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -59,7 +59,7 @@ class EpgDiskCache(
             GZIPOutputStream(FileOutputStream(File(dir, fileName(url.trim(), timezoneId.trim()))))
                 .use { it.write(json.toByteArray(Charsets.UTF_8)) }
             pruneOldFiles(dir)
-        }.onFailure { Log.w(TAG, "EPG 磁盘缓存写入失败（忽略）：${it.message}") }
+        }.onFailure { TLog.w(TAG) { "EPG 磁盘缓存写入失败（忽略）：${it.message}" } }
     }
 
     fun load(url: String, timezoneId: String): Snapshot? = runCatching {
@@ -80,7 +80,7 @@ class EpgDiskCache(
             fetchedAtMs = stored.fetchedAtMs,
             usedUrl = stored.url,
         )
-    }.onFailure { Log.w(TAG, "EPG 磁盘缓存读取失败，按无缓存处理：${it.message}") }.getOrNull()
+    }.onFailure { TLog.w(TAG) { "EPG 磁盘缓存读取失败，按无缓存处理：${it.message}" } }.getOrNull()
 
     private fun readCapped(input: InputStream): ByteArray {
         val out = ByteArrayOutputStream(64 * 1024)
