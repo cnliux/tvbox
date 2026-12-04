@@ -48,6 +48,9 @@ private fun normalizePlayableUrl(rawUrl: String): String {
 
 fun cleanHtml(input: String?): String {
     if (input.isNullOrBlank()) return ""
+    // 快路径：绝大多数片名/类型名不含标签、实体和空白字符，直接原样返回。
+    // 一页几百条影片 × 每条约 10 个字段都要过这里，跳过 8 连 replace/正则会明显降低解析耗时。
+    if (input.indexOf('<') < 0 && input.indexOf('&') < 0 && input.none { it.isWhitespace() }) return input
     return input
         .replace(htmlTagRegex, " ")
         .replace("&nbsp;", " ")

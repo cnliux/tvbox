@@ -416,7 +416,12 @@ internal fun rememberManagedExoPlayer(
         buildManagedExoPlayer(context, decoderStrategy, bufferTargetMs, audioOutputMode)
     }
     DisposableEffect(player) {
-        onDispose { safeReleasePlayer(player) }
+        // 睡眠定时器（定时关闭）统一挂接点：到时暂停所有在册播放器。
+        SleepTimer.attach(player)
+        onDispose {
+            SleepTimer.detach(player)
+            safeReleasePlayer(player)
+        }
     }
     return player
 }
@@ -433,7 +438,11 @@ internal fun rememberManagedExoPlayerOrNull(
     val context = LocalContext.current.applicationContext
     val player = remember(*keys) { factory(context) }
     DisposableEffect(player) {
-        onDispose { player?.let(::safeReleasePlayer) }
+        if (player != null) SleepTimer.attach(player)
+        onDispose {
+            if (player != null) SleepTimer.detach(player)
+            player?.let(::safeReleasePlayer)
+        }
     }
     return player
 }

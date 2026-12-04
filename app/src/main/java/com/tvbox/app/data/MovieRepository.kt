@@ -69,6 +69,9 @@ class DefaultMovieRepository(
     private val categoriesCache = TimedLruCache<List<Category>>(maxEntries = 24)
     private val moviesCache = TimedLruCache<PagedMovies>(maxEntries = 80)
     private val detailsCache = TimedLruCache<Movie?>(maxEntries = 60)
+
+    /** testSpeed 同线路在途请求表，见 override testSpeed 的合并逻辑。 */
+    private val speedInFlight = HashMap<String, CompletableDeferred<Long?>>()
     private val sourceHealth = SourceHealthTracker(nowMs)
 
     private val TAG = "MovieRepository"
@@ -104,6 +107,25 @@ class DefaultMovieRepository(
     }
 
     override suspend fun testSpeed(apiLineId: String): Long? {
+        // 在途合并：后台健康检查、详情页线路测速与手动全量测速可能对同一线路并发触发，
+        // 不合并会各打一轮完整探测（多镜像 × 超时），慢源时成倍放大网络与线程占用。
+        val owner = CompletableDeferred<Long?>()
+        val existing = synchronized(speedInFlight) { speedInFlight.putIfAbsent(apiLineId, owner) }
+        if (existing != null) return existing.await()
+        try {
+            val result = testSpeedInternal(apiLineId)
+            owner.complete(result)
+            return result
+        } catch (error: CancellationException) {
+            // 发起方被取消：等待方按「测速失败(null)」处理，不被连带取消；发起方自身继续传播取消。
+            owner.complete(null)
+            throw error
+        } finally {
+            synchronized(speedInFlight) { speedInFlight.remove(apiLineId, owner) }
+        }
+    }
+
+    private suspend fun testSpeedInternal(apiLineId: String): Long? {
         val line = apiLines.firstOrNull { it.id == apiLineId } ?: return null
         for (baseUrl in line.baseUrls) {
             val latencyMs = runCatching { testSpeedUrl(baseUrl) }
@@ -663,7 +685,9 @@ class DefaultMovieRepository(
     private suspend fun loadPrimaryDetail(apiLineId: String, id: Int, budgetMs: Long = 0L): Movie? {
         val line = requireLine(apiLineId)
         val key = "detail:${line.id}:$id"
-        detailsCache.get(key, nowMs())?.let { return it }
+        // 用 getEntry 区分「未命中」与「缓存的 null」：此前 get 返回 null 一律当未命中，
+        // 「查无此片」的负缓存形同虚设，重复点同一失效影片每次都全镜像重试。
+        detailsCache.getEntry(key, nowMs())?.let { return it.value }
         val detail = withFallback(line, budgetMs = budgetMs) { api ->
             api.getVod(action = "videolist", ids = id.toString())
                 .list
@@ -795,6 +819,18 @@ private class TimedLruCache<T>(
     fun get(key: String, nowMs: Long): T? {
         val entry = entries[key] ?: return null
         if (entry.expiresAtMs > nowMs) return entry.value
+        entries.remove(key)
+        return null
+    }
+
+    /**
+     * 返回完整条目而非裸值：detailsCache 的值类型是 Movie?，get() 的 null
+     * 无法区分「未命中」与「缓存了 null（查无此片）」，需要本方法才能让负缓存生效。
+     */
+    @Synchronized
+    fun getEntry(key: String, nowMs: Long): TimedCacheEntry<T>? {
+        val entry = entries[key] ?: return null
+        if (entry.expiresAtMs > nowMs) return entry
         entries.remove(key)
         return null
     }

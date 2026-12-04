@@ -50,6 +50,7 @@ internal object SettingsStorageKeys {
     const val OUTRO_SKIP_SECONDS = "outro_skip_seconds"
     const val HOME_CONTINUE_WATCHING = "home_continue_watching_enabled"
     const val SOURCE_SPEED_LATENCIES = "source_speed_latencies"
+    const val SOURCE_SPEED_LATENCY_TIMES = "source_speed_latency_times"
     const val THEME = "theme"
     const val FONT_SCALE = "font_scale"
     const val THEME_ACCENT = "theme_accent"
@@ -396,4 +397,16 @@ internal fun decodeLegacySpeedLatencies(
         .getOrNull()
         ?: return emptyMap()
     return decoded.entries.associate { entry -> entry.key to (entry.value.takeIf { it >= 0 }) }
+}
+
+/** 测速成功时间戳（lineId → 毫秒）：用于跨会话判断延迟结果是否仍在 TTL 内。 */
+internal fun decodeSpeedLatencyTimes(
+    raw: String?,
+    json: Json = legacySettingsJson,
+    onWarning: (String, Throwable) -> Unit = { _, _ -> },
+): Map<String, Long> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching { json.decodeFromString<Map<String, Long>>(raw) }
+        .onFailure { error -> onWarning("测速时间戳解码失败，已回退为空", error) }
+        .getOrDefault(emptyMap())
 }

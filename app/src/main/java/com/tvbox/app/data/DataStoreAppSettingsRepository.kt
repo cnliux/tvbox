@@ -294,6 +294,30 @@ internal class DataStoreAppSettingsRepository(
         }
     }
 
+    override suspend fun getSpeedLatencyTimes(): Map<String, Long> = withContext(Dispatchers.IO) {
+        // 时间戳是新增键：旧 SharedPreferences 里没有，未迁移或解码失败一律按「全部过期」处理。
+        runCatching {
+            decodeSpeedLatencyTimes(dataStore.data.first().rawSpeedLatencyTimes(), json) { message, error ->
+                TLog.w(TAG, error) { message }
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(emptyMap())
+    }
+
+    override suspend fun saveSpeedLatencyTimes(testedAtMs: Map<String, Long>) = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            if (ensureMigratedLocked() == null) {
+                TLog.w(TAG) { "设置存储尚未完成迁移，跳过本轮测速时间戳写入" }
+                return@withLock
+            }
+            dataStore.updateData { current ->
+                current.toMutablePreferences().apply {
+                    putSpeedLatencyTimes(testedAtMs)
+                }
+            }
+        }
+    }
+
     /**
      * 保证数据已迁移，返回可用于读取的偏好快照；返回 null 表示迁移未完成。
      * 调用方必须持有 [writeMutex]。

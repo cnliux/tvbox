@@ -601,6 +601,8 @@ class TvBoxViewModel(
     /** T2-16：各视频源的探活冷却状态（避免把活源自己探死）。 */
     private val probeCooldownStates = mutableMapOf<String, com.tvbox.app.domain.ProbeCooldown.State>()
     private var detailAutoTestedKey: String? = null
+    /** 各线路最近一次测速成功的时间戳（毫秒）：跨会话 TTL 内直接复用延迟，不再重复测速。 */
+    private val speedTestedAtMs = mutableMapOf<String, Long>()
     private var remoteManageServer: RemoteManageServer? = null
     /** 远程网页里最近一次“获取分类”的视频源与其分类列表。 */
     private var remoteCategorySourceId: String = ""
@@ -747,8 +749,15 @@ class TvBoxViewModel(
             val normalizedSettings = settings.copy(homeApiLineId = selectedApiLineId)
             val playbackHealth = runCatching { playbackHealthRepository.getSnapshot() }
                 .getOrDefault(PlaybackHealthSnapshot())
-            val speedLatencies = runCatching { appSettingsRepository.getSpeedLatencies() }
+            // 跨会话复用测速结果：只保留 TTL 内成功过的线路，过期线路清掉等下轮重测。
+            val persistedLatencies = runCatching { appSettingsRepository.getSpeedLatencies() }
                 .getOrDefault(emptyMap())
+            val persistedLatencyTimes = runCatching { appSettingsRepository.getSpeedLatencyTimes() }
+                .getOrDefault(emptyMap())
+            val restoreNowMs = System.currentTimeMillis()
+            speedTestedAtMs.clear()
+            speedTestedAtMs.putAll(persistedLatencyTimes.filterValues { restoreNowMs - it < SPEED_LATENCY_TTL_MS })
+            val speedLatencies = persistedLatencies.filterKeys { it in speedTestedAtMs }
             _state.update {
                 it.copy(
                     apiLines = availableApiLines,
@@ -3863,6 +3872,8 @@ class TvBoxViewModel(
         const val HUYA_DOWNGRADE_STREAK = 3
         /** 两次降档最小间隔。 */
         const val HUYA_DOWNGRADE_COOLDOWN_MS = 90_000L
+        /** 测速延迟结果的跨会话复用有效期：30 分钟。 */
+        const val SPEED_LATENCY_TTL_MS = 30 * 60_000L
     }
 
     /**
@@ -4254,6 +4265,7 @@ class TvBoxViewModel(
             val latency = runCatching { repository.testSpeed(apiLineId) }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
+            recordSpeedResult(apiLineId, latency)
             _state.update { state ->
                 state.copy(source = state.source.copy(latencies = state.source.latencies + (apiLineId to latency)))
             }
@@ -4290,6 +4302,7 @@ class TvBoxViewModel(
             }
             // 单条完成即在锁内发布「延迟 + 进度」的原子合并，回调骨架见 measureSourceLatencies。
             measureSourceLatencies(srcLines.map { it.id }, test = { repository.testSpeed(it) }) { lineId, latency, completed, _ ->
+                recordSpeedResult(lineId, latency)
                 _state.update {
                     it.copy(
                         source = it.source.copy(
@@ -4407,6 +4420,7 @@ class TvBoxViewModel(
                 }
             }
         }
+        results.forEach { (lineId, latency) -> recordSpeedResult(lineId, latency) }
         _state.update {
             it.copy(source = it.source.copy(latencies = it.source.latencies + results))
         }
@@ -4445,6 +4459,26 @@ class TvBoxViewModel(
             .filter { it.isNotBlank() }
             .distinct()
         if (lineIds.isEmpty()) return
+        // 跨会话/跨进入复用：TTL 内已成功测速的线路直接沿用旧延迟，只重测过期或未测的线路。
+        val nowMs = System.currentTimeMillis()
+        val staleIds = lineIds.filter { id ->
+            val testedAt = speedTestedAtMs[id]
+            testedAt == null || nowMs - testedAt >= SPEED_LATENCY_TTL_MS ||
+                current.source.latencies[id] == null
+        }
+        if (staleIds.isEmpty()) {
+            _state.update {
+                it.copy(
+                    source = it.source.copy(
+                        detailTesting = false,
+                        detailTestCompleted = 0,
+                        detailTestTotal = 0,
+                        detailMessage = "线路延迟仍在有效期内，已直接按延迟排序。",
+                    ),
+                )
+            }
+            return
+        }
         detailSourceTestJob?.cancel()
         detailSourceTestJob = viewModelScope.launch {
             _state.update {
@@ -4452,12 +4486,13 @@ class TvBoxViewModel(
                     source = it.source.copy(
                         detailTesting = true,
                         detailTestCompleted = 0,
-                        detailTestTotal = lineIds.size,
+                        detailTestTotal = staleIds.size,
                         detailMessage = null,
                     ),
                 )
             }
-            measureSourceLatencies(lineIds, test = { repository.testSpeed(it) }) { lineId, latency, completed, _ ->
+            measureSourceLatencies(staleIds, test = { repository.testSpeed(it) }) { lineId, latency, completed, _ ->
+                recordSpeedResult(lineId, latency)
                 _state.update {
                     it.copy(
                         source = it.source.copy(
@@ -4474,7 +4509,7 @@ class TvBoxViewModel(
                 it.copy(
                     source = it.source.copy(
                         detailTesting = false,
-                        detailMessage = "线路测速完成：成功 $okCount/${lineIds.size}，已按延迟排序。",
+                        detailMessage = "线路测速完成：成功 $okCount/${lineIds.size}（复用 ${lineIds.size - staleIds.size} 条），已按延迟排序。",
                     ),
                 )
             }
@@ -5069,7 +5104,19 @@ class TvBoxViewModel(
 
     private fun persistSourceLatencies() {
         viewModelScope.launch {
-            appSettingsRepository.saveSpeedLatencies(_state.value.source.latencies)
+            val latencies = _state.value.source.latencies
+            appSettingsRepository.saveSpeedLatencies(latencies)
+            // 时间戳只随仍存在的线路落盘，避免删除线路后残留。
+            appSettingsRepository.saveSpeedLatencyTimes(speedTestedAtMs.filterKeys { it in latencies })
+        }
+    }
+
+    /** 记录一条测速结果：成功写入时间戳（TTL 内可复用），失败清除时间戳促使下轮重测。 */
+    private fun recordSpeedResult(lineId: String, latency: Long?) {
+        if (latency != null) {
+            speedTestedAtMs[lineId] = System.currentTimeMillis()
+        } else {
+            speedTestedAtMs.remove(lineId)
         }
     }
 

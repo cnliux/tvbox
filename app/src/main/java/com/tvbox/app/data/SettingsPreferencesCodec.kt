@@ -58,6 +58,17 @@ internal fun MutablePreferences.putSpeedLatencies(
 internal fun Preferences.rawSpeedLatencies(): String? =
     this[stringPreferencesKey(SettingsStorageKeys.SOURCE_SPEED_LATENCIES)]
 
+/** 测速成功时间戳与延迟分开存：旧版本读不到该键只影响 TTL 复用，不影响延迟本身。 */
+internal fun MutablePreferences.putSpeedLatencyTimes(
+    testedAtMs: Map<String, Long>,
+    json: Json = legacySettingsJson,
+) {
+    putString(SettingsStorageKeys.SOURCE_SPEED_LATENCY_TIMES, json.encodeToString(testedAtMs))
+}
+
+internal fun Preferences.rawSpeedLatencyTimes(): String? =
+    this[stringPreferencesKey(SettingsStorageKeys.SOURCE_SPEED_LATENCY_TIMES)]
+
 /** 把一份完整设置写入目标偏好容器；[SettingsStorageKeys.SOURCE_SPEED_LATENCIES] 由测速接口单独维护。 */
 internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json = legacySettingsJson) {
     putString(SettingsStorageKeys.HOME_API_LINE_ID, settings.homeApiLineId)

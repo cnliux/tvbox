@@ -4,6 +4,7 @@ import com.tvbox.app.data.network.HttpClients
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.data.network.executeCancellable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -61,6 +62,9 @@ class DefaultSearchKeywordExpander(
 
     private class CacheEntry(val words: List<String>, val fetchedAtMs: Long)
 
+    /** 同词进行中的拉取：缓存尚未写入时并发调用只打一轮网络，其余等待共享结果。 */
+    private val inFlight = HashMap<String, CompletableDeferred<List<String>>>()
+
     override suspend fun expandInitials(query: String, limit: Int): List<String> = withContext(Dispatchers.IO) {
         val normalized = query.trim()
         if (!isPinyinInitialQuery(normalized)) {
@@ -88,11 +92,26 @@ class DefaultSearchKeywordExpander(
                 if (now - entry.fetchedAtMs <= CACHE_TTL_MS) return entry.words
             }
         }
-        val fetched = withTimeoutOrNull(TOTAL_TIMEOUT_MS) { fetchAll(normalized) }.orEmpty()
-        if (fetched.isNotEmpty()) {
-            synchronized(rawCache) { rawCache[normalized] = CacheEntry(fetched, now) }
+        // 合并重复在途请求：联想（450ms 防抖）与搜索管线的拼音扩展（280ms 防抖）几乎同时
+        // 打同一个词，缓存尚未写入，不合并就会各发一轮三源请求。
+        val owner = CompletableDeferred<List<String>>()
+        val existing = synchronized(inFlight) { inFlight.putIfAbsent(normalized, owner) }
+        if (existing != null) return existing.await()
+        try {
+            val fetched = withTimeoutOrNull(TOTAL_TIMEOUT_MS) { fetchAll(normalized) }.orEmpty()
+            if (fetched.isNotEmpty()) {
+                synchronized(rawCache) { rawCache[normalized] = CacheEntry(fetched, now) }
+            }
+            owner.complete(fetched)
+            return fetched
+        } catch (error: Throwable) {
+            // 发起方被取消时，等待方拿到空候选自行兜底，不被连带取消。
+            owner.complete(emptyList())
+            if (error is CancellationException) throw error
+            return emptyList()
+        } finally {
+            synchronized(inFlight) { inFlight.remove(normalized, owner) }
         }
-        return fetched
     }
 
     /** 并行请求全部联想源；单源失败/超时只丢该源，不影响其它源。 */

@@ -114,6 +114,7 @@ import com.tvbox.app.domain.keepOnly
 import com.tvbox.app.domain.learnKey
 import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
 import com.tvbox.app.ui.settings.remote.remoteBindingRows
+import com.tvbox.app.ui.SleepTimer
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.components.ChoiceChips
@@ -781,6 +782,27 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
                 Switch(
                     checked = state.appSettings.autoNextEpisodeEnabled,
                     onCheckedChange = actions::updateAutoNextEpisodeEnabled,
+                )
+            },
+        )
+        SettingsGroupDivider()
+        // 睡眠定时器：到时暂停当前播放（会话级，不持久化，重启后恢复默认关闭）
+        SettingsRow(
+            icon = Icons.Default.PlayArrow,
+            title = "定时关闭",
+            subtitle = if (SleepTimer.isActive) {
+                val left = SleepTimer.remainingMs
+                "剩余 ${left / 60_000} 分 ${left % 60_000 / 1_000} 秒后自动暂停播放"
+            } else {
+                "看剧入睡到点自动暂停播放，重启应用后恢复关闭"
+            },
+            stackedTrailing = true,
+            trailing = {
+                ChoiceChips(
+                    options = SleepTimer.Options,
+                    selected = SleepTimer.activeMinutes,
+                    label = { if (it == 0) "关闭" else "${it}分" },
+                    onSelect = SleepTimer::start,
                 )
             },
         )

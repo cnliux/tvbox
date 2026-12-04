@@ -1244,12 +1244,10 @@ private fun PlatformLivePlayerScreen(
         }
     }
     // 用 rememberSaveable：手机横屏/切后台引起的重组不应把用户关掉的弹幕又打开。
-    // S5-29：ANR 保守降级模式下初值按 AnrConservativePolicy 关闭弹幕（只影响新进入的直播间；
-    // 已保存的用户操作状态不强制改写，避免与用户手动开关打架）。
+    // 平台直播弹幕默认关闭（ANR 保守模式同样关闭，见 AnrConservativePolicy）：
+    // 用户可在播放页手动开启；已保存的用户开关状态不强制改写。
     var danmakuEnabled by rememberSaveable(room.id) {
-        mutableStateOf(com.tvbox.app.domain.AnrConservativePolicy.danmakuEnabled(
-            com.tvbox.app.crash.AnrWatchdog.isConservativeMode,
-        ))
+        mutableStateOf(false)
     }
     // 弹幕开关联动连接生命周期（PC-3）：danmakuEnabled 只控制 overlay 渲染，连接本身
     // 必须跟随开关——关 = close()（停 WebSocket/心跳/重连，弱盒不再白养长连接），
