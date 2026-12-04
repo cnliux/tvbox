@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.93/20093",
-  "versionCode": 20093,
-  "versionName": "1.0.93",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.93/juhe-video-v1.0.93.apk",
-  "apkSha256": "9cd0606d9742371bafda7886e4e80e437936e5a35ac199611c78852209c8586f",
-  "apkSize": 27229233,
+   "createdBy": "1.0.94/20094",
+  "versionCode": 20094,
+  "versionName": "1.0.94",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.94/juhe-video-v1.0.94.apk",
+  "apkSha256": "8d3419e02d8f1e0571edba180ba4218b4eeb8d7ac09579c49b448b7e5677679e",
+  "apkSize": 27229229,
   "force": false,
   "changelog": [],
-  "release_highlights": ["直播换台明显更快：本次使用中被确认坏的线路直接跳过，不再每次换台都撞同一条死线。", "按上/下一台时出画面更快——稳定播放后已在后台悄悄预热了相邻频道的优选线路。", "老盒子开机进直播，节目单不再空着干等：先显示 24 小时内的缓存（带「~」标记），后台静默刷新。"],
+  "release_highlights": ["电视端远程管理不再是个小弹窗，而是整屏页面：左边二维码、右边地址与功能说明，手机扫码即用；手机端也有对应的竖屏页面。", "手机网页管理页全新改版：视频源 / IPTV 直播 / 平台站点三个标签分区，打开默认停在视频源，互不干扰。", "视频源页更好用了：上方填订阅地址/订阅内容，下方是接口列表；已屏蔽的分类在列表上方一目了然，点分类即可屏蔽/恢复。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.93/juhe-video-v1.0.93.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.93/juhe-video-v1.0.93.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.94/juhe-video-v1.0.94.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.94/juhe-video-v1.0.94.apk"
   ]
 }
