@@ -29,6 +29,9 @@ interface EpgRepository {
         userAgent: String = "",
         timezoneId: String = "",
     ): Map<String, List<EpgProgram>>
+
+    /** 磁盘缓存快照：冷启动预渲染用；无缓存/超龄/地址或时区不匹配返回 null。 */
+    suspend fun peekDisk(epgUrl: String, timezoneId: String): EpgDiskCache.Snapshot? = null
 }
 
 /**
@@ -37,8 +40,12 @@ interface EpgRepository {
  * 缓存 key = url，TTL 30 分钟；Mutex 让并发同 URL 的请求只发一次，
  * 第二个进入临界区的调用直接命中缓存。缓存条目有数量上限并会清理过期项，
  * 避免长期使用后多份大节目单常驻内存。
+ *
+ * [disk] 非空时，网络拉取成功后把解析产物写磁盘缓存（供冷启动预渲染）；
+ * 拉取主流程本身不读磁盘——磁盘数据由调用方经 [peekDisk] 先行填充 UI，
+ * 时间戳原样保留，让 stale-while-revalidate 语义照常生效。
  */
-class RemoteEpgRepository : EpgRepository {
+class RemoteEpgRepository(private val disk: EpgDiskCache? = null) : EpgRepository {
     private val mutex = Mutex()
     private val cache = mutableMapOf<String, CachedEpg>()
 
@@ -91,9 +98,19 @@ class RemoteEpgRepository : EpgRepository {
                         cache.entries.minByOrNull { it.value.fetchedAtMs }?.key?.let { cache.remove(it) }
                     }
                     cache[cacheKey] = CachedEpg(parsed, now)
+                    disk?.save(normalized, tzKey, parsed, now)
                 }
                 parsed
             }
+        }
+    }
+
+    override suspend fun peekDisk(epgUrl: String, timezoneId: String): EpgDiskCache.Snapshot? {
+        val disk = disk ?: return null
+        val normalized = epgUrl.trim()
+        if (normalized.isBlank()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching { disk.load(normalized, timezoneId.trim()) }.getOrNull()
         }
     }
 

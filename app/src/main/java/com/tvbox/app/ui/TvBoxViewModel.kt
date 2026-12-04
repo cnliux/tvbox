@@ -437,7 +437,7 @@ class TvBoxViewModel(
     /** 搜索记录存储：懒创建，JVM 单测不依赖 Android Context。 */
     private val searchHistoryStore: com.tvbox.app.data.SearchHistoryStore? = null,
     private val liveLinePrefs: LiveLinePreference? = null,
-    private val epgRepository: EpgRepository = RemoteEpgRepository(),
+    private val epgRepository: EpgRepository = RemoteEpgRepository(com.tvbox.app.data.EpgDiskCache(dirProvider = { appContext.cacheDir })),
     /** 电视直播频道收藏仓库；null 时收藏退化为仅内存 Set（如未注入的单测环境）。 */
     private val liveFavoritesRepository: LiveFavoritesRepository? = null,
     /** 直播线路按域名的成功/失败评分；用于同类源较多时优先选"最近确实能播"的域名。 */
@@ -562,6 +562,11 @@ class TvBoxViewModel(
     private var lastScoredDomain: String? = null
     // 线路级起播质量：本次选线/重连的发起时刻，用于估算起播耗时；null 表示尚未开始计时。
     private var liveLineStartAtMs: Long? = null
+    // 电视直播：会话级坏线路隔离（仅内存、不落盘），连续失败达阈值的线路本次应用内跳过；起播成功即解除。
+    private val liveLineQuarantine = com.tvbox.app.domain.LiveLineQuarantine()
+    // 电视直播：换台预连接 / EPG 磁盘预渲染的任务句柄，重入时取消旧任务实现去抖。
+    private var livePrewarmJob: Job? = null
+    private var epgPreseedJob: Job? = null
     // 切换订阅后要恢复的分类名（新订阅没有该分类时回"全部"）。
     private var pendingLiveGroupRestore: String? = null
     private val platformLiveFavoritesMutex = Mutex()
@@ -3086,7 +3091,11 @@ class TvBoxViewModel(
         autoSwitchThrottle = (autoSwitchGate as AutoSwitchGate.Allow).nextState
         // 域名评分：本次失败先记到当前线路的域名上，下次进台排序时会被压低。
         recordLiveLineFailure(state)
-        val nextIndex = state.live.lineIndex + 1
+        // 会话隔离：换线时跳过已连续失败到阈值的线路，避免每轮容错都撞同一条死线；
+        // 全部线路被隔离时返回 -1，落入下方「线路用尽」既有分支。
+        val nextIndex = liveLineQuarantine.nextUsableIndex(
+            "${channel.groupName}#${channel.name}", state.live.lineIndex, lines.size,
+        )
         TLog.w(VM_LIVE_LOG_TAG) { "【自动容错】reason=$reason channel=${channel.name}, currentLine=${state.live.lineIndex}, nextLine=$nextIndex, totalLines=${lines.size}" }
         if (nextIndex !in lines.indices) {
             // 所有线路均已尝试过，停止循环并提示用户。
@@ -3175,6 +3184,37 @@ class TvBoxViewModel(
         if (channel != null && startedAt != null && url != null) {
             val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
             liveLineQualityRecords?.record(lineQualityKey("${channel.groupName}#${channel.name}", lineIndex), elapsed, true)
+        }
+        // 起播成功即证明该线路当前是活的：清零会话隔离计数，并预热相邻频道。
+        if (channel != null) {
+            liveLineQuarantine.recordSuccess("${channel.groupName}#${channel.name}", lineIndex)
+        }
+        prewarmAdjacentLiveChannels()
+    }
+
+    /**
+     * 换台预连接：当前频道画面就绪后，对相邻频道（下/上一台）的首选线路各做一次
+     * HEAD/Range 测速探测，预热 DNS、OkHttp 连接池与 CDN 边缘节点，缩短真实换台首帧。
+     * 只发探测请求不取流；CRITICAL 内存档跳过，低端盒子不为预热让解码器分心；
+     * 连续换台时取消旧任务，同一时刻最多一轮探测。
+     */
+    private fun prewarmAdjacentLiveChannels() {
+        if (currentMemoryTier() == com.tvbox.app.domain.MemoryGovernor.Tier.CRITICAL) return
+        val snapshot = _state.value
+        if (snapshot.screen != TvScreen.Live) return
+        val targets = listOfNotNull(
+            snapshot.live.channels.getOrNull(snapshot.live.channelIndex + 1),
+            snapshot.live.channels.getOrNull(snapshot.live.channelIndex - 1),
+        )
+        if (targets.isEmpty()) return
+        livePrewarmJob?.cancel()
+        livePrewarmJob = viewModelScope.launch(Dispatchers.IO) {
+            targets.forEach { channel ->
+                ensureActive()
+                val line = channel.lines.getOrNull(_state.value.rememberedLineIndexOf(channel))
+                    ?: return@forEach
+                runCatching { measureLiveLineLatencyMs(line.url, line.headers) }
+            }
         }
     }
 
@@ -5442,6 +5482,15 @@ class TvBoxViewModel(
      * 3. 都没有记录时回第 1 条，保持源内原顺序。
      */
     private fun TvBoxUiState.rememberedLineIndexOf(channel: com.tvbox.app.domain.LiveChannel): Int {
+        val preferred = rememberedLineCandidateOf(channel)
+        // 会话隔离：首选线路若已连续失败到阈值，进台改取首个未隔离线路；
+        // 全部被隔离时保持原择优结果，绝不因隔离造成彻底无源。
+        return liveLineQuarantine.usablePreferredIndex(
+            "${channel.groupName}#${channel.name}", preferred, channel.lines.size,
+        )
+    }
+
+    private fun TvBoxUiState.rememberedLineCandidateOf(channel: com.tvbox.app.domain.LiveChannel): Int {
         val saved = liveLinePrefs?.getSavedLineIndex(channel.key()) ?: -1
         if (saved in channel.lines.indices) return saved
         val now = System.currentTimeMillis()
@@ -5473,6 +5522,7 @@ class TvBoxViewModel(
         val domain = liveLineDomain(url) ?: return
         liveDomainScores?.record(domain, success = false)
         liveLineQualityRecords?.record(lineQualityKey("${channel.groupName}#${channel.name}", lineIndex), null, false)
+        liveLineQuarantine.recordFailure("${channel.groupName}#${channel.name}", lineIndex)
         liveLineStartAtMs = null
     }
 
@@ -5736,6 +5786,36 @@ class TvBoxViewModel(
             currentMemoryTier(),
         )
         if (epgHours <= 0) return
+        // 冷启动磁盘预渲染：内存里还没有节目单时，先用磁盘缓存填充状态。
+        // 磁盘时间戳原样写入 → 渲染态判为 STALE，节目名带「~」角标，下方网络重拉
+        // 成功后静默替换；旧盒子开机不再空等几 MB～几十 MB 的 XMLTV 下载+解析。
+        if (!_state.value.live.epgLoaded && _state.value.live.epgByChannel.isEmpty()) {
+            val preseedCandidates = candidates.toList()
+            val preseedTz = _state.value.appSettings.epgTimezone
+            val preseedHours = epgHours
+            epgPreseedJob?.cancel()
+            epgPreseedJob = viewModelScope.launch(Dispatchers.IO) {
+                for (candidate in preseedCandidates) {
+                    ensureActive()
+                    val snapshot = runCatching { epgRepository.peekDisk(candidate, preseedTz) }.getOrNull()
+                        ?.takeIf { it.programs.isNotEmpty() } ?: continue
+                    val bounded = trimEpgToBudget(snapshot.programs, preseedHours, System.currentTimeMillis())
+                    if (bounded.isEmpty()) continue
+                    epgLookupIndex(bounded)
+                    _state.update { st ->
+                        if (st.live.epgByChannel.isNotEmpty()) st else st.copy(
+                            live = st.live.copy(
+                                epgByChannel = bounded,
+                                epgLoaded = true,
+                                epgFetchedAtMs = snapshot.fetchedAtMs,
+                                epgUsedUrl = snapshot.usedUrl,
+                            ),
+                        )
+                    }
+                    break
+                }
+            }
+        }
         epgJob = relaunch(epgJob) {
             // 取消必须透传：否则被取消的旧请求会以空节目单写回 epgLoaded=true。
             val now = System.currentTimeMillis()
