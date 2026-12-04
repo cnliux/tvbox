@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.94/20094",
-  "versionCode": 20094,
-  "versionName": "1.0.94",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.94/juhe-video-v1.0.94.apk",
-  "apkSha256": "8d3419e02d8f1e0571edba180ba4218b4eeb8d7ac09579c49b448b7e5677679e",
-  "apkSize": 27229229,
+   "createdBy": "1.0.95/20095",
+  "versionCode": 20095,
+  "versionName": "1.0.95",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.95/juhe-video-v1.0.95.apk",
+  "apkSha256": "3bd82d06ad1bbcc8ed3cc328e50a1ea597e54195cf7fdfec60b82b1d6dfd5ee5",
+  "apkSize": 27245613,
   "force": false,
   "changelog": [],
-  "release_highlights": ["电视端远程管理不再是个小弹窗，而是整屏页面：左边二维码、右边地址与功能说明，手机扫码即用；手机端也有对应的竖屏页面。", "手机网页管理页全新改版：视频源 / IPTV 直播 / 平台站点三个标签分区，打开默认停在视频源，互不干扰。", "视频源页更好用了：上方填订阅地址/订阅内容，下方是接口列表；已屏蔽的分类在列表上方一目了然，点分类即可屏蔽/恢复。"],
+  "release_highlights": ["新增「定时关闭」睡眠定时器：设置页「播放」分区可选 15/30/60/90 分钟，到点自动暂停播放（点播、电视直播、平台直播都生效），画面停在当前帧，想看了按播放继续。", "详情页换线路不再每次全量测速：30 分钟内测过的延迟直接复用，只重测过期线路，重启应用后同样有效。", "平台直播弹幕默认关闭，弱盒子更省流量和性能，想看弹幕进房后手动开启即可。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.94/juhe-video-v1.0.94.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.94/juhe-video-v1.0.94.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.95/juhe-video-v1.0.95.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.95/juhe-video-v1.0.95.apk"
   ]
 }
