@@ -621,6 +621,9 @@ type flvProxy struct {
 	// ── 房间级自适应状态（仅 tuning.adaptiveReconnect 的档位写入/读取）──
 	// 房间历史（URL 健康度 / 立即重连配额），见 flv_proxy_adaptive.go。
 	adaptive roomAdaptive
+	// ── 候选池质量记忆（仅 huya-yqk / douyu-yqk 档写入/读取）──
+	// TLS 拉黑主机 / 主机历史最长会话 / 风暴模式，见 flv_proxy_candidate_pool.go。
+	pool candidatePool
 	// 自适应「短会话但推过数据 → 立即重连」的累计次数（监控用）。
 	adaptiveInstantReconnects int64
 	// tag 到达间隔采样（statsMu 保护）：本段峰值与跨段 EWMA，用于自适应
@@ -979,6 +982,10 @@ func (p *flvProxy) streamLoop() {
 			p.plannedHandovers++
 			p.statsMu.Unlock()
 			p.event("plannedHandover")
+			if p.usesCandidatePool() {
+				// 计划内交接的段接近标称时长，是一次健康会话：记入主机历史。
+				p.pool.noteSession(hostnameOf(candidate.URL), p.lastSessionMs)
+			}
 			shortStreak = 0
 			failures = 0
 			fastReconnectStreak = 0
@@ -1011,6 +1018,9 @@ func (p *flvProxy) streamLoop() {
 				// 立即重连配额。
 				p.adaptive.noteSession(candidate.URL, p.lastSessionMs, p.tuning.shortSessionMs, p.tagCount() > beforeTags)
 			}
+			if p.usesCandidatePool() {
+				p.pool.noteSession(hostnameOf(candidate.URL), p.lastSessionMs)
+			}
 			shortStreak = 0
 			fastReconnectStreak = 0
 			fastReconnectCandidate = nil
@@ -1029,6 +1039,11 @@ func (p *flvProxy) streamLoop() {
 			if p.tuning.adaptiveReconnect {
 				p.adaptive.noteSession(candidate.URL, p.lastSessionMs, p.tuning.shortSessionMs, dataPushed)
 			}
+			if p.usesCandidatePool() {
+				// 候选池：按主机记录最长会话（短会话也是择优依据），
+				// ≥15s 的健康会话会清零换线/短段连击并解除风暴模式。
+				p.pool.noteSession(hostnameOf(candidate.URL), p.lastSessionMs)
+			}
 			// 短/空段（上游很快关闭）：按三档各自的策略处理，互不相干。
 			// 虎牙：500ms 指数退避、连续 4 次短段换线（CDN 易抖，需主动切）。
 			// 斗鱼：2s 起步的耐心退避、**永不因短段换线**（CDN 稳定，信任线路，
@@ -1039,7 +1054,9 @@ func (p *flvProxy) streamLoop() {
 				// 瞬态踢连接（真机观测的开机黑屏正是这种形态被 2s 退避拖长）。
 				// 立即重连通常一次就恢复；连续封顶防风暴，冷房间（从未有过
 				// 长会话）同样受益——地址刚被证明能给数据。
-				if p.tuning.adaptiveReconnect && dataPushed && p.adaptive.beginInstantRetry() {
+				// 风暴模式下禁用：≥4s 的短会话会反复重置配额，让立即重连
+				// 变成「无退避高频抖动」的通道，风暴期必须走放宽后的退避。
+				if p.tuning.adaptiveReconnect && dataPushed && !p.pool.stormActive() && p.adaptive.beginInstantRetry() {
 					p.statsMu.Lock()
 					p.adaptiveInstantReconnects++
 					p.statsMu.Unlock()
@@ -1047,6 +1064,10 @@ func (p *flvProxy) streamLoop() {
 					continue
 				}
 				shortStreak++
+				// 斗鱼风暴判据：信任线路不换线，短段连击才是风暴信号。
+				if p.tuning.name == "douyu-yqk" {
+					p.pool.noteShort()
+				}
 				// 移位封顶防溢出：斗鱼档不换线时 shortStreak 会持续增长，
 				// 1<<(n-1) 超过 63 位会变负数导致退避失效，这里封到 6（64 倍）足够。
 				shift := uint(shortStreak - 1)
@@ -1058,6 +1079,11 @@ func (p *flvProxy) streamLoop() {
 				// 踢连接恢复更快）；冷房间保持档位默认的耐心退避。
 				if p.tuning.adaptiveReconnect {
 					backoffBase, backoffMax = p.adaptive.shortBackoffFor(backoffBase, backoffMax)
+				}
+				// 风暴模式（虎牙=换线连击/斗鱼=短段连击）：放大退避上限，
+				// 把高速轮转降速为低频试探，减少重连churn与 CDN 压力。
+				if p.usesCandidatePool() {
+					backoffMax = p.pool.stormBackoffMax(backoffMax)
 				}
 				backoff := backoffBase * time.Duration(1<<shift)
 				if backoff > backoffMax {
@@ -1106,6 +1132,12 @@ func (p *flvProxy) streamLoop() {
 			continue
 		}
 		p.setLastError(err.Error())
+		if p.usesCandidatePool() && isTLSTrustError(err) {
+			// 证书信任类失败是设备信任库的确定性结论：拉黑该主机，
+			// 后续换线/预建不再选它（resolveCandidate 自动替补）。
+			p.pool.noteTLSFailure(hostnameOf(candidate.URL))
+			p.event("poolTLSBlacklist host=" + hostnameOf(candidate.URL))
+		}
 		failures++
 		if failures >= flvProxyMaxFailures {
 			failures = 0
@@ -1146,6 +1178,15 @@ func (p *flvProxy) resolveCandidate(index int) (LiveStreamCandidate, map[string]
 	// index 异常（含负数）时做规范化取模，避免负下标 panic 导致整条续流链路静默失败。
 	count := len(stream.Candidates)
 	index = ((index % count) + count) % count
+	// 虎牙/斗鱼：请求的下标命中 TLS 信任校验失败的主机时替补为最好的健康主机，
+	// 避免每轮换线都撞上旧系统证书库不信任的第三方线路（开局抖动根因之一）。
+	if p.usesCandidatePool() {
+		if next, ok := p.pool.substitute(stream.Candidates, index); ok {
+			p.event(fmt.Sprintf("poolSubstitute %d->%d host=%s", index, next,
+				hostnameOf(stream.Candidates[index].URL)))
+			index = next
+		}
+	}
 	return stream.Candidates[index], stream.Headers, nil
 }
 
@@ -2083,6 +2124,11 @@ func (p *flvProxy) bumpCandidateSwitch(err error) {
 	p.candidateSwitches++
 	p.lastError = err.Error()
 	p.statsMu.Unlock()
+	// 仅虎牙：登记换线连击，整池轮转无健康线路时进入风暴模式（退避放宽）。
+	// 斗鱼短段永不换线，其风暴判据是短段连击（见 streamLoop 短段路径）。
+	if p.tuning.name == "huya-yqk" {
+		p.pool.noteSwitch()
+	}
 }
 
 func (p *flvProxy) statsJSON() string {
@@ -2123,6 +2169,9 @@ func (p *flvProxy) statsJSON() string {
 		"adaptiveInstantReconnects": p.adaptiveInstantReconnects,
 		"roomBestSessionMs":         p.adaptive.bestSession(),
 		"adaptiveIdleReadTimeoutMs": p.adaptiveIdleReadTimeoutLocked().Milliseconds(),
+		// 候选池质量记忆：风暴模式与 TLS 主机替补计数（通用档恒为 false/0）。
+		"poolStorm":    p.pool.stormActive(),
+		"poolTlsSkips": p.pool.tlsSkipsSnapshot(),
 		// 虎牙档位即时生效字段：监控脚本据此关联「当前档位参数 ↔ 重连指标」。
 		"nominalSessionMs":           p.effectiveNominalSessionMs(),
 		"effectiveShortBackoffMaxMs": backoffMax.Milliseconds(),
