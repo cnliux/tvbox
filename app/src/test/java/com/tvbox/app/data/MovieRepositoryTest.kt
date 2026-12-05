@@ -389,6 +389,67 @@ class MovieRepositoryTest {
         assertEquals(7, movies.single().id)
     }
 
+    /** 空壳源：ids=1 秒回但无任何影片/total，测速必须判失败，不能挤占健康排序。 */
+    @Test
+    fun speedTestRejectsEmptyShellResponse() = runBlocking {
+        val repo = repository(listOf(line("shell")), mapOf(
+            line("shell").baseUrls.single() to fakeApi { _, _, _, _, _, _ -> MacCmsResponse(code = 1, msg = "ok") },
+        ))
+        org.junit.Assert.assertNull("空壳源测速应计失败", repo.testSpeed("shell"))
+    }
+
+    /** 有内容的回包（list 非空）正常返回延迟。 */
+    @Test
+    fun speedTestAcceptsResponseWithContent() = runBlocking {
+        val repo = repository(listOf(line("good")), mapOf(
+            line("good").baseUrls.single() to fakeApi { _, _, _, _, _, _ -> response(vod(7, "有效片")) },
+        ))
+        assertTrue(repo.testSpeed("good") != null)
+    }
+
+    /** 镜像战绩：反复挂死的镜像连挂 2 次后垫底，下一轮测速先打可用镜像。 */
+    @Test
+    fun deadMirrorIsRankedLastAfterRepeatedFailures() = runBlocking {
+        val multi = ApiLine("multi", "multi", listOf("https://a.test/api", "https://b.test/api"))
+        val order = mutableListOf<String>()
+        val repo = repository(listOf(multi), mapOf(
+            "https://a.test/api" to fakeApi { _, _, _, _, _, _ ->
+                order += "a"
+                throw java.io.IOException("a 挂死")
+            },
+            "https://b.test/api" to fakeApi { _, _, _, _, _, _ ->
+                order += "b"
+                response(vod(1, "可用"))
+            },
+        ))
+        repo.testSpeed("multi")
+        assertEquals("首轮按原序先撞 a 再落 b", listOf("a", "b"), order)
+        order.clear()
+        repo.testSpeed("multi")
+        assertEquals("b 已知可用即优先，不再白撞死镜像 a", listOf("b"), order)
+    }
+
+    /** 原源挂死：跨源在健康源按片名找到同片，返回带可播线路的完整详情。 */
+    @Test
+    fun alternativeLineResolveFindsSameMovieOnOtherSource() = runBlocking {
+        val repo = repository(listOf(line("dead"), line("good")), mapOf(
+            "https://dead.test/api.php/provide/vod/" to fakeApi { _, _, _, _, _, _ ->
+                throw java.io.IOException("死源")
+            },
+            "https://good.test/api.php/provide/vod/" to fakeApi { _, _, _, keyword, _, ids ->
+                when {
+                    keyword != null -> response(vod(42, "测试影片"))
+                    ids != null -> response(vod(42, "测试影片", sourceName = "m3u8", episodeUrl = "https://good.test/play.m3u8"))
+                    else -> response()
+                }
+            },
+        ))
+        val movie = repo.resolveMovieOnAlternativeLine("dead", "测试影片")
+        assertEquals("good", movie?.apiLineId)
+        assertEquals(42, movie?.id)
+        assertTrue(movie!!.playSources.any { it.episodes.isNotEmpty() })
+    }
+
     private fun repository(
         lines: List<ApiLine>,
         apiByBaseUrl: Map<String, MacCmsApi>,

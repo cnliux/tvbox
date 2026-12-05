@@ -54,7 +54,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.tvbox.app.crash.CrashHandler
@@ -272,7 +271,6 @@ fun PlayerScreen(
             runCatching { playerFocusRequester.requestFocus() }
         }
     }
-    var videoDisplayMode by remember { mutableStateOf(VideoDisplayMode.Unknown) }
     var playbackIssue by remember { mutableStateOf<PlaybackIssueNotice?>(null) }
     var seekGesturePrompt by remember { mutableStateOf<String?>(null) }
     var seekGesturePromptNonce by remember { mutableIntStateOf(0) }
@@ -626,14 +624,6 @@ fun PlayerScreen(
                 actions.updatePlaybackSpeed(playbackParameters.speed)
             }
 
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (!isCurrentPlayback()) return
-                val displayMode = videoSize.toVideoDisplayMode()
-                if (displayMode == VideoDisplayMode.Unknown || displayMode == videoDisplayMode) return
-
-                videoDisplayMode = displayMode
-            }
-
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (!isCurrentPlayback() || player.playbackState != playbackState) return
                 val currentState = actions.state.value
@@ -726,9 +716,16 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(activity, isTelevision, videoDisplayMode) {
-        val requested = if (isTelevision) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            else videoDisplayMode.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    // 手机竖版「全屏」按钮：手动横屏标记。进入播放页始终竖屏小窗（横屏视频也不再
+    // 自动转横，这正是「进入时还是横屏」的根因），点 ⛶ 才锁横屏并跟随传感器，
+    // 再点一次回到竖屏；退出恢复进入前的方向。
+    var manualLandscape by remember { mutableStateOf(false) }
+    LaunchedEffect(activity, isTelevision, manualLandscape) {
+        val requested = when {
+            isTelevision -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            manualLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         if (activity != null && activity.requestedOrientation != requested) {
             if (isCurrentPlayback()) {
                 saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0)
@@ -1362,6 +1359,8 @@ fun PlayerScreen(
                     null
                 },
                 castActive = castingDevice != null,
+                // 手机/平板点播提供全屏切换（与直播竖版同规则：竖屏精简只留全屏+返回）。
+                orientation = !isTelevision,
                 lock = playbackSettings.gestureLockEnabled,
             ),
             hiddenControls = state.appSettings.playerHiddenControls,
@@ -1396,6 +1395,7 @@ fun PlayerScreen(
                     actions.updateContentSubtitleTrack(videoScaleContentKey, trackId)
                 },
                 onBack = { exitPlayer() },
+                onOrientation = { manualLandscape = !manualLandscape },
                 onCast = {
                     if (castingDevice != null) stopCasting() else castDialogVisible = true
                 },
@@ -1584,27 +1584,7 @@ private fun ExoPlayer.seekByOffset(deltaMs: Long): Long {
     return targetPosition
 }
 
-private fun VideoSize.toVideoDisplayMode(): VideoDisplayMode {
-    if (width <= 0 || height <= 0) return VideoDisplayMode.Unknown
-    val aspectRatio = width.toFloat() * pixelWidthHeightRatio / height
-    return when {
-        aspectRatio <= PORTRAIT_VIDEO_ASPECT_RATIO_MAX -> VideoDisplayMode.Portrait
-        aspectRatio >= LANDSCAPE_VIDEO_ASPECT_RATIO_MIN -> VideoDisplayMode.Landscape
-        else -> VideoDisplayMode.Unknown
-    }
-}
-
-private enum class VideoDisplayMode(
-    val requestedOrientation: Int? = null,
-) {
-    Unknown,
-    Portrait(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
-    Landscape(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
-}
-
 private const val LONG_PRESS_PLAYBACK_SPEED = 3f
-private const val PORTRAIT_VIDEO_ASPECT_RATIO_MAX = 0.8f
-private const val LANDSCAPE_VIDEO_ASPECT_RATIO_MIN = 1.1f
 // #262/#50：切集遮罩淡入/淡出时长与完全遮盖的保持时长（毫秒）。
 private const val EPISODE_FADE_DURATION_MS = 180
 private const val EPISODE_FADE_HOLD_MS = 220L

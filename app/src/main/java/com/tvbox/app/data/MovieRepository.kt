@@ -27,7 +27,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 // 契约已迁移到 domain；保留同包别名，确保既有 import 与 public API 不变。
 typealias MultiSourceSearchUpdate = com.tvbox.app.domain.MultiSourceSearchUpdate
@@ -73,6 +75,8 @@ class DefaultMovieRepository(
     /** testSpeed 同线路在途请求表，见 override testSpeed 的合并逻辑。 */
     private val speedInFlight = HashMap<String, CompletableDeferred<Long?>>()
     private val sourceHealth = SourceHealthTracker(nowMs)
+    /** 每条镜像地址的实测战绩（key=lineId|baseUrl），用于重排 withFallback/测速的尝试顺序。 */
+    private val mirrorStats = ConcurrentHashMap<String, MirrorStats>()
 
     private val TAG = "MovieRepository"
 
@@ -104,6 +108,8 @@ class DefaultMovieRepository(
         categoriesCache.clear()
         moviesCache.clear()
         detailsCache.clear()
+        // 源增删/改地址后镜像战绩作废，重新按实测积累。
+        mirrorStats.clear()
     }
 
     override suspend fun testSpeed(apiLineId: String): Long? {
@@ -127,11 +133,15 @@ class DefaultMovieRepository(
 
     private suspend fun testSpeedInternal(apiLineId: String): Long? {
         val line = apiLines.firstOrNull { it.id == apiLineId } ?: return null
-        for (baseUrl in line.baseUrls) {
+        for (baseUrl in rankedMirrors(line)) {
             val latencyMs = runCatching { testSpeedUrl(baseUrl) }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
-            if (latencyMs != null) return latencyMs
+            if (latencyMs != null) {
+                recordMirrorResult(apiLineId, baseUrl, ok = true)
+                return latencyMs
+            }
+            recordMirrorResult(apiLineId, baseUrl, ok = false)
         }
         return null
     }
@@ -139,13 +149,21 @@ class DefaultMovieRepository(
     private suspend fun testSpeedUrl(baseUrl: String): Long {
         val api = apiFactory(baseUrl)
         val startedAt = System.currentTimeMillis()
-        withContext(Dispatchers.IO) {
+        val response = withContext(Dispatchers.IO) {
             withTimeoutOrNull(SPEED_TEST_TIMEOUT_MS) {
                 api.getVod(action = "list", ids = "1")
             }
         } ?: throw IOException("测速超时")
+        // 「快但坏」源识别：空壳源对 ids=1 秒回 JSON 却没有任何影片，若按响应耗时
+        // 直接计成功，会在健康排序里挤掉真正能出片的好源。
+        val hasContent = response.list.isNotEmpty() || positiveTotal(response.total)
+        if (!hasContent) throw IOException("测速响应无有效内容")
         return System.currentTimeMillis() - startedAt
     }
+
+    /** MacCms 的 total 是 JsonElement（数字/字符串都可能出现），宽松解析为 >0 判定。 */
+    private fun positiveTotal(total: kotlinx.serialization.json.JsonElement?): Boolean =
+        (total as? JsonPrimitive)?.content?.trim()?.toDoubleOrNull()?.let { it > 0.0 } == true
 
     override suspend fun getCategories(apiLineId: String): List<Category> = withContext(Dispatchers.IO) {
         val line = requireLine(apiLineId)
@@ -388,6 +406,27 @@ class DefaultMovieRepository(
         }
     }
 
+    /**
+     * 原源失效时的跨源同名找片：其余已启用源按健康分降序逐个尝试，
+     * 熔断冷却中的源直接跳过（不再反复撞死源），命中「有可播线路」即返回。
+     */
+    override suspend fun resolveMovieOnAlternativeLine(apiLineId: String, movieName: String): Movie? {
+        if (movieName.isBlank()) return null
+        val candidates = apiLines
+            .filterNot { it.id == apiLineId }
+            .sortedByDescending { sourceHealth.score(it.id) }
+        for (line in candidates) {
+            if (sourceHealth.isCoolingDown(line.id, sourceCircuitBreakerEnabled)) continue
+            val movie = runCatching {
+                withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(DETAIL_SOURCE_TIMEOUT_MS * 2) { findSameMovie(line, movieName) }
+                }
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: continue
+            if (movie.playSources.any { it.episodes.isNotEmpty() }) return movie
+        }
+        return null
+    }
+
     override fun getDetailProgressively(apiLineId: String, id: Int): Flow<MovieDetailUpdate> = channelFlow {
         // 主源失败有两种形态：返回 null（请求成功但查无此片/被内容过滤）与抛异常
         // （无源、全部 baseUrl 不可达等网络型失败——withFallback 会抛 lastError，
@@ -534,7 +573,9 @@ class DefaultMovieRepository(
         block: suspend (MacCmsApi) -> T,
     ): T {
         var lastError: Throwable? = null
-        val mirrors = line.baseUrls
+        // 按镜像实测战绩排序：最近成功者优先、连挂多次者垫底，多镜像源不再每次
+        // 先撞已知死镜像白等一轮超时（未测过的保持原序，行为向后兼容）。
+        val mirrors = rankedMirrors(line)
         val perAttemptMs = if (budgetMs > 0L && mirrors.size > 1) {
             (budgetMs / mirrors.size).coerceAtLeast(MIN_MIRROR_ATTEMPT_MS)
         } else {
@@ -567,11 +608,20 @@ class DefaultMovieRepository(
                 }
             }
             when (attempt) {
-                is MirrorOk -> return attempt.value
+                is MirrorOk -> {
+                    recordMirrorResult(line.id, baseUrl, ok = true)
+                    return attempt.value
+                }
                 // 保持既有「失败换下一个镜像、记录 lastError」语义。
-                is MirrorFailed -> lastError = attempt.error
+                is MirrorFailed -> {
+                    recordMirrorResult(line.id, baseUrl, ok = false)
+                    lastError = attempt.error
+                }
                 // null：本层镜像自身超时（外层取消走上方 rethrow，不会到这里被误吞）。
-                null -> lastError = IOException("镜像请求超时（${perAttemptMs}ms）：$baseUrl")
+                null -> {
+                    recordMirrorResult(line.id, baseUrl, ok = false)
+                    lastError = IOException("镜像请求超时（${perAttemptMs}ms）：$baseUrl")
+                }
             }
         }
         throw lastError ?: IllegalStateException("线路不可用：${line.name}")
@@ -782,6 +832,38 @@ class DefaultMovieRepository(
             .map { it.value }
     }
 
+    /**
+     * 按实测战绩重排镜像（稳定排序）：最近成功过的优先（0）、没测过的保持原序居中（1）、
+     * 连挂 ≥[MIRROR_FAIL_STREAK_TO_TAIL] 次的垫底（2）。只影响尝试顺序，不丢任何镜像。
+     */
+    private fun rankedMirrors(line: ApiLine): List<String> {
+        if (line.baseUrls.size < 2) return line.baseUrls
+        return line.baseUrls.sortedBy { baseUrl ->
+            val stats = mirrorStats[mirrorKey(line.id, baseUrl)]
+            when {
+                stats == null -> 1
+                stats.failStreak >= MIRROR_FAIL_STREAK_TO_TAIL -> 2
+                stats.okStreak > 0 -> 0
+                else -> 1
+            }
+        }
+    }
+
+    private fun mirrorKey(lineId: String, baseUrl: String) = "$lineId|$baseUrl"
+
+    private fun recordMirrorResult(lineId: String, baseUrl: String, ok: Boolean) {
+        val stats = mirrorStats.getOrPut(mirrorKey(lineId, baseUrl)) { MirrorStats() }
+        synchronized(stats) {
+            if (ok) {
+                stats.failStreak = 0
+                if (stats.okStreak < Int.MAX_VALUE) stats.okStreak++
+            } else {
+                stats.okStreak = 0
+                if (stats.failStreak < Int.MAX_VALUE) stats.failStreak++
+            }
+        }
+    }
+
     private companion object {
         const val MAX_PARALLEL_SOURCE_REQUESTS = 6
         /** 历史跨源更新检查里，每条历史对「各源」探测的最大并发源数（内部限流，避免打满全部源）。 */
@@ -791,6 +873,8 @@ class DefaultMovieRepository(
         /** PE-5：镜像均分预算后的单次尝试下限，避免镜像过多时每跳只剩几百毫秒。 */
         const val MIN_MIRROR_ATTEMPT_MS = 1_000L
         const val SPEED_TEST_TIMEOUT_MS = 10_000L
+        /** 镜像连续失败达到该次数后，在回退顺序里垫底。 */
+        const val MIRROR_FAIL_STREAK_TO_TAIL = 2
         const val MOVIES_CACHE_TTL_MS = 5 * 60_000L
         const val DETAIL_CACHE_TTL_MS = 30 * 60_000L
     }
@@ -805,6 +889,12 @@ private sealed class MirrorAttempt<out T>
 private class MirrorOk<T>(val value: T) : MirrorAttempt<T>()
 
 private class MirrorFailed(val error: Throwable) : MirrorAttempt<Nothing>()
+
+/** 单条镜像的连胜/连挂计数，见 DefaultMovieRepository.rankedMirrors。 */
+private class MirrorStats {
+    var okStreak: Int = 0
+    var failStreak: Int = 0
+}
 
 private class TimedLruCache<T>(
     private val maxEntries: Int,
@@ -862,6 +952,8 @@ private class SourceHealthTracker(
         entry.successes += 1
         entry.consecutiveFailures = 0
         entry.cooldownUntilMs = 0
+        // 试通即重新做人：退避档位清零，下次再熔断从最短冷却重新开始。
+        entry.breakerTrips = 0
         entry.averageLatencyMs = if (entry.averageLatencyMs == 0L) {
             latencyMs
         } else {
@@ -874,9 +966,11 @@ private class SourceHealthTracker(
         val entry = stats.getOrPut(lineId, ::SourceHealthStats)
         entry.failures += 1
         entry.consecutiveFailures += 1
-        // 连续失败达到阈值才进入休眠（对照设置页方案：连续 5 次超时休眠 10 分钟）。
+        // 连续失败达到阈值才进入休眠；此后每轮「冷却到期→又失败」按 10/20/40/60 分钟
+        // 指数递增，长期死源不再每 10 分钟反复消耗体检与首屏请求。
         entry.cooldownUntilMs = if (entry.consecutiveFailures >= BREAKER_MAX_CONSECUTIVE_FAILURES) {
-            nowMs() + BREAKER_COOLDOWN_MS
+            entry.breakerTrips += 1
+            nowMs() + breakerCooldownMs(entry.breakerTrips)
         } else {
             0L
         }
@@ -897,8 +991,16 @@ private class SourceHealthTracker(
     private companion object {
         /** 连续失败达到该阈值后休眠。 */
         const val BREAKER_MAX_CONSECUTIVE_FAILURES = 5
-        /** 休眠时长：10 分钟（对照设置页方案）。 */
-        const val BREAKER_COOLDOWN_MS = 10 * 60_000L
+        /** 首次熔断冷却：10 分钟（对照设置页方案）。 */
+        const val BREAKER_COOLDOWN_BASE_MS = 10 * 60_000L
+        /** 指数退避封顶：1 小时。 */
+        const val BREAKER_COOLDOWN_MAX_MS = 60 * 60_000L
+
+        /** 第 trips 次熔断的冷却：10 → 20 → 40 → 60（封顶）分钟。 */
+        fun breakerCooldownMs(trips: Int): Long {
+            val shift = (trips - 1).coerceIn(0, 3)
+            return minOf(BREAKER_COOLDOWN_BASE_MS shl shift, BREAKER_COOLDOWN_MAX_MS)
+        }
     }
 }
 
@@ -908,4 +1010,6 @@ private data class SourceHealthStats(
     var consecutiveFailures: Int = 0,
     var averageLatencyMs: Long = 0,
     var cooldownUntilMs: Long = 0,
+    /** 已熔断次数：驱动冷却时长指数退避，试成功后清零。 */
+    var breakerTrips: Int = 0,
 )

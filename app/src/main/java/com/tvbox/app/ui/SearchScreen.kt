@@ -173,7 +173,10 @@ fun SearchScreen(
     // 顶部公共栏的 MobileSearchEntry 直接读 state.searchQuery，不清就会在其它页面
     // 一直挂着上一次的搜索词，下次进搜索页也还留着旧结果。
     DisposableEffect(Unit) {
-        onDispose { actions.clearSearch() }
+        onDispose {
+            actions.clearSearch()
+            actions.stopRemoteSearchIfBackground()
+        }
     }
     var savedQuery by rememberSaveable { mutableStateOf(state.searchQuery) }
     var fieldValue by remember { mutableStateOf(queryFieldValue(state.searchQuery)) }
@@ -275,6 +278,7 @@ fun SearchScreen(
                         onKey = ::insertKey,
                         onDelete = ::deleteKey,
                         onMoveToResults = moveToResults,
+                        onToggleRemoteSearch = actions::toggleRemoteSearch,
                         tvMode = state.effectiveDeviceMode != com.tvbox.app.domain.DeviceMode.Mobile,
                         modifier = Modifier
                             .width(356.dp)
@@ -404,6 +408,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
             onSearch = onSearch,
             onClear = onClear,
             onBack = onBack,
+            onToggleRemoteSearch = actions::toggleRemoteSearch,
         )
     }
     if (state.searchQuery.isBlank() && state.searchResults.isEmpty() && !state.searchLoading) {
@@ -507,6 +512,7 @@ private fun SearchControlPanel(
     onKey: (String) -> Unit,
     onDelete: () -> Unit,
     onMoveToResults: () -> Unit,
+    onToggleRemoteSearch: () -> Unit,
     tvMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -568,6 +574,15 @@ private fun SearchControlPanel(
                 modifier = Modifier.weight(1.1f),
             )
             SearchActionButton(
+                text = if (state.remoteManageServerUrl != null && !state.remoteManageDialogVisible) {
+                    "关闭远程"
+                } else {
+                    "远程搜索"
+                },
+                onClick = onToggleRemoteSearch,
+                modifier = Modifier.weight(1f),
+            )
+            SearchActionButton(
                 text = "清空",
                 onClick = onClear,
                 modifier = Modifier.weight(1f),
@@ -610,6 +625,7 @@ private fun SearchCompactBar(
     onSearch: () -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
+    onToggleRemoteSearch: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -657,6 +673,15 @@ private fun SearchCompactBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SearchActionButton(text = "清空", onClick = onClear, modifier = Modifier.weight(1f))
+            SearchActionButton(
+                text = if (state.remoteManageServerUrl != null && !state.remoteManageDialogVisible) {
+                    "关闭远程"
+                } else {
+                    "远程搜索"
+                },
+                onClick = onToggleRemoteSearch,
+                modifier = Modifier.weight(1f),
+            )
             SearchActionButton(text = "返回", onClick = onBack, modifier = Modifier.weight(1f))
         }
     }

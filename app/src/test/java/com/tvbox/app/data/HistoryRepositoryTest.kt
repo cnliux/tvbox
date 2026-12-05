@@ -194,6 +194,29 @@ class HistoryRepositoryTest {
     }
 
     // ── 工具方法 ──────────────────────────────────────────────────────
+    /** 改挂新源：记录换到新源、进度保留、源专属字段（线路/播放地址）清空。 */
+    @Test
+    fun reassignSourceMovesRecordToNewLineKeepingProgress() = runBlocking {
+        repo.saveProgress(baseItem(movieId = 42, positionMs = 55_000L, apiLineId = "dead", episodeUrl = "https://dead.ep/1.mkv"))
+        val result = repo.reassignSource("dead", 42, "good", 99, "好源")
+        val moved = result.single { it.movieId == 99 }
+        assertEquals("good", moved.apiLineId)
+        assertEquals("好源", moved.apiLineName)
+        assertEquals(55_000L, moved.positionMs)
+        assertEquals("", moved.episodeUrl)
+        assertTrue(result.none { it.apiLineId == "dead" && it.movieId == 42 })
+    }
+
+    /** 新源下已存在同片记录：旧记录直接删除，不产生重复条目。 */
+    @Test
+    fun reassignSourceDropsOldRecordWhenTargetExists() = runBlocking {
+        repo.saveProgress(baseItem(movieId = 42, apiLineId = "dead"))
+        repo.saveProgress(baseItem(movieId = 99, apiLineId = "good"))
+        val result = repo.reassignSource("dead", 42, "good", 99, "好源")
+        assertEquals(1, result.size)
+        assertEquals("good", result.single().apiLineId)
+    }
+
     private fun baseItem(
         movieId: Int,
         positionMs: Long = 0L,

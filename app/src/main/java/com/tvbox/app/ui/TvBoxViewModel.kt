@@ -1617,6 +1617,25 @@ class TvBoxViewModel(
         closeRemoteManageDialog(stopOnly = false)
     }
 
+    /**
+     * 搜索页「远程搜索」开关：后台服务已在跑（管理页被搜索提交收起）→ 停服；
+     * 否则走 [openRemoteManageDialog] 展示二维码/地址，手机提交搜索后电视直接出结果。
+     */
+    fun toggleRemoteSearch() {
+        if (remoteManageServer != null && !_state.value.remoteManageDialogVisible) {
+            closeRemoteManageDialog()
+        } else {
+            openRemoteManageDialog()
+        }
+    }
+
+    /** 离开搜索页时停掉仅后台运行的远程搜索服务，避免 9527 端口无谓监听。 */
+    fun stopRemoteSearchIfBackground() {
+        if (remoteManageServer != null && !_state.value.remoteManageDialogVisible) {
+            closeRemoteManageDialog()
+        }
+    }
+
     private fun closeRemoteManageDialog(stopOnly: Boolean) {
         remoteManageServer?.stop()
         remoteManageServer = null
@@ -1810,6 +1829,19 @@ class TvBoxViewModel(
                 val name = request.name.trim()
                 removeBlockedVideoCategory(name)
                 "已恢复视频分类：$name"
+            }
+            "search-submit" -> {
+                val keyword = request.value.trim()
+                if (keyword.isBlank()) {
+                    "搜索关键词不能为空。"
+                } else {
+                    updateSearchQuery(keyword)
+                    submitSearch()
+                    // 收起远程管理页但保留 HTTP 服务：电视直接露出搜索页结果，
+                    // 手机页面仍可继续提交下一次搜索，退出搜索页时统一停服务。
+                    _state.update { it.copy(remoteManageDialogVisible = false) }
+                    "已提交搜索：$keyword，结果已显示在电视上。"
+                }
             }
             else -> "未知操作：${request.action}"
         }
@@ -2287,10 +2319,29 @@ class TvBoxViewModel(
         historyResumeJob = viewModelScope.launch {
             var opened = false
             try {
-                val movie = repository.getResumeDetail(item.apiLineId, item.movieId)
-                if (movie == null || movie.playSources.none { it.episodes.isNotEmpty() }) {
-                    _state.update { it.copy(detailLoading = false, detailError = "暂时无法获取播放地址，请稍后重试") }
+                // 原源可能已挂/无内容：先按原记录取，失败即跨源同名找片，
+                // 找片成功就把历史记录改挂新源——下次续播直达新源，不再反复撞坏源。
+                val primary = runCatching { repository.getResumeDetail(item.apiLineId, item.movieId) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+                    ?.takeIf { movie -> movie.playSources.any { source -> source.episodes.isNotEmpty() } }
+                val movie = primary
+                    ?: repository.resolveMovieOnAlternativeLine(item.apiLineId, item.movieName)
+                if (movie == null) {
+                    _state.update { it.copy(detailLoading = false, detailError = "原源不可用且未找到同名影片，请稍后重试或从搜索打开") }
                     return@launch
+                }
+                if (primary == null) {
+                    lastDetailRequest = movie.id to movie.apiLineId
+                    runCatching {
+                        historyRepository.reassignSource(
+                            oldApiLineId = item.apiLineId,
+                            oldMovieId = item.movieId,
+                            newApiLineId = movie.apiLineId,
+                            newMovieId = movie.id,
+                            newApiLineName = movie.apiLineName,
+                        )
+                    }.onSuccess { history -> _state.update { it.copy(historyItems = history) } }
                 }
                 val (sourceIndex, episodeIndex) = resolveHistoryPosition(movie, item)
                 _state.update {
@@ -2312,7 +2363,7 @@ class TvBoxViewModel(
                 }
                 opened = true
                 // Append alternatives without replacing the playing source or resetting its playlist.
-                repository.getDetailProgressively(item.apiLineId, item.movieId).collect { update ->
+                repository.getDetailProgressively(movie.apiLineId, movie.id).collect { update ->
                     _state.update { current ->
                         val active = current.detailMovie
                         if (active == null || active.id != movie.id || active.apiLineId != movie.apiLineId ||

@@ -52,6 +52,12 @@ interface MovieRepository {
     suspend fun getResumeDetail(apiLineId: String, id: Int): Movie? = getDetail(apiLineId, id)
 
     /**
+     * 原源失效时的跨源同名找片：在其余已启用源（按健康分、跳过熔断冷却中的源）里
+     * 按片名匹配并返回带播放线路的完整详情；找不到返回 null。
+     */
+    suspend fun resolveMovieOnAlternativeLine(apiLineId: String, movieName: String): Movie? = null
+
+    /**
      * 探测该影片在「任一已启用源」中的已知最大集数，供历史跨源更新检查使用。
      *
      * 语义与 [getDetailProgressively] 不同：**不被主源（保存该记录的源）阻塞**，
@@ -98,6 +104,18 @@ interface HistoryRepository {
     suspend fun clearHistory(): List<WatchHistoryItem>
     /** 删除单条观看记录（按来源 + 影片 id），返回删除后的最新列表。 */
     suspend fun removeHistoryItem(apiLineId: String, movieId: Int): List<WatchHistoryItem>
+
+    /**
+     * 把历史记录改挂到新源（原源失效、跨源同名续播成功后「记住新源」）。
+     * 进度/集位/时长原样携带；若新源下已存在同片记录则删除旧记录避免重复。
+     */
+    suspend fun reassignSource(
+        oldApiLineId: String,
+        oldMovieId: Int,
+        newApiLineId: String,
+        newMovieId: Int,
+        newApiLineName: String,
+    ): List<WatchHistoryItem> = getHistory()
 }
 
 interface LiveRepository {

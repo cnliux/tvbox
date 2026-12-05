@@ -384,6 +384,10 @@ class RemoteManageServer(
                 .message { background:var(--ok-bg); border:1px solid #2f6b58; color:#9ff2d8;
                   border-radius:13px; padding:11px 14px; margin-top:12px; font-size:14px; }
                 .message::before { content:"✓ "; font-weight:800; }
+                /* 远程搜索条：手机输入关键词，电视搜索页立即出结果 */
+                .searchbar { display:flex; gap:8px; margin-top:14px; }
+                .searchbar input { flex:1; min-width:0; }
+                .searchbar button { white-space:nowrap; }
                 /* ── 标签栏：位于分区上方，点击切换分区，默认停留在视频源 ── */
                 nav.tabs { display:flex; gap:4px; padding:5px; margin-top:14px;
                   background:var(--panel2); border:1px solid var(--line); border-radius:14px; }
@@ -455,6 +459,11 @@ class RemoteManageServer(
                 </header>
                 <p class="hint">与电视处于同一局域网即可使用，所有修改立即同步到电视并保存。视频源与 IPTV 分区管理，互不影响。</p>
                 ${message?.takeIf { it.isNotBlank() }?.let { "<div class=\"message\">${it.htmlEscape()}</div>" }.orEmpty()}
+                <form class="searchbar" method="post" action="/">
+                  <input type="hidden" name="action" value="search-submit" />
+                  <input name="value" placeholder="输入片名，电视立即搜索" autocomplete="off" />
+                  <button type="submit">远程搜索</button>
+                </form>
 
                 <nav class="tabs">
                   <a href="#video" data-tab="video" class="active">视频源</a>

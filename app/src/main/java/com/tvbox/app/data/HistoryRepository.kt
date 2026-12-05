@@ -179,6 +179,45 @@ class SharedHistoryRepository internal constructor(
         }
     }
 
+    override suspend fun reassignSource(
+        oldApiLineId: String,
+        oldMovieId: Int,
+        newApiLineId: String,
+        newMovieId: Int,
+        newApiLineName: String,
+    ): List<WatchHistoryItem> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val history = readRawHistory() ?: return@withLock emptyList()
+            val index = history.indexOfFirst {
+                it.apiLineId == oldApiLineId && it.movieId == oldMovieId
+            }
+            if (index < 0) return@withLock displayHistory(history)
+            // 新源下已有同片记录（例如用户已从搜索重开过）：旧记录直接删除，避免重复条目。
+            val targetExists = history.any {
+                it.apiLineId == newApiLineId && it.movieId == newMovieId
+            }
+            val updated = if (targetExists) {
+                history.filterIndexed { i, _ -> i != index }
+            } else {
+                history.toMutableList().also { list ->
+                    list[index] = list[index].copy(
+                        apiLineId = newApiLineId,
+                        apiLineName = newApiLineName,
+                        movieId = newMovieId,
+                        // 旧源的线路下标/播放地址对新源无意义：清掉，续播时按集名重新定位。
+                        sourceIndex = 0,
+                        sourceName = "",
+                        episodeUrl = "",
+                    )
+                }
+            }
+            check(prefs.edit().putString(KEY_ITEMS, json.encodeToString(updated)).commit()) {
+                "Unable to reassign watch history source"
+            }
+            displayHistory(updated)
+        }
+    }
+
     /**
      * 读取原始持久化历史（不做展示层过滤/脱敏）。
      * 返回 null 表示「存量数据存在但解码失败」（数据损坏/字段变更），
