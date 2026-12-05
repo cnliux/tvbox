@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.95/20095",
-  "versionCode": 20095,
-  "versionName": "1.0.95",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.95/juhe-video-v1.0.95.apk",
-  "apkSha256": "3bd82d06ad1bbcc8ed3cc328e50a1ea597e54195cf7fdfec60b82b1d6dfd5ee5",
+   "createdBy": "1.0.96/20096",
+  "versionCode": 20096,
+  "versionName": "1.0.96",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.96/juhe-video-v1.0.96.apk",
+  "apkSha256": "64435ca9e01151eecf45823733ca451265e68e794ff9dfaf0dc0cfdb0a525fe3",
   "apkSize": 27245613,
   "force": false,
   "changelog": [],
-  "release_highlights": ["新增「定时关闭」睡眠定时器：设置页「播放」分区可选 15/30/60/90 分钟，到点自动暂停播放（点播、电视直播、平台直播都生效），画面停在当前帧，想看了按播放继续。", "详情页换线路不再每次全量测速：30 分钟内测过的延迟直接复用，只重测过期线路，重启应用后同样有效。", "平台直播弹幕默认关闭，弱盒子更省流量和性能，想看弹幕进房后手动开启即可。"],
+  "release_highlights": ["电视搜索页新增「远程搜索」：按一下电视出二维码，手机扫码在网页顶部输入片名，电视立即出搜索结果，可连续提交，遥控器不用再一个字母一个字母戳。", "手机点播竖屏播放不再强制横屏：进入播放页保持竖屏小窗，右上「⛶」一键全屏（横屏后选集/倍速/线路全都有），再点一下退回竖屏。", "历史记录更聪明：原来源失效时自动跨源找到同一部剧继续播，并把这条记录改挂到新源，下次不再反复撞坏源。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.95/juhe-video-v1.0.95.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.95/juhe-video-v1.0.95.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.96/juhe-video-v1.0.96.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.96/juhe-video-v1.0.96.apk"
   ]
 }
