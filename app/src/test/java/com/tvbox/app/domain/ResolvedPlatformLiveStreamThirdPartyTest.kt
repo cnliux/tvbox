@@ -52,10 +52,9 @@ class ResolvedPlatformLiveStreamThirdPartyTest {
     fun `empty templates fall back to built-in default`() {
         val base = resolved("https://cdn.douyu/1.flv")
         val merged = base.withThirdPartyProxyPrepended("douyu", "36252", enabled = true, templatesRaw = "")
-        // 内置默认双模板：cfss.cc 主 + mursor 备用，官方候选退为兜底。
+        // 内置默认仅 mursor 单模板（cfss.cc 已下线），官方候选退为兜底。
         assertEquals(
             listOf(
-                "https://cfss.cc/cdn/douyu/36252.flv",
                 "https://mursor.ottiptv.cc/douyu/36252",
                 "https://cdn.douyu/1.flv",
             ),
@@ -66,11 +65,11 @@ class ResolvedPlatformLiveStreamThirdPartyTest {
 
     @Test
     fun `duplicate third-party url not inserted twice`() {
-        // base 已含 mursor 候选，默认双模板展开后 mursor 去重，只补入 cfss.cc。
+        // base 已含 mursor 候选，内置默认同为 mursor，去重后不重复插入。
         val base = resolved("https://mursor.ottiptv.cc/douyu/36252")
         val merged = base.withThirdPartyProxyPrepended("douyu", "36252", enabled = true, templatesRaw = "")
         assertEquals(
-            listOf("https://cfss.cc/cdn/douyu/36252.flv", "https://mursor.ottiptv.cc/douyu/36252"),
+            listOf("https://mursor.ottiptv.cc/douyu/36252"),
             merged.candidates.map { it.url },
         )
     }

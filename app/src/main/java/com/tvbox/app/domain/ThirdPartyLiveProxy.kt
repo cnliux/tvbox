@@ -55,10 +55,9 @@ object ThirdPartyLiveProxy {
     /**
      * 内置默认第三方代理模板（作为「默认组」的兜底）。{room} 运行时替换为真实房间号。
      * 仅当某平台既无专属分组、默认组也未命中时才用内置默认，避免无谓请求。
-     * 多条备用：cfss.cc 优先（带 .flv、走续流代理），mursor 作备用（无 .flv 后缀、直连）。
+     * cfss.cc 已下线移除，仅保留 mursor（无 .flv 后缀、直连）。
      */
     val defaultTemplates: List<String> = listOf(
-        "https://cfss.cc/cdn/{site}/{room}.flv",
         "https://mursor.ottiptv.cc/{site}/{room}",
     )
 

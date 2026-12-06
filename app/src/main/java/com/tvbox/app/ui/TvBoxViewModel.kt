@@ -1684,6 +1684,8 @@ class TvBoxViewModel(
             categorySourceId = remoteCategorySourceId,
             categorySourceName = current.allSourceLines
                 .firstOrNull { it.id == remoteCategorySourceId }?.name.orEmpty(),
+            proxyEnabled = settings.platformThirdPartyProxyEnabled,
+            proxyTemplates = settings.platformThirdPartyProxyTemplates,
         )
     }
 
@@ -1842,6 +1844,16 @@ class TvBoxViewModel(
                     _state.update { it.copy(remoteManageDialogVisible = false) }
                     "已提交搜索：$keyword，结果已显示在电视上。"
                 }
+            }
+            "proxy-toggle" -> {
+                val enabled = request.value.trim() == "on"
+                updatePlatformThirdPartyProxyEnabled(enabled)
+                if (enabled) "已开启第三方代理解析。" else "已关闭第三方代理解析。"
+            }
+            "proxy-templates-save" -> {
+                val content = request.content.trim()
+                updatePlatformThirdPartyProxyTemplates(content)
+                if (content.isBlank()) "已恢复内置默认第三方代理模板。" else "已保存第三方代理模板。"
             }
             else -> "未知操作：${request.action}"
         }

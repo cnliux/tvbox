@@ -218,7 +218,7 @@ data class ResolvedPlatformLiveStream(
  * 多平台：按 A 方案分组配置（`# 站点名` 分组）取该平台的模板，以房间号为主键展开。
  * 未启用、站点不受支持或该平台未配置有效模板时原样返回，绝不改动官方候选。
  *
- * 默认兜底（cfss.cc 主 + mursor 备用）仅对 huya/douyu 生效——内置默认模板 `{site}` 占位
+ * 默认兜底（mursor 单模板）仅对 huya/douyu 生效——内置默认模板 `{site}` 占位
  * 只在这两家有已知可用的第三方写法；其它平台必须由用户显式配置，避免凭空生成无效候选。
  */
 fun ResolvedPlatformLiveStream.withThirdPartyProxyPrepended(

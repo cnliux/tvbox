@@ -60,6 +60,21 @@ class RemoteManageServerTest {
         return roundTrip(port, headers)
     }
 
+    /** 平台站点分区：第三方代理小节渲染开关、内置默认模板、当前模板回填与标准模板按钮。 */
+    @Test
+    fun `平台站点分区包含第三方代理管理小节`() {
+        withServer(
+            snapshot = RemoteManageSnapshot(proxyEnabled = false, proxyTemplates = "https://x.test/{room}"),
+        ) { port, _ ->
+            val response = roundTrip(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+            assertTrue(response.contains("第三方代理解析"))
+            assertTrue(response.contains("开启第三方代理"))
+            assertTrue(response.contains("mursor.ottiptv.cc"))
+            assertTrue(response.contains("https://x.test/{room}"))
+            assertTrue(response.contains("填入标准模板"))
+        }
+    }
+
     // ── PF-2 CSRF ──
 
     @Test

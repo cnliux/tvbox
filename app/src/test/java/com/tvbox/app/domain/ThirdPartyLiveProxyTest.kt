@@ -110,15 +110,15 @@ class ThirdPartyLiveProxyTest {
 
     @Test
     fun `default templates cover huya and douyu`() {
-        // 内置默认双模板：cfss.cc 主（走续流代理）+ mursor 备用（直连），多备用顺序保持。
+        // 内置默认仅 mursor 单模板（cfss.cc 已下线移除）。
         val douyu = ThirdPartyLiveProxy.candidateUrls(ThirdPartyLiveProxy.defaultTemplates, "douyu", "36252")
         assertEquals(
-            listOf("https://cfss.cc/cdn/douyu/36252.flv", "https://mursor.ottiptv.cc/douyu/36252"),
+            listOf("https://mursor.ottiptv.cc/douyu/36252"),
             douyu,
         )
         val huya = ThirdPartyLiveProxy.candidateUrls(ThirdPartyLiveProxy.defaultTemplates, "huya", "11342412")
         assertEquals(
-            listOf("https://cfss.cc/cdn/huya/11342412.flv", "https://mursor.ottiptv.cc/huya/11342412"),
+            listOf("https://mursor.ottiptv.cc/huya/11342412"),
             huya,
         )
     }
