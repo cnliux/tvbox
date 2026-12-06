@@ -716,15 +716,14 @@ fun PlayerScreen(
         }
     }
 
-    // 手机竖版「全屏」按钮：手动横屏标记。进入播放页始终竖屏小窗（横屏视频也不再
-    // 自动转横，这正是「进入时还是横屏」的根因），点 ⛶ 才锁横屏并跟随传感器，
-    // 再点一次回到竖屏；退出恢复进入前的方向。
-    var manualLandscape by remember { mutableStateOf(false) }
-    LaunchedEffect(activity, isTelevision, manualLandscape) {
+    // 手机点播进入播放页默认直接横屏（跟随传感器，180° 可翻转）；「⛶」按钮在
+    // 横/竖之间切换，退出恢复进入前的方向设置。
+    var manualPortrait by remember { mutableStateOf(false) }
+    LaunchedEffect(activity, isTelevision, manualPortrait) {
         val requested = when {
             isTelevision -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            manualLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            manualPortrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
         if (activity != null && activity.requestedOrientation != requested) {
             if (isCurrentPlayback()) {
@@ -1395,7 +1394,7 @@ fun PlayerScreen(
                     actions.updateContentSubtitleTrack(videoScaleContentKey, trackId)
                 },
                 onBack = { exitPlayer() },
-                onOrientation = { manualLandscape = !manualLandscape },
+                onOrientation = { manualPortrait = !manualPortrait },
                 onCast = {
                     if (castingDevice != null) stopCasting() else castDialogVisible = true
                 },
