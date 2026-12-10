@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.99/20099",
-  "versionCode": 20099,
-  "versionName": "1.0.99",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.99/juhe-video-v1.0.99.apk",
-  "apkSha256": "9c7d1bae454d8c90b01f110b539780be68d76981280c3ab4e0c2259ac1530014",
+   "createdBy": "1.0.100/20100",
+  "versionCode": 20100,
+  "versionName": "1.0.100",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.100/juhe-video-v1.0.100.apk",
+  "apkSha256": "9ecf71cd83a58ad935c593a7380242583179fb42a08425316990da9aa6b08135",
   "apkSize": 27295409,
   "force": false,
   "changelog": [],
-  "release_highlights": ["首帧超时提示不再赖在屏幕底部——几秒后自动消失，文案也改成准确的「可点重试或换线路再试」。", "换线池线路数量成倍增加：以前每个站点只收 1 条线进池，现在每个站点的全部可播线路都列进换线面板。", "当前源线路全部失败时，播放管家会自动去其它源找同名影片续播；失败卡上新增「其它源找同名」按钮，随时手动触发。"],
+  "release_highlights": ["手机点播播放页明显不卡了：进度刷新时按钮区不再整体重绘，打开选集/线路面板拖动也顺滑。", "新增锁屏：顶栏「锁定」按钮常显，一点全屏防误触，只剩「解锁」一个出口；锁定后点画面只会提示不会误操作。", "顶栏重做：「返回」变成大胶囊好点多了；右上角 ⛶ 图标改成醒目的「全屏 / 退出全屏」文字按钮。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.99/juhe-video-v1.0.99.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.99/juhe-video-v1.0.99.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.100/juhe-video-v1.0.100.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.100/juhe-video-v1.0.100.apk"
   ]
 }
