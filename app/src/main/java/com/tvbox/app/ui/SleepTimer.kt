@@ -1,5 +1,10 @@
 package com.tvbox.app.ui
 
+import android.app.Activity
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -13,11 +18,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 睡眠定时器（定时关闭）：设定分钟后，到时暂停当前所有在册播放器。
+ * 睡眠定时器（定时关闭）：设定分钟后，到时暂停当前所有在册播放器，
+ * 再触发 [onFire]（MainActivity 注入：退回后台 + 已授权设备管理员时 lockNow 熄屏）。
  *
  * 会话级功能（不持久化）：所有播放器都经 rememberManagedExoPlayer* 创建，
  * 在那里统一 attach/detach 即可覆盖点播/直播/平台直播四个播放页，无需逐页接线。
- * 到时动作为暂停而非退出：画面停在当前帧，遥控器按播放即可继续，误触代价最小。
+ * 普通应用无直接灭屏权限，熄屏依赖用户授权本应用的设备管理员（仅 force-lock）。
  */
 internal object SleepTimer {
     /** 可选档位（分钟），0 表示关闭。 */
@@ -32,6 +38,9 @@ internal object SleepTimer {
         private set
 
     val isActive: Boolean get() = activeMinutes > 0
+
+    /** 到时附加动作（暂停播放器之后执行）：由 MainActivity 注入退后台+熄屏。 */
+    var onFire: (() -> Unit)? = null
 
     private val players = mutableSetOf<Player>()
     private var deadlineMs = 0L
@@ -70,11 +79,48 @@ internal object SleepTimer {
         }
     }
 
-    /** 到时：暂停全部在册播放器并复位（一次性，不自动续期）。 */
+    /** 到时：暂停全部在册播放器、触发退后台/熄屏并复位（一次性，不自动续期）。 */
     private fun fire() {
         players.forEach { player -> runCatching { player.pause() } }
         activeMinutes = 0
         remainingMs = 0L
         ticker = null
+        runCatching { onFire?.invoke() }
+    }
+
+    /** 是否已授权设备管理员（具备到时熄屏能力）。 */
+    fun screenLockAuthorized(context: Context): Boolean {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
+        return dpm.isAdminActive(ComponentName(context, SleepAdminReceiver::class.java))
+    }
+
+    /** 拉起系统「激活设备管理员」页，仅申请 force-lock（熄屏）能力。 */
+    fun requestScreenLock(activity: Activity) {
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(
+                DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                ComponentName(activity, SleepAdminReceiver::class.java),
+            )
+            putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "定时关闭到时立即熄灭屏幕；可在系统设置-安全-设备管理员中随时关闭。",
+            )
+        }
+        runCatching { activity.startActivity(intent) }
+    }
+
+    /** 取消设备管理员授权（退化为到时仅暂停+退后台）。 */
+    fun cancelScreenLock(context: Context) {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
+        runCatching { dpm.removeActiveAdmin(ComponentName(context, SleepAdminReceiver::class.java)) }
+    }
+
+    /** 已授权时立即熄屏（MainActivity 在 onFire 中调用）。 */
+    fun lockScreenNow(context: Context) {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
+        val admin = ComponentName(context, SleepAdminReceiver::class.java)
+        if (dpm.isAdminActive(admin)) {
+            runCatching { dpm.lockNow() }
+        }
     }
 }

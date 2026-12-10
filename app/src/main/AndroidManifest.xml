@@ -80,6 +80,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 定时关闭熄屏：设备管理员（仅 force-lock），系统激活页要求 exported。 -->
+        <receiver
+            android:name="com.tvbox.app.ui.SleepAdminReceiver"
+            android:description="@string/sleep_admin_description"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/sleep_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

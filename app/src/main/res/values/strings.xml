@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">聚合视频</string>
+    <string name="sleep_admin_description">定时关闭到时熄灭屏幕（仅锁屏能力，可随时取消）</string>
 </resources>
 

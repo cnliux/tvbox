@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import com.tvbox.app.crash.CrashHandler
 import com.tvbox.app.ui.FirstRunScreen
+import com.tvbox.app.ui.SleepTimer
 import com.tvbox.app.ui.LocalTouchMode
 import com.tvbox.app.ui.TvBoxApp
 import com.tvbox.app.ui.TvBoxViewModel
@@ -148,6 +149,11 @@ class MainActivity : ComponentActivity() {
         notifyPendingCrashLogs()
         // debug 包开启 StrictMode：主线程 IO 只写 logcat，不 crash，release 编译期即剔除。
         enableStrictModeInDebug()
+        // 定时关闭到时：播放器已由 SleepTimer 暂停，这里退回后台并熄屏（需设备管理员授权，未授权仅退后台）。
+        SleepTimer.onFire = {
+            moveTaskToBack(true)
+            SleepTimer.lockScreenNow(this)
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // 订阅"生效模式"而非保存的偏好：Auto 模式下按系统识别结果切换横竖屏。

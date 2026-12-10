@@ -786,15 +786,15 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
             },
         )
         SettingsGroupDivider()
-        // 睡眠定时器：到时暂停当前播放（会话级，不持久化，重启后恢复默认关闭）
+        // 睡眠定时器：到时暂停播放并退回后台，已授权设备管理员时熄屏（会话级，不持久化）。
         SettingsRow(
             icon = Icons.Default.PlayArrow,
             title = "定时关闭",
             subtitle = if (SleepTimer.isActive) {
                 val left = SleepTimer.remainingMs
-                "剩余 ${left / 60_000} 分 ${left % 60_000 / 1_000} 秒后自动暂停播放"
+                "剩余 ${left / 60_000} 分 ${left % 60_000 / 1_000} 秒后暂停并退出到后台"
             } else {
-                "看剧入睡到点自动暂停播放，重启应用后恢复关闭"
+                "看剧入睡到点自动暂停并退出到后台，已授权时熄屏；重启应用后恢复关闭"
             },
             stackedTrailing = true,
             trailing = {
@@ -805,6 +805,15 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
                     onSelect = SleepTimer::start,
                 )
             },
+        )
+        SettingsGroupDivider()
+        // 定时熄屏授权：设备管理员仅申请 force-lock，到时才能 lockNow 熄屏（两端共用 SleepLockRow.kt）。
+        val (sleepLockSubtitle, sleepLockTrailing) = rememberSleepLockUi()
+        SettingsRow(
+            icon = Icons.Default.Info,
+            title = "定时熄屏授权",
+            subtitle = sleepLockSubtitle,
+            trailing = sleepLockTrailing,
         )
         SettingsGroupDivider()
         // 手机播放手势：左亮度/右音量/横滑进度
