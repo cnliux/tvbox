@@ -39,6 +39,8 @@ data class FollowEntry(
     val lastCheckedAtMs: Long = 0L,
     /** 条目最近一次本地变更时间（epoch ms），用于多端合并冲突裁决。 */
     val updatedAtMs: Long = 0L,
+    /** 「确认集数上涨」时刻按星期几累计的观察桶（0=周一…6=周日），供「每周几更新」推断。 */
+    val updateWeekdayCounts: List<Int> = emptyList(),
 )
 
 /**
@@ -62,6 +64,8 @@ object FollowPolicy {
         }
         return winner.copy(
             latestKnownEpisode = maxOf(local.latestKnownEpisode, remote.latestKnownEpisode),
+            // 观察桶逐桶取大：两端各自记录的「哪天更新了」观察合并后不丢失。
+            updateWeekdayCounts = mergeWeekdayCounts(local.updateWeekdayCounts, remote.updateWeekdayCounts),
         )
     }
 

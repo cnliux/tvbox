@@ -6,6 +6,7 @@ import com.tvbox.app.domain.HistoryPolicy
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.isBlockedContent
 import com.tvbox.app.domain.monotonicPosition
+import com.tvbox.app.domain.recordWeekdayObservation
 import com.tvbox.app.domain.trimByVolume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -147,6 +148,16 @@ class SharedHistoryRepository internal constructor(
                 it[index] = current.copy(
                     latestEpisodeCount = mergedLatest,
                     lastUpdateCheckEpochMs = mergedCheckedAt,
+                    // 真实增长（此前已知集数 >0 且新集数更高）才落更新日观察；
+                    // 首次建立基线不算「更新」，避免把检查日误当更新日。
+                    updateWeekdayCounts = if (
+                        current.latestEpisodeCount > 0 &&
+                        mergedLatest > current.latestEpisodeCount
+                    ) {
+                        recordWeekdayObservation(current.updateWeekdayCounts, mergedCheckedAt)
+                    } else {
+                        current.updateWeekdayCounts
+                    },
                 )
             }
             check(prefs.edit().putString(KEY_ITEMS, json.encodeToString(updated)).commit()) {

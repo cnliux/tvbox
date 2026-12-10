@@ -2512,9 +2512,18 @@ class TvBoxViewModel(
             latestKnownEpisode = count,
             lastCheckedAtMs = now,
             updatedAtMs = now,
+            // 已有基线且集数真的上涨才落「每周几更新」观察；首次建档不算更新。
+            updateWeekdayCounts = if (previous.latestKnownEpisode > 0) {
+                com.tvbox.app.domain.recordWeekdayObservation(previous.updateWeekdayCounts, now)
+            } else {
+                previous.updateWeekdayCounts
+            },
         )
         if (FollowPolicy.shouldNotify(previous, next)) {
-            _state.update { it.copy(homeNotice = "追更《${movie.name}》更新到第 $count 集") }
+            val schedule = com.tvbox.app.domain.formatUpdateSchedule(next.updateWeekdayCounts)
+            _state.update {
+                it.copy(homeNotice = "追更《${movie.name}》更新到第 $count 集" + (schedule?.let { s -> "（$s）" } ?: ""))
+            }
         }
         persistFollow(_state.value.followEntries.map { if (it.mediaKey == key) next else it })
     }
@@ -6028,8 +6037,15 @@ class TvBoxViewModel(
         if (!force && now - lastHistoryUpdateCheckAtEpochMs < HISTORY_UPDATE_GLOBAL_COOLDOWN_MS) return
         val snapshot = _state.value.historyItems
         if (snapshot.isEmpty()) return
+        val todayBucket = com.tvbox.app.domain.weekBucketOf(now)
         val targets = snapshot
-            .sortedByDescending { it.updatedAtEpochMs }
+            // 推断的更新日恰是今天的条目排最前：名额有限时优先确认「今晚该更新的」，
+            // 其余仍按最近观看时间降序。
+            .sortedWith(
+                compareByDescending<com.tvbox.app.domain.WatchHistoryItem> {
+                    com.tvbox.app.domain.deriveUpdateWeekday(it.updateWeekdayCounts) == todayBucket
+                }.thenByDescending { it.updatedAtEpochMs },
+            )
             .filter { item ->
                 item.movieId > 0 && item.apiLineId.isNotBlank() &&
                     (force || item.lastUpdateCheckEpochMs <= 0L ||

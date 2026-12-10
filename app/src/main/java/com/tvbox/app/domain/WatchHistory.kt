@@ -47,6 +47,11 @@ data class WatchHistoryItem(
     val latestEpisodeCount: Int = 0,
     /** 最近一次跨源更新检查时间（epoch ms）；0 表示从未检查。 */
     val lastUpdateCheckEpochMs: Long = 0,
+    /**
+     * 「确认集数上涨」时刻按星期几累计的观察桶（0=周一…6=周日）；
+     * 空表示从未观察到更新。用于推断「每周几更新」。
+     */
+    val updateWeekdayCounts: List<Int> = emptyList(),
 ) {
     /** 本机已知的最大总集数（保存时线路集数与跨源检查结果取并集）。 */
     val knownEpisodeCount: Int
@@ -84,6 +89,10 @@ data class WatchHistoryItem(
     /** 历史行的更新提示文案（兼容旧调用）；null 表示不需要提示。 */
     val updateHint: String?
         get() = newEpisodeHint?.label
+
+    /** 「每周三更新 / 今天更新」推断文案；观察不足时为 null。 */
+    val updateScheduleLabel: String?
+        get() = formatUpdateSchedule(updateWeekdayCounts)
 
     val progressPercent: Int
         get() {

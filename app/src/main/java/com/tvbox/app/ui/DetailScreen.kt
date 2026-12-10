@@ -253,6 +253,7 @@ fun DetailScreen(
                                 )
                             },
                             newEpisodeHint = detailHint,
+                            updateScheduleLabel = detailUpdateScheduleLabel(movie, state.historyItems),
                             onNavigateToNewEpisode = actions.newEpisodeNavigateAction(movie, state.historyItems, state.selectedSourceIndex),
                         )
                     }
@@ -373,9 +374,17 @@ private fun MobileDetailContent(
             actions.rememberDetailScrollIndex(movie.id, state.selectedSourceIndex, index)
         },
         newEpisodeHint = detailHint,
+        updateScheduleLabel = detailUpdateScheduleLabel(movie, state.historyItems),
         onNavigateToNewEpisode = actions.newEpisodeNavigateAction(movie, state.historyItems, state.selectedSourceIndex),
     )
 }
+
+/** 详情页「每周几更新」推断文案：来自历史条目累积的更新日观察；无结论返回 null。 */
+private fun detailUpdateScheduleLabel(
+    movie: Movie,
+    historyItems: List<WatchHistoryItem>,
+): String? = historyItems.firstOrNull { it.movieId == movie.id && it.apiLineId == movie.apiLineId }
+    ?.updateScheduleLabel
 
 /**
  * 详情页「新剧集」提示：对比本机历史（已看集数）与数据源实时总集数。
@@ -428,6 +437,8 @@ private fun EpisodeGrid(
     onScrollIndexChanged: (Int) -> Unit = {},
     /** 新剧集醒目提示，显示在「选集」标题旁；null 表示无需提示。 */
     newEpisodeHint: NewEpisodeHint? = null,
+    /** 「每周三更新 / 今天更新」推断文案，显示在新集提示旁；null 表示无结论。 */
+    updateScheduleLabel: String? = null,
     /** 点击 badge 时跳转至新增剧集位置（第一个未看的新集）；null 时仅作展示。 */
     onNavigateToNewEpisode: (() -> Unit)? = null,
 ) {
@@ -542,6 +553,13 @@ private fun EpisodeGrid(
                             hint = it,
                             large = !LocalTouchMode.current,
                             onNavigate = onNavigateToNewEpisode,
+                        )
+                    }
+                    updateScheduleLabel?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TvColors.Accent,
                         )
                     }
                 }

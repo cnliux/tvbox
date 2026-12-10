@@ -827,6 +827,15 @@ fun HistoryItemCard(
                 item.newEpisodeHint?.let { hint ->
                     NewEpisodeBadge(hint = hint, large = true)
                 }
+                // 「每周三更新 / 今天更新」：按历史观察推断的更新日，弱化为小字不抢新集提示。
+                item.updateScheduleLabel?.let {
+                    Text(
+                        text = it,
+                        color = TvColors.Accent,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
             }
         },
         cover = {
