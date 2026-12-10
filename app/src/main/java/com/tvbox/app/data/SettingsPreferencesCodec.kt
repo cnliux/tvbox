@@ -8,7 +8,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.tvbox.app.domain.AppSettings
-import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 

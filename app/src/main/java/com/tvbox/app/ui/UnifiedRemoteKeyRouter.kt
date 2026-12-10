@@ -8,7 +8,6 @@ import com.tvbox.app.domain.RemoteKeyAction
 import com.tvbox.app.domain.RemoteKeyBindings
 import com.tvbox.app.domain.resolveHardware
 import com.tvbox.app.domain.FastSeekSetting
-import com.tvbox.app.domain.seekStepMsForHold
 
 /**
  * 统一遥控键位路由器（对应「遥控器快捷键统一 + 支持自定义」需求）。
@@ -87,12 +86,7 @@ internal class UnifiedRemoteKeyRouter(
     /** 长按连发状态（点播快进快退用）。 */
     private val remote = PlayerRemoteKeyState()
 
-    /**
-     * 探测当前遥控器是否支持系统级连发（repeatCount > 0）。6 键无长短按遥控器恒为 false，
-     * 此时 ←/→ 走「单击分段累加」语义（超时窗口内连点，步长逐档升级）；
-     * 支持连发的遥控器保留原长按加速语义。首次 DOWN 视为潜在连发，超时未收到 repeat 即判定为单击。
-     */
-    private var repeatCapable: Boolean = true
+    /** 首次 DOWN 时间：UP 时据按住时长在「单击分段累加 / 长按加速」两种语义间裁决。 */
     private var firstDownTimeMs: Long = Long.MIN_VALUE
 
     /** P1-07：OK/PlayPause 跨键防抖。部分盒子把一次按压同时上报 DPAD_CENTER 与

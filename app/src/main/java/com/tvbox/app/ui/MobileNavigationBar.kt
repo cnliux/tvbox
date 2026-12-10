@@ -78,7 +78,7 @@ fun MobileNavWrapper(
         MobileNavScreen.PlatformLive to "直播",
     )
     val currentTab = when (state.screen) {
-        TvScreen.Home, TvScreen.Detail -> MobileNavScreen.Home
+        TvScreen.Home, TvScreen.Detail, TvScreen.Favorites -> MobileNavScreen.Home
         TvScreen.History -> MobileNavScreen.History
         TvScreen.Search -> MobileNavScreen.Search
         TvScreen.Live -> MobileNavScreen.Live
@@ -252,6 +252,21 @@ internal fun MobileTopBar(
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(role = Role.Button) { actions.openFavorites() }
+                    .semantics(mergeDescendants = true) { contentDescription = "收藏" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Box(
                 // 触摸目标不小于 48dp，避免误触。
                 modifier = Modifier

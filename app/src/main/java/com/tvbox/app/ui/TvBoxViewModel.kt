@@ -82,7 +82,6 @@ import com.tvbox.app.domain.StartupTask
 import com.tvbox.app.domain.startupDeferralMs
 import com.tvbox.app.domain.gateAutoSwitch
 import com.tvbox.app.domain.resetAutoSwitchThrottle
-import com.tvbox.app.domain.mergeMoviesBySourceAndId
 import com.tvbox.app.domain.buildSearchFlow
 import com.tvbox.app.domain.SearchEmission
 import com.tvbox.app.domain.searchErrorForEmission
@@ -100,6 +99,9 @@ import com.tvbox.app.data.isLiveFavorite as containsLiveFavorite
 import com.tvbox.app.domain.EpgCachePolicy
 import com.tvbox.app.domain.EpgData
 import com.tvbox.app.domain.EpgProgram
+import com.tvbox.app.domain.EPG_REMINDER_DEFAULT_LEAD_MINUTES
+import com.tvbox.app.domain.EpgReminder
+import com.tvbox.app.domain.EpgReminderPolicy
 import com.tvbox.app.domain.EpgRenderState
 import com.tvbox.app.domain.epgLookupIndex
 import com.tvbox.app.domain.findEpgPrograms
@@ -127,8 +129,12 @@ import com.tvbox.app.domain.findResumePoint
 import com.tvbox.app.domain.playbackHealthKey
 import com.tvbox.app.domain.toApiLines
 import com.tvbox.app.domain.GlobalPlayState
-import com.tvbox.app.domain.RemoteBreadcrumb
 import com.tvbox.app.domain.ResolvedSite
+import com.tvbox.app.domain.ImportSourceRef
+import com.tvbox.app.domain.SubscriptionImportPlanner
+import com.tvbox.app.domain.FollowEntry
+import com.tvbox.app.domain.FollowPolicy
+import com.tvbox.app.domain.FollowState
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.util.logSafeUrl
 import kotlinx.coroutines.sync.Semaphore
@@ -160,7 +166,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.onCompletion
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -169,8 +174,15 @@ import kotlinx.coroutines.sync.withPermit
 /** 导入订阅时单个直播源 dry-run 的最长等待，避免一条死链拖住整次导入。 */
 private const val LIVE_SOURCE_DRY_RUN_TIMEOUT_MS = 5_000L
 
+/** 远程同步单次最多合并的收藏/历史条数，避免局域网表单把电视端存储写爆。 */
+private const val MAX_REMOTE_SYNC_ITEMS = 200
+
+/** 节目预约轮询间隔：30 秒足够覆盖「提前 5 分钟」档位，又不会频繁唤醒低端盒子。 */
+private const val EPG_REMINDER_TICK_MS = 30_000L
+
 enum class TvScreen {
     Home,
+    Favorites,
     History,
     Search,
     Detail,
@@ -252,6 +264,16 @@ data class TvBoxUiState(
     val loadingMore: Boolean = false,
     val homeError: String? = null,
     val historyItems: List<WatchHistoryItem> = emptyList(),
+    /** 影视收藏/追更条目（含片名与海报快照），按最近更新排序后由收藏列表消费。 */
+    val followEntries: List<FollowEntry> = emptyList(),
+    /** 节目预约列表（按开播时间升序），设置页与直播 EPG 面板消费。 */
+    val epgReminders: List<EpgReminder> = emptyList(),
+    /** 到点提醒的一次性信号：非空时顶层弹窗提示并支持一键跳频道，展示后由 UI 消费清除。 */
+    val pendingEpgReminder: EpgReminder? = null,
+    /** 预约写入/删除后的一次性结果提示（成功或失败原因），展示后由 UI 消费清除。 */
+    val epgReminderMessage: String? = null,
+    /** 新增预约的默认提前量（分钟），设置页可改。 */
+    val epgReminderLeadMinutes: Int = EPG_REMINDER_DEFAULT_LEAD_MINUTES,
     /** 历史记录是否已完成首次读取：首页「继续观看」据此避免半加载造成的布局跳动。 */
     val historyLoaded: Boolean = false,
     val historyUpdateChecking: Boolean = false,
@@ -346,6 +368,7 @@ data class TvBoxUiState(
     val sourceManagerMessage: String? get() = source.managerMessage
     val sourceImporting: Boolean get() = source.importing
     val sourceImportMessage: String? get() = source.importMessage
+    val sourceImportPreview: String? get() = source.importPreview
     /** T2-11/T2-13：按显示名解析后的源集合，供冲突面板使用。 */
     val resolvedSites: List<com.tvbox.app.domain.ResolvedSite> get() = resolveSourceCandidates(allSourceLines)
 
@@ -459,6 +482,12 @@ class TvBoxViewModel(
         _state.value = _state.value.copy(aiSearchAvailable = aiSearchRepository.apiKeyConfigured)
     }
 
+    /** 追更/收藏存储懒创建：JVM 单测无 Android Context 时不触发。 */
+    private val followEntryStore by lazy { com.tvbox.app.data.FollowEntryStore(appContext) }
+
+    /** 节目预约存储懒创建，同上避免 JVM 单测触碰 Android Context。 */
+    private val epgReminderStore by lazy { com.tvbox.app.data.EpgReminderStore(appContext) }
+
     /** 搜索记录存储懒创建：JVM 单测无 Android Context 时不触发。 */
     private val searchHistory by lazy {
         searchHistoryStore ?: com.tvbox.app.data.SearchHistoryStore(appContext, ttlDays = _state.value.appSettings.searchHistoryTtlDays)
@@ -562,13 +591,18 @@ class TvBoxViewModel(
     private var lastScoredDomain: String? = null
     // 线路级起播质量：本次选线/重连的发起时刻，用于估算起播耗时；null 表示尚未开始计时。
     private var liveLineStartAtMs: Long? = null
-    // 电视直播：会话级坏线路隔离（仅内存、不落盘），连续失败达阈值的线路本次应用内跳过；起播成功即解除。
-    private val liveLineQuarantine = com.tvbox.app.domain.LiveLineQuarantine()
+    // 电视直播：坏线路隔离，连续失败达阈值的线路跳过；起播成功即解除，快照跨重启沿用（3 天过期）。
+    private val liveLineQuarantine = com.tvbox.app.domain.LiveLineQuarantine(
+        store = com.tvbox.app.data.AndroidLiveLineQuarantineStore(appContext),
+    )
     // 电视直播：换台预连接 / EPG 磁盘预渲染的任务句柄，重入时取消旧任务实现去抖。
     private var livePrewarmJob: Job? = null
     private var epgPreseedJob: Job? = null
     // 切换订阅后要恢复的分类名（新订阅没有该分类时回"全部"）。
     private var pendingLiveGroupRestore: String? = null
+    /** 预约提醒「一键跳频道」的待落地目标：频道列表尚未加载时先记身份，加载成功后再定位。 */
+    @Volatile
+    private var pendingEpgReminderChannelKey: String? = null
     private val platformLiveFavoritesMutex = Mutex()
     private val historyWriteMutex = Mutex()
     private val liveFavoritesMutex = Mutex()
@@ -624,6 +658,12 @@ class TvBoxViewModel(
         }
         loadPlatformLiveFavorites()
         loadLiveFavorites()
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = followEntryStore.load()
+            _state.update { it.copy(followEntries = entries.sortedByDescending { e -> e.updatedAtMs }) }
+        }
+        loadEpgReminders()
+        startEpgReminderTicker()
         // S5-27：搜索改 flatMapLatest + debounce。快速切换查询词时，旧搜索流被 flatMapLatest
         // 取消，迟到回包不会覆盖新查询的结果（用户投诉「搜索很蠢 / 结果闪一下跳回无关内容」）。
         // 输入中的请求走 280ms 防抖（TV 遥控逐字符输入，280ms 不吃手感）；
@@ -1454,6 +1494,10 @@ class TvBoxViewModel(
         loadHistory(triggerUpdateCheck = true)
     }
 
+    fun openFavorites() {
+        _state.update { it.copy(screen = TvScreen.Favorites) }
+    }
+
     /** 下拉刷新历史（#222）：仅重新加载，不切换页面。 */
     fun refreshHistory() {
         loadHistory(triggerUpdateCheck = true)
@@ -1650,6 +1694,20 @@ class TvBoxViewModel(
         }
     }
 
+    private fun remoteScreenLabel(screen: TvScreen): String = when (screen) {
+        TvScreen.Home -> "首页"
+        TvScreen.Favorites -> "收藏"
+        TvScreen.History -> "历史"
+        TvScreen.Search -> "搜索"
+        TvScreen.Detail -> "影片详情"
+        TvScreen.Player -> "点播播放"
+        TvScreen.Live -> "电视直播"
+        TvScreen.PlatformLive -> "平台直播"
+        TvScreen.Settings -> "设置"
+        TvScreen.AiSearch -> "AI 找片"
+        TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager -> "源管理"
+    }
+
     private fun buildRemoteManageSnapshot(): RemoteManageSnapshot {
         val current = _state.value
         val settings = current.appSettings
@@ -1686,7 +1744,24 @@ class TvBoxViewModel(
                 .firstOrNull { it.id == remoteCategorySourceId }?.name.orEmpty(),
             proxyEnabled = settings.platformThirdPartyProxyEnabled,
             proxyTemplates = settings.platformThirdPartyProxyTemplates,
+            remoteScreenLabel = remoteScreenLabel(current.screen),
+            favoritesJson = kotlinx.serialization.json.Json.encodeToString(current.followEntries),
+            historyJson = kotlinx.serialization.json.Json.encodeToString(current.historyItems),
         )
+    }
+
+    private fun adjustRemoteVolume(up: Boolean): String {
+        val manager = appContext.getSystemService(android.content.Context.AUDIO_SERVICE)
+            as? android.media.AudioManager
+            ?: return "电视设备不支持音量调节。"
+        runCatching {
+            manager.adjustStreamVolume(
+                android.media.AudioManager.STREAM_MUSIC,
+                if (up) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER,
+                android.media.AudioManager.FLAG_SHOW_UI,
+            )
+        }
+        return if (up) "电视音量已调高。" else "电视音量已调低。"
     }
 
     private suspend fun handleRemoteManageRequest(request: RemoteManageRequest): String? {
@@ -1854,6 +1929,117 @@ class TvBoxViewModel(
                 val content = request.content.trim()
                 updatePlatformThirdPartyProxyTemplates(content)
                 if (content.isBlank()) "已恢复内置默认第三方代理模板。" else "已保存第三方代理模板。"
+            }
+            "remote-play" -> {
+                val current = _state.value
+                when (current.screen) {
+                    TvScreen.Detail -> {
+                        if (current.detailMovie == null) {
+                            "详情尚未加载完成，请稍后再试。"
+                        } else {
+                            openPlayer(current.selectedSourceIndex, current.selectedEpisodeIndex)
+                            "已开始播放《${current.detailMovie?.name.orEmpty()}》。"
+                        }
+                    }
+                    TvScreen.Player, TvScreen.Live, TvScreen.PlatformLive -> {
+                        com.tvbox.app.ui.SleepTimer.resumeAll()
+                        "已继续播放。"
+                    }
+                    else -> "当前页面没有可播放内容，请先打开影片或播放页。"
+                }
+            }
+            "remote-pause" -> {
+                com.tvbox.app.ui.SleepTimer.pauseAll()
+                "已暂停电视播放。"
+            }
+            "remote-next", "remote-prev" -> {
+                val current = _state.value
+                if (current.screen != TvScreen.Detail && current.screen != TvScreen.Player) {
+                    "请先打开影片详情或播放页再切集。"
+                } else {
+                    if (request.action == "remote-next") playNextEpisode() else playPreviousEpisode()
+                    if (request.action == "remote-next") "已切到下一集。" else "已切到上一集。"
+                }
+            }
+            "remote-channel-next", "remote-channel-prev" -> {
+                if (_state.value.screen != TvScreen.Live) {
+                    "换台指令仅作用于电视直播页面。"
+                } else if (request.action == "remote-channel-next") {
+                    playNextLiveChannel()
+                    "已切到下一台。"
+                } else {
+                    playPreviousLiveChannel()
+                    "已切到上一台。"
+                }
+            }
+            "remote-volume-up", "remote-volume-down" ->
+                adjustRemoteVolume(request.action == "remote-volume-up")
+            "remote-back" -> {
+                goBack()
+                "已返回上一页。"
+            }
+            "remote-home" -> {
+                _state.update { it.copy(screen = TvScreen.Home) }
+                "电视已回到首页。"
+            }
+            "favorites-import" -> {
+                val content = request.content.trim()
+                if (content.isBlank()) {
+                    "请粘贴收藏 JSON。"
+                } else {
+                    val decoded = withContext(Dispatchers.IO) {
+                        runCatching {
+                            kotlinx.serialization.json.Json.decodeFromString<List<FollowEntry>>(content)
+                        }.getOrNull()
+                    }
+                    if (decoded == null) {
+                        "收藏 JSON 解析失败，请确认来自本应用的 /favorites.json。"
+                    } else {
+                        val valid = decoded.filter { it.mediaKey.isNotBlank() }.take(MAX_REMOTE_SYNC_ITEMS)
+                        val merged = LinkedHashMap<String, FollowEntry>()
+                        _state.value.followEntries.forEach { merged[it.mediaKey] = it }
+                        valid.forEach { entry ->
+                            val old = merged[entry.mediaKey]
+                            merged[entry.mediaKey] = if (old == null) {
+                                entry.copy(updatedAtMs = entry.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis())
+                            } else {
+                                FollowPolicy.merge(old, entry)
+                            }
+                        }
+                        persistFollow(merged.values.toList())
+                        "已合并 ${valid.size} 条收藏，当前共 ${merged.size} 条。"
+                    }
+                }
+            }
+            "history-import" -> {
+                val content = request.content.trim()
+                if (content.isBlank()) {
+                    "请粘贴历史 JSON。"
+                } else {
+                    val decoded = withContext(Dispatchers.IO) {
+                        runCatching {
+                            kotlinx.serialization.json.Json.decodeFromString<List<WatchHistoryItem>>(content)
+                        }.getOrNull()
+                    }
+                    if (decoded == null) {
+                        "历史 JSON 解析失败，请确认来自本应用的 /history.json。"
+                    } else {
+                        val valid = decoded.take(MAX_REMOTE_SYNC_ITEMS)
+                        withContext(Dispatchers.IO) {
+                            valid.forEach { item ->
+                                runCatching {
+                                    historyRepository.saveProgress(
+                                        item = item,
+                                        maxItems = _state.value.appSettings.historyMaxItems,
+                                    )
+                                }
+                            }
+                            val latest = historyRepository.getHistory()
+                            _state.update { it.copy(historyItems = latest, historyLoaded = true) }
+                        }
+                        "已合并 ${valid.size} 条历史记录。"
+                    }
+                }
             }
             else -> "未知操作：${request.action}"
         }
@@ -2087,6 +2273,252 @@ class TvBoxViewModel(
         }
     }
 
+    private fun followKey(movie: Movie): String = "${movie.apiLineId}:${movie.id}"
+
+    /** 收藏/追更状态查询：UI 按钮据此切换文案与选中态。 */
+    fun followStateOf(movie: Movie): FollowState =
+        _state.value.followEntries.firstOrNull { it.mediaKey == followKey(movie) }?.state
+            ?: FollowState.None
+
+    fun toggleFavorite(movie: Movie) {
+        val next = if (followStateOf(movie) == FollowState.Favorite) FollowState.None else FollowState.Favorite
+        updateFollow(movie, next)
+    }
+
+    fun toggleFollowing(movie: Movie) {
+        val next = if (followStateOf(movie) == FollowState.Following) FollowState.None else FollowState.Following
+        updateFollow(movie, next)
+    }
+
+    fun removeFollow(mediaKey: String) {
+        persistFollow(_state.value.followEntries.filterNot { it.mediaKey == mediaKey })
+    }
+
+    /** 收藏列表内的状态切换：只改状态与时间戳，保留片名/海报快照与已记录集数。 */
+    fun setFollowState(mediaKey: String, state: FollowState) {
+        val existing = _state.value.followEntries.firstOrNull { it.mediaKey == mediaKey } ?: return
+        val now = System.currentTimeMillis()
+        val next = existing.copy(
+            state = state,
+            lastCheckedAtMs = if (state == FollowState.Following && existing.lastCheckedAtMs <= 0L) now else existing.lastCheckedAtMs,
+            updatedAtMs = now,
+        )
+        persistFollow(_state.value.followEntries.map { if (it.mediaKey == mediaKey) next else it })
+    }
+
+    private fun updateFollow(movie: Movie, state: FollowState) {
+        val key = followKey(movie)
+        val now = System.currentTimeMillis()
+        val existing = _state.value.followEntries.firstOrNull { it.mediaKey == key }
+        val episodeCount = movie.playSources.maxOfOrNull { it.episodes.size } ?: 0
+        val entry = if (state == FollowState.None) {
+            null
+        } else {
+            FollowEntry(
+                mediaKey = key,
+                state = state,
+                title = movie.name,
+                posterUrl = movie.posterUrl,
+                latestKnownEpisode = maxOf(existing?.latestKnownEpisode ?: 0, episodeCount),
+                lastCheckedAtMs = if (state == FollowState.Following) now else existing?.lastCheckedAtMs ?: 0L,
+                updatedAtMs = now,
+            )
+        }
+        persistFollow(_state.value.followEntries.filterNot { it.mediaKey == key } + listOfNotNull(entry))
+    }
+
+    private fun persistFollow(entries: List<FollowEntry>) {
+        val sorted = entries.sortedByDescending { it.updatedAtMs }
+        _state.update { it.copy(followEntries = sorted) }
+        viewModelScope.launch(Dispatchers.IO) { followEntryStore.save(sorted) }
+    }
+
+    // ---- 节目预约（EPG 到点提醒）----
+
+    /** 启动加载：清理过期项后写回，避免开机就对几天前的节目弹提醒。 */
+    private fun loadEpgReminders() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val pruned = EpgReminderPolicy.prune(epgReminderStore.load(), now)
+            val lead = EpgReminderPolicy.normalizeLead(epgReminderStore.loadLeadMinutes())
+            epgReminderStore.save(pruned)
+            _state.update { it.copy(epgReminders = pruned, epgReminderLeadMinutes = lead) }
+        }
+    }
+
+    /**
+     * 应用内轮询触发提醒：进程存活期间按 30 秒检查一次。
+     * 进程被杀后不保证准时（不引入 AlarmManager/前台服务，避免新增权限与后台唤醒开销）；
+     * 下次启动时会清理过期项、对宽限窗口内的漏提醒补触发一次。
+     */
+    private fun startEpgReminderTicker() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(EPG_REMINDER_TICK_MS)
+                checkEpgReminders()
+            }
+        }
+    }
+
+    /** 单轮检查：只处理最该提醒的一条，先落盘 fired 再弹通知，避免重复提醒。 */
+    private fun checkEpgReminders() {
+        val now = System.currentTimeMillis()
+        val current = _state.value.epgReminders
+        if (current.isEmpty()) return
+        val pruned = EpgReminderPolicy.prune(current, now)
+        val due = EpgReminderPolicy.nextDue(pruned, now)
+        if (due == null) {
+            if (pruned.size != current.size) persistEpgReminders(pruned)
+            return
+        }
+        persistEpgReminders(EpgReminderPolicy.markFired(pruned, due.id))
+        com.tvbox.app.data.EpgReminderNotifier.notifyIfAllowed(appContext, due)
+        _state.update { it.copy(pendingEpgReminder = due) }
+    }
+
+    /** 该节目是否已预约；UI 据此在「预约/取消预约」之间切换。 */
+    fun epgReminderFor(channel: LiveChannel, program: EpgProgram): EpgReminder? {
+        val key = EpgReminderPolicy.channelKeyOf(channel)
+        val id = EpgReminderPolicy.idOf(key, program.startMs, program.title)
+        return _state.value.epgReminders.firstOrNull { it.id == id }
+    }
+
+    /** 预约一条未开播节目；已开播或提前量已过则给出明确提示。 */
+    fun addEpgReminder(
+        channel: LiveChannel,
+        program: EpgProgram,
+        leadMinutes: Int = _state.value.epgReminderLeadMinutes,
+    ) {
+        val now = System.currentTimeMillis()
+        if (!program.isUpcoming(now)) {
+            _state.update { it.copy(epgReminderMessage = "该节目已开播，无法预约") }
+            return
+        }
+        val key = EpgReminderPolicy.channelKeyOf(channel)
+        val reminder = EpgReminder(
+            id = EpgReminderPolicy.idOf(key, program.startMs, program.title),
+            channelKey = key,
+            channelName = channel.name,
+            groupName = channel.groupName,
+            tvgId = channel.tvgId,
+            programTitle = program.title,
+            startMs = program.startMs,
+            stopMs = program.stopMs,
+            leadMinutes = EpgReminderPolicy.normalizeLead(leadMinutes),
+        )
+        if (reminder.triggerAtMs <= now) {
+            _state.update { it.copy(epgReminderMessage = "开播时间太近，请选更近的提前量或直接观看") }
+            return
+        }
+        persistEpgReminders(EpgReminderPolicy.upsert(_state.value.epgReminders, reminder))
+        _state.update { it.copy(epgReminderMessage = "已预约：${reminder.label}") }
+    }
+
+    fun removeEpgReminder(id: String) {
+        persistEpgReminders(_state.value.epgReminders.filterNot { it.id == id })
+        _state.update { it.copy(epgReminderMessage = "已取消预约") }
+    }
+
+    /** EPG 面板行点击：已预约则取消，否则按当前提前量新增。 */
+    fun toggleEpgReminder(
+        channel: LiveChannel,
+        program: EpgProgram,
+        leadMinutes: Int = _state.value.epgReminderLeadMinutes,
+    ) {
+        val existing = epgReminderFor(channel, program)
+        if (existing != null) removeEpgReminder(existing.id)
+        else addEpgReminder(channel, program, leadMinutes)
+    }
+
+    private fun persistEpgReminders(reminders: List<EpgReminder>) {
+        val sorted = reminders.sortedBy { it.startMs }
+        _state.update { it.copy(epgReminders = sorted) }
+        viewModelScope.launch(Dispatchers.IO) { epgReminderStore.save(sorted) }
+    }
+
+    /**
+     * 设置页快捷入口：预约「当前直播频道的下一档节目」。
+     * 电视端直播浮层是面板级单焦点 + 索引路由（不逐行 focusable），
+     * 因此节目行的精确预约放在手机 EPG 面板，TV 端用这个免聚焦的快捷键覆盖主要场景。
+     */
+    fun addNextEpgReminder(leadMinutes: Int = _state.value.epgReminderLeadMinutes) {
+        val state = _state.value
+        val channel = state.live.channels.getOrNull(state.live.channelIndex)
+        if (channel == null) {
+            _state.update { it.copy(epgReminderMessage = "请先进入一次电视直播加载频道列表") }
+            return
+        }
+        val next = liveEpgNext(channel)
+        if (next == null) {
+            _state.update { it.copy(epgReminderMessage = "当前频道暂无后续节目单") }
+            return
+        }
+        addEpgReminder(channel, next, leadMinutes)
+    }
+
+    /** 清空全部预约（设置页危险操作，走二次确认由 UI 负责）。 */
+    fun clearEpgReminders() {
+        persistEpgReminders(emptyList())
+        _state.update { it.copy(epgReminderMessage = "已清空全部节目预约") }
+    }
+
+    /** 消费顶层提醒弹窗（关闭或跳频道后调用）。 */
+    fun consumePendingEpgReminder() {
+        _state.update { it.copy(pendingEpgReminder = null) }
+    }
+
+    /** 消费一次性结果提示。 */
+    fun consumeEpgReminderMessage() {
+        _state.update { it.copy(epgReminderMessage = null) }
+    }
+
+    /** 设置页修改新增预约的默认提前量（同时持久化，重启后沿用）。 */
+    fun updateEpgReminderLeadMinutes(minutes: Int) {
+        val normalized = EpgReminderPolicy.normalizeLead(minutes)
+        _state.update { it.copy(epgReminderLeadMinutes = normalized) }
+        viewModelScope.launch(Dispatchers.IO) { epgReminderStore.saveLeadMinutes(normalized) }
+    }
+
+    /**
+     * 一键跳频道：切到直播页并选中预约频道。
+     * 频道列表可能尚未加载，故把目标身份记入 pending 键，由 loadLiveChannels 成功后落地；
+     * 已加载时直接定位，避免额外刷新。
+     */
+    fun openEpgReminderChannel(reminder: EpgReminder) {
+        consumePendingEpgReminder()
+        val channels = _state.value.live.channels
+        val index = channels.indexOfFirst { EpgReminderPolicy.channelKeyOf(it) == reminder.channelKey }
+        if (index >= 0) {
+            selectLiveChannel(index)
+            _state.update { it.copy(screen = TvScreen.Live) }
+        } else {
+            pendingEpgReminderChannelKey = reminder.channelKey
+            openLive()
+        }
+    }
+
+
+    /**
+     * 详情渐进加载完成后回写追更集数；只有 Following 且集数真的上涨才提升级提示。
+     * 不弹系统通知（P2 才做后台检查与通知），这里只更新首页可见提示与已检查时间。
+     */
+    private fun recordFollowEpisodes(movie: Movie) {
+        val key = followKey(movie)
+        val previous = _state.value.followEntries.firstOrNull { it.mediaKey == key } ?: return
+        val count = movie.playSources.maxOfOrNull { it.episodes.size } ?: 0
+        if (count <= previous.latestKnownEpisode) return
+        val now = System.currentTimeMillis()
+        val next = previous.copy(
+            latestKnownEpisode = count,
+            lastCheckedAtMs = now,
+            updatedAtMs = now,
+        )
+        if (FollowPolicy.shouldNotify(previous, next)) {
+            _state.update { it.copy(homeNotice = "追更《${movie.name}》更新到第 $count 集") }
+        }
+        persistFollow(_state.value.followEntries.map { if (it.mediaKey == key) next else it })
+    }
+
     fun openDetail(movieId: Int, apiLineId: String = _state.value.selectedApiLineId) {
         historyResumeJob?.cancel()
         detailJob?.cancel()
@@ -2204,6 +2636,8 @@ class TvBoxViewModel(
                             historyLoaded = if (mergedHistory.isNotEmpty()) true else state.historyLoaded,
                         )
                     }
+                    // 追更条目在详情拿到真实集数后回写：集数上涨才提示，避免每次进详情都刷通知。
+                    recordFollowEpisodes(update.movie)
                     if (update.completedSources >= update.totalSources) {
                         val movieKey = "${update.movie.apiLineId}:${update.movie.id}"
                         if (detailAutoTestedKey != movieKey) {
@@ -4177,6 +4611,7 @@ class TvBoxViewModel(
         when (_state.value.screen) {
             TvScreen.Home -> refreshHome(forceRefresh = true)
             TvScreen.History -> loadHistory()
+            TvScreen.Favorites -> Unit
             TvScreen.Search -> submitSearch()
             // 详情加载失败时 detailMovie 为空，退回最近一次请求的影片与来源重试。
             TvScreen.Detail -> _state.value.detailMovie
@@ -4217,7 +4652,7 @@ class TvBoxViewModel(
                 _state.update { it.copy(screen = TvScreen.Home) }
                 true
             }
-            TvScreen.History, TvScreen.Settings, TvScreen.AiSearch -> {
+            TvScreen.History, TvScreen.Favorites, TvScreen.Settings, TvScreen.AiSearch -> {
                 _state.update { it.copy(screen = TvScreen.Home) }
                 true
             }
@@ -4843,6 +5278,58 @@ class TvBoxViewModel(
         if (selectionMissing) {
             switchHomeApiLine(finalSettings.homeApiLineId)
         }
+    }
+
+    /** 导入前 dry-run：只下载/解码/解析并给出差异摘要，不写任何设置。 */
+    fun previewSourceConfig(input: String) {
+        viewModelScope.launch {
+            val text = input.trim()
+            if (text.isBlank()) {
+                _state.update { it.copy(source = it.source.copy(importPreview = "请粘贴配置内容或输入订阅地址")) }
+                return@launch
+            }
+            val preview = withContext(Dispatchers.IO) {
+                runCatching {
+                    val configFetcher = SourceConfigFetcher()
+                    val isUrl = text.startsWith("http://", ignoreCase = true) ||
+                        text.startsWith("https://", ignoreCase = true)
+                    val payload = if (isUrl) configFetcher.fetch(text) else text
+                    val decoded = SubscriptionDecoder.decode(url = if (isUrl) text else "", payload)
+                    val result = SourceConfigCodec.parseImport(decoded)
+                    val imported = result.imported
+                    if (imported == null) {
+                        result.error ?: "配置解析失败"
+                    } else {
+                        val current = _state.value.appSettings
+                        val diff = SubscriptionImportPlanner.diff(
+                            current = current.customVideoApiLines.map {
+                                ImportSourceRef(it.id, it.name, it.baseUrl)
+                            },
+                            incoming = imported.lines.map {
+                                ImportSourceRef(it.id, it.name, it.baseUrl)
+                            },
+                        )
+                        val existingUrls = current.customVideoApiLines
+                            .map { it.baseUrl.lowercase() }.toSet()
+                        val newVideo = imported.lines.count { it.baseUrl.lowercase() !in existingUrls }
+                        val newLive = imported.liveUrls.count { it !in current.liveSourceUrls }
+                        buildString {
+                            append("订阅差异：新增 ${diff.added} 个，更新 ${diff.updated} 个，改名 ${diff.renamed} 个。")
+                            append("本次实际追加视频源 $newVideo 个、直播源 $newLive 个。")
+                            if (diff.removed > 0) append("现有 ${diff.removed} 个源不在订阅中，导入不会删除。")
+                            if (imported.skipped > 0) append("跳过 ${imported.skipped} 个无效条目。")
+                        }
+                    }
+                }.getOrElse { "预览失败：${it.message ?: "无法读取订阅"}" }
+            }
+            _state.update {
+                it.copy(source = it.source.copy(importPreview = preview, importMessage = null))
+            }
+        }
+    }
+
+    fun dismissSourceImportPreview() {
+        _state.update { it.copy(source = it.source.copy(importPreview = null)) }
     }
 
     fun importSourceConfig(input: String) {
@@ -5676,13 +6163,26 @@ class TvBoxViewModel(
                             channels.indexOfFirst { channel -> channel.groupName == groups[groupIndex - 1] }
                                 .coerceAtLeast(0)
                         }
-                        val targetLine = channels.getOrNull(targetChannel)
+                        // 节目预约「一键跳频道」：频道列表就绪后按身份键定位目标频道。
+                        // 只在存在待落地目标时覆盖，未命中则保持原有恢复逻辑，不影响常规进入直播。
+                        val reminderKey = pendingEpgReminderChannelKey
+                        pendingEpgReminderChannelKey = null
+                        val reminderChannelIndex = if (reminderKey == null) {
+                            -1
+                        } else {
+                            channels.indexOfFirst { channel ->
+                                EpgReminderPolicy.channelKeyOf(channel) == reminderKey
+                            }
+                        }.coerceAtLeast(-1)
+                        val finalChannelIndex =
+                            if (reminderChannelIndex >= 0) reminderChannelIndex else targetChannel
+                        val targetLine = channels.getOrNull(finalChannelIndex)
                             ?.let { channel -> it.rememberedLineIndexOf(channel) } ?: 0
                         it.copy(
                             live = it.live.copy(
                                 channels = channels,
-                                channelIndex = targetChannel,
-                                lineIndex = if (rememberedLine in 0 until lineCount && targetChannel == it.live.channelIndex) rememberedLine else targetLine,
+                                channelIndex = finalChannelIndex,
+                                lineIndex = if (rememberedLine in 0 until lineCount && targetChannel == it.live.channelIndex && reminderChannelIndex < 0) rememberedLine else targetLine,
                                 groupIndex = groupIndex,
                                 loading = false,
                                 notice = restoreGroup?.let { _ -> "已切换订阅" } ?: it.live.notice,
@@ -5697,8 +6197,9 @@ class TvBoxViewModel(
                     loadLiveEpg()
                 }
                 .onFailure { error ->
-                    // 加载失败时丢弃待恢复分组，避免下一次成功加载误用旧订阅的分类。
+                    // 加载失败时丢弃待恢复分组与预约跳频道目标，避免下一次成功加载误用旧状态。
                     pendingLiveGroupRestore = null
+                    pendingEpgReminderChannelKey = null
                     _state.update {
                         it.copy(
                             live = it.live.copy(loading = false, error = error.userMessage()),

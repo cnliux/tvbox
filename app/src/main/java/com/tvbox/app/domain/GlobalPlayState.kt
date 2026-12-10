@@ -1,7 +1,6 @@
 package com.tvbox.app.domain
 
 import android.os.Build
-import java.util.Locale
 
 /**
  * T3-22/T3-23/T3-24：应用级全局单例状态共享层。

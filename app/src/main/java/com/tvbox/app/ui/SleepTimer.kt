@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.Player
+import com.tvbox.app.data.SleepTimerStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,8 +22,9 @@ import kotlinx.coroutines.launch
  * 睡眠定时器（定时关闭）：设定分钟后，到时暂停当前所有在册播放器，
  * 再触发 [onFire]（MainActivity 注入：退回后台 + 已授权设备管理员时 lockNow 熄屏）。
  *
- * 会话级功能（不持久化）：所有播放器都经 rememberManagedExoPlayer* 创建，
- * 在那里统一 attach/detach 即可覆盖点播/直播/平台直播四个播放页，无需逐页接线。
+ * 到期时间持久化：MainActivity 启动时 [bindStore] + [restore]，重启后继续原倒计时；
+ * 所有播放器都经 rememberManagedExoPlayer* 创建，在那里统一 attach/detach 即可覆盖
+ * 点播/直播/平台直播四个播放页，无需逐页接线。
  * 普通应用无直接灭屏权限，熄屏依赖用户授权本应用的设备管理员（仅 force-lock）。
  */
 internal object SleepTimer {
@@ -42,6 +44,8 @@ internal object SleepTimer {
     /** 到时附加动作（暂停播放器之后执行）：由 MainActivity 注入退后台+熄屏。 */
     var onFire: (() -> Unit)? = null
 
+    private var store: SleepTimerStore? = null
+
     private val players = mutableSetOf<Player>()
     private var deadlineMs = 0L
     private var ticker: Job? = null
@@ -57,17 +61,49 @@ internal object SleepTimer {
         players.remove(player)
     }
 
-    /** 选择档位：minutes <= 0 视为关闭；重复调用以最后一次为准（可续期/改档）。 */
-    fun start(minutes: Int) {
-        ticker?.cancel()
-        ticker = null
-        activeMinutes = if (minutes > 0) minutes else 0
-        if (minutes <= 0) {
-            remainingMs = 0L
+    /** 远程遥控用：暂停/恢复所有在册播放器，不触碰定时器本身。 */
+    fun pauseAll() {
+        players.forEach { player -> runCatching { player.pause() } }
+    }
+
+    fun resumeAll() {
+        players.forEach { player -> runCatching { player.play() } }
+    }
+
+    /** MainActivity 在 onCreate 注入持久化实现；必须在 [restore] 之前调用。 */
+    fun bindStore(store: SleepTimerStore) {
+        this.store = store
+    }
+
+    /** 恢复上次未到期的倒计时；已过期则清掉快照，不会在重启后补触发一次熄屏。 */
+    fun restore() {
+        val (minutes, deadline) = store?.load() ?: return
+        if (deadline <= System.currentTimeMillis()) {
+            store?.clear()
             return
         }
-        deadlineMs = System.currentTimeMillis() + minutes * 60_000L
-        remainingMs = minutes * 60_000L
+        startWithDeadline(minutes, deadline)
+    }
+
+    /** 选择档位：minutes <= 0 视为关闭；重复调用以最后一次为准（可续期/改档）。 */
+    fun start(minutes: Int) {
+        if (minutes <= 0) {
+            ticker?.cancel()
+            ticker = null
+            activeMinutes = 0
+            remainingMs = 0L
+            store?.clear()
+            return
+        }
+        startWithDeadline(minutes, System.currentTimeMillis() + minutes * 60_000L)
+    }
+
+    private fun startWithDeadline(minutes: Int, deadline: Long) {
+        ticker?.cancel()
+        activeMinutes = minutes
+        deadlineMs = deadline
+        remainingMs = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+        store?.save(minutes, deadline)
         ticker = scope.launch {
             while (true) {
                 val left = deadlineMs - System.currentTimeMillis()
@@ -85,6 +121,7 @@ internal object SleepTimer {
         activeMinutes = 0
         remainingMs = 0L
         ticker = null
+        store?.clear()
         runCatching { onFire?.invoke() }
     }
 

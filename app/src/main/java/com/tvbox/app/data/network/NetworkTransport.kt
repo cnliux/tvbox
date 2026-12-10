@@ -15,7 +15,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.EventListener
 import okhttp3.Interceptor
 import okio.buffer
 import okhttp3.OkHttpClient

@@ -679,9 +679,6 @@ class DefaultMovieRepository(
             .filter { it.isLetterOrDigit() }
     }
 
-    /** 片名/关键词归一化：仅保留字母数字并小写，用于相关度比对。 */
-    private fun normalizeSearchName(title: String): String = normalizeTitle(title)
-
     /**
      * 拼音首字母查询的本地保留判定：片名首字母序列必须以查询词开头（`bz` → 宝珠 / 宝珠传奇）。
      *
@@ -690,14 +687,6 @@ class DefaultMovieRepository(
      */
     private fun matchesInitialQuery(name: String, keyword: String): Boolean =
         PinyinInitialsMatcher.matches(name, keyword)
-
-    /**
-     * 片名与搜索关键词的相关度分（0~100）：
-     * 精确等于 > 前缀匹配 > 包含匹配 > 不相关。
-     * 分数用于「准确率优先」排序，让真正命中关键词的片子排在最前。
-     */
-    private fun scoreNameRelevance(movieName: String, keyword: String): Int =
-        scoreNormalizedName(normalizeSearchName(movieName), normalizeSearchName(keyword))
 
     /** [normalizedName] / [normalizedQuery] 必须已走 [normalizeTitle]，供合并热路径复用避免重复归一化。 */
     private fun scoreNormalizedName(normalizedName: String, normalizedQuery: String): Int {

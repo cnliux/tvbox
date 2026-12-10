@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -49,7 +48,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -71,8 +69,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.tvbox.app.R
 import com.tvbox.app.data.DOUBAN_REFERER
 import com.tvbox.app.data.DOUBAN_USER_AGENT
@@ -91,6 +87,7 @@ fun AppHeader(
     title: String,
     subtitle: String,
     onHistory: () -> Unit,
+    onFavorites: () -> Unit = {},
     onSearch: () -> Unit,
     onLive: () -> Unit = {},
     onPlatformLive: () -> Unit = {},
@@ -140,6 +137,7 @@ fun AppHeader(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HeaderActionButton(text = "历史(1)", onClick = onHistory, legacyStyle = true, modifier = firstActionModifier)
+            HeaderActionButton(text = "收藏", onClick = onFavorites, legacyStyle = true)
             HeaderActionButton(text = "搜索(2)", onClick = onSearch, legacyStyle = true)
             HeaderActionButton(text = "电视(4)", onClick = onLive, legacyStyle = true)
             HeaderActionButton(text = "直播(5)", onClick = onPlatformLive, legacyStyle = true)

@@ -3,26 +3,42 @@ package com.tvbox.app.domain
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 会话级坏线路隔离（仅内存、不落盘）。
+ * 坏线路隔离：连续失败达到阈值的线路直接跳过，起播成功即清零解除。
  *
  * 与持久化的 [LineQualityRecord] 分工互补：质量表只影响排序、绝不剔除线路；
- * 这里补足「本次应用生命周期内连续失败达到阈值的线路直接跳过」，
- * 避免每次换台/自动容错都反复撞同一条已确认死亡的线路。
- *
- * 计数按「频道键 + 线路下标」独立累计，任何一次起播成功即清零解除。
+ * 这里补足「确认死亡的线路不再反复撞」，避免每次换台/自动容错都白等超时。
+ * 传入 [store] 后快照可跨重启沿用；未传时退化为纯内存（单测默认路径）。
  * 全部线路都被隔离时调用方必须回退原下标——绝不因隔离造成彻底无源。
  */
-class LiveLineQuarantine(private val failureThreshold: Int = QUARANTINE_FAILURE_THRESHOLD) {
+fun interface QuarantineSnapshotStore {
+    fun load(): Map<String, Int>
+    fun save(snapshot: Map<String, Int>)
+}
 
-    private val consecutiveFailures = ConcurrentHashMap<String, Int>()
+class LiveLineQuarantine(
+    private val failureThreshold: Int = QUARANTINE_FAILURE_THRESHOLD,
+    private val store: QuarantineSnapshotStore? = null,
+) {
+
+    private val consecutiveFailures = ConcurrentHashMap<String, Int>().apply {
+        store?.runCatching { load() }?.getOrNull()?.let(::putAll)
+    }
+
+    private fun persist() {
+        store?.let { snapshotStore ->
+            runCatching { snapshotStore.save(consecutiveFailures) }
+        }
+    }
 
     fun recordFailure(channelKey: String, lineIndex: Int) {
         if (channelKey.isBlank() || lineIndex < 0) return
         consecutiveFailures.merge(quarantineKey(channelKey, lineIndex), 1, Int::plus)
+        persist()
     }
 
     fun recordSuccess(channelKey: String, lineIndex: Int) {
         consecutiveFailures.remove(quarantineKey(channelKey, lineIndex))
+        persist()
     }
 
     fun isQuarantined(channelKey: String, lineIndex: Int): Boolean =
@@ -43,7 +59,10 @@ class LiveLineQuarantine(private val failureThreshold: Int = QUARANTINE_FAILURE_
         return (0 until lineCount).firstOrNull { !isQuarantined(channelKey, it) } ?: preferred
     }
 
-    fun clear() = consecutiveFailures.clear()
+    fun clear() {
+        consecutiveFailures.clear()
+        persist()
+    }
 
     private fun quarantineKey(channelKey: String, lineIndex: Int) = "$channelKey#$lineIndex"
 

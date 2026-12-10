@@ -67,6 +67,11 @@ data class RemoteManageSnapshot(
     /** 平台直播第三方代理：开关状态与用户模板原文（空=使用内置默认模板）。 */
     val proxyEnabled: Boolean = true,
     val proxyTemplates: String = "",
+    /** 当前电视所在页面，供手机端遥控面板确认指令会落到哪里。 */
+    val remoteScreenLabel: String = "",
+    /** 收藏/历史同步端点的 JSON 原文（由 ViewModel 序列化后注入）。 */
+    val favoritesJson: String = "[]",
+    val historyJson: String = "[]",
 )
 
 /** 手机网页提交的一次管理操作。 */
@@ -216,6 +221,10 @@ class RemoteManageServer(
                         // 只读状态端点，开放访问。
                         target.startsWith("/blocked-categories.json") ->
                             writeJsonResponse(socket, blockedCategoriesJson())
+                        target.startsWith("/favorites.json") ->
+                            writeJsonResponse(socket, safeSnapshot().favoritesJson)
+                        target.startsWith("/history.json") ->
+                            writeJsonResponse(socket, safeSnapshot().historyJson)
                         else ->
                             writeHtmlResponse(socket, page(queryValue(target, "message")))
                     }
@@ -477,6 +486,7 @@ class RemoteManageServer(
                   <a href="#video" data-tab="video" class="active">视频源</a>
                   <a href="#iptv" data-tab="iptv">IPTV 直播</a>
                   <a href="#platform" data-tab="platform">平台站点</a>
+                  <a href="#remote" data-tab="remote">遥控/同步</a>
                 </nav>
 
                 <!-- ═══════════ IPTV（直播源 / EPG 节目单）— 独立标签分区 ═══════════ -->
@@ -584,6 +594,8 @@ class RemoteManageServer(
                       }
                   }}
                 </section>
+
+                ${remoteControlBlock(data)}
 
                 <footer>聚合视频 · 仅局域网可达 · 电视端退出本页后服务停止</footer>
               </main>
@@ -725,6 +737,46 @@ class RemoteManageServer(
               <p class="cats-title">“${data.categorySourceName.htmlEscape()}”的分类（点击屏蔽/恢复）</p>
               $chips
             </div>
+        """.trimIndent()
+    }
+
+    /** 手机遥控与收藏/历史同步分区：指令走同一套 POST + CSRF 防护。 */
+    private fun remoteControlBlock(data: RemoteManageSnapshot): String {
+        val controls = listOf(
+            "remote-play" to "播放",
+            "remote-pause" to "暂停",
+            "remote-next" to "下一集",
+            "remote-prev" to "上一集",
+            "remote-channel-next" to "下一台",
+            "remote-channel-prev" to "上一台",
+            "remote-volume-up" to "音量+",
+            "remote-volume-down" to "音量−",
+            "remote-back" to "返回",
+            "remote-home" to "回首页",
+        ).joinToString("") { (action, label) -> hiddenForm(action, "", label) }
+        return """
+            <section class="panel" id="remote">
+              <h2>手机遥控与同步 <span class="count">当前页面：${data.remoteScreenLabel.htmlEscape()}</span></h2>
+              <p class="lead">点按即控制电视；换台指令作用于电视直播，切集指令作用于点播详情页。退出本页后服务停止。</p>
+              <div class="chips">$controls</div>
+              <div class="divider"></div>
+              <p class="sub">收藏与历史同步</p>
+              <p class="lead">先下载电视端 JSON，在另一台设备粘贴到下方导入即可合并；导入按更新时间去重，不会清空本机数据。</p>
+              <div class="form-row">
+                <a href="/favorites.json" target="_blank">下载收藏 JSON</a>
+                <a href="/history.json" target="_blank">下载历史 JSON</a>
+              </div>
+              <form method="post">
+                <input type="hidden" name="action" value="favorites-import" />
+                <textarea class="text" name="content" rows="5" placeholder="粘贴收藏 JSON 后导入"></textarea>
+                <div class="form-row"><button>导入收藏</button></div>
+              </form>
+              <form method="post">
+                <input type="hidden" name="action" value="history-import" />
+                <textarea class="text" name="content" rows="5" placeholder="粘贴历史 JSON 后导入"></textarea>
+                <div class="form-row"><button>导入历史</button></div>
+              </form>
+            </section>
         """.trimIndent()
     }
 

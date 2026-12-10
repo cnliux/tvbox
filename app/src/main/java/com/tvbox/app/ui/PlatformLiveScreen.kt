@@ -42,10 +42,7 @@ import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +50,7 @@ import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1118,7 +1116,7 @@ private fun PlatformLivePlayerScreen(
     PromptTimer(nonce = gesturePromptNonce, hideDelayMs = 1_200L) {
         gesturePrompt = null
     }
-    val touchHandler = remember {
+    val touchHandler = remember(activity, audioManager) {
         PlayerTouchGestureHandler(
             activity = activity,
             audioManager = audioManager,
@@ -1140,36 +1138,38 @@ private fun PlatformLivePlayerScreen(
             ),
         )
     }
-    // 手机竖屏启用竖滑（左亮度右音量），其余手势关闭；锁屏时不响应。
-    touchHandler.capabilities = PlayerTouchCapabilities(
-        seekDrag = false,
-        doubleTapSeek = false,
-        longPressSpeed = false,
-        lock = false,
-        verticalSwipeEnabled = isMobile && isPortraitNow,
-        verticalSwipeLoose = true,
-    )
-    touchHandler.callbacks = PlayerTouchCallbacks(
-        isLocked = { chrome.locked },
-        currentPositionMs = { 0L },
-        durationMs = { null },
-        onToggleControls = { chrome.toggle() },
-        onLockedTap = {},
-        onPlaybackToggle = {},
-        onSeekBy = { _, _ -> },
-        onSeekDragPreview = { _, _ -> },
-        onSeekDragCommit = {},
-        onBrightnessChanged = { _, percent ->
-            gesturePrompt = "亮度 $percent%"
-            gesturePromptNonce++
-        },
-        onVolumeChanged = { volume, maxVolume ->
-            gesturePrompt = "音量 $volume/$maxVolume"
-            gesturePromptNonce++
-        },
-        onLongPressStart = {},
-        onLongPressEnd = {},
-    )
+    SideEffect {
+        // 手机竖屏启用竖滑（左亮度右音量），其余手势关闭；锁屏时不响应。
+        touchHandler.capabilities = PlayerTouchCapabilities(
+            seekDrag = false,
+            doubleTapSeek = false,
+            longPressSpeed = false,
+            lock = false,
+            verticalSwipeEnabled = isMobile && isPortraitNow,
+            verticalSwipeLoose = true,
+        )
+        touchHandler.callbacks = PlayerTouchCallbacks(
+            isLocked = { chrome.locked },
+            currentPositionMs = { 0L },
+            durationMs = { null },
+            onToggleControls = { chrome.toggle() },
+            onLockedTap = {},
+            onPlaybackToggle = {},
+            onSeekBy = { _, _ -> },
+            onSeekDragPreview = { _, _ -> },
+            onSeekDragCommit = {},
+            onBrightnessChanged = { _, percent ->
+                gesturePrompt = "亮度 $percent%"
+                gesturePromptNonce++
+            },
+            onVolumeChanged = { volume, maxVolume ->
+                gesturePrompt = "音量 $volume/$maxVolume"
+                gesturePromptNonce++
+            },
+            onLongPressStart = {},
+            onLongPressEnd = {},
+        )
+    }
     DisposableEffect(touchHandler, activity, initialScreenBrightness) {
         onDispose {
             touchHandler.release()
@@ -1911,7 +1911,7 @@ private fun PlatformLivePlayerScreen(
                             LiveTuningDebugPrefs.Site.DOUYU -> douyuTuningIndex
                             LiveTuningDebugPrefs.Site.HUYA -> huyaTuningIndex
                         }
-                        "重连:${LiveTuningDebugPrefs.profiles(site)[idx].label}"
+                        "重连:${LiveTuningDebugPrefs.profileLabel(site, idx)}"
                     },
                     onCycleTuning = when (LiveTuningDebugPrefs.siteOf(room.site)) {
                         LiveTuningDebugPrefs.Site.DOUYU -> cycleDouyuTuning
@@ -1992,7 +1992,8 @@ private fun PlatformLivePlayerScreen(
             val lineStream = stream
             // 浮层打开期间自动循环测速：立即测一轮，之后每 15s 刷新一次，
             // 每条候选（含第三方代理）测完立即逐条更新延迟；浮层关闭协程自动取消。
-            LaunchedEffect(room.id, lineStream.candidates.size) {
+            // key 必须包含候选 URL：换线/续签后数量可能不变，只看 size 会让测速继续打旧地址。
+            LaunchedEffect(room.id, lineStream.candidates.joinToString("|") { it.url }) {
                 while (true) {
                     actions.remeasurePlatformLiveLatencies()
                     kotlinx.coroutines.delay(LINE_LATENCY_REFRESH_INTERVAL_MS)
@@ -2198,7 +2199,7 @@ private fun PlatformLivePlayerScreen(
                         LiveTuningDebugPrefs.Site.HUYA -> huyaTuningIndex
                     }
                     ControlButton(
-                        text = "重连档位:${LiveTuningDebugPrefs.profiles(site)[idx].label}",
+                        text = "重连档位:${LiveTuningDebugPrefs.profileLabel(site, idx)}",
                         onClick = if (site == LiveTuningDebugPrefs.Site.DOUYU) cycleDouyuTuning else cycleHuyaTuning,
                     )
                 }

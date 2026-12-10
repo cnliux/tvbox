@@ -49,6 +49,7 @@ import com.tvbox.app.data.SharedPlaybackHealthRepository
 import com.tvbox.app.data.SharedPlatformLiveFavoritesRepository
 import com.tvbox.app.data.SharedLiveFavoritesRepository
 import com.tvbox.app.data.SharedSearchHotWordCache
+import com.tvbox.app.data.SleepTimerStore
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.LanResolverGuard
 import com.tvbox.app.domain.LegalTerms
@@ -154,6 +155,8 @@ class MainActivity : ComponentActivity() {
             moveTaskToBack(true)
             SleepTimer.lockScreenNow(this)
         }
+        SleepTimer.bindStore(SleepTimerStore(this))
+        SleepTimer.restore()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // 订阅"生效模式"而非保存的偏好：Auto 模式下按系统识别结果切换横竖屏。

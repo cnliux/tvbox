@@ -3,7 +3,6 @@ package com.tvbox.app.ui.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.FlowRow
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -67,7 +65,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,13 +99,13 @@ import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
 import com.tvbox.app.ui.settings.remote.remoteBindingRows
 import com.tvbox.app.domain.UpdateChannel
 import com.tvbox.app.domain.VideoScaleMode
+import com.tvbox.app.ui.EpgReminderSettingsSection
 import com.tvbox.app.ui.PinPadDialog
 import com.tvbox.app.ui.PinPadMode
 import com.tvbox.app.ui.SleepTimer
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.components.DangerConfirmDialog
-import com.tvbox.app.ui.components.HeroStat
 import com.tvbox.app.ui.components.SettingsGroupDivider
 import com.tvbox.app.ui.components.TextValueEditor
 import com.tvbox.app.ui.components.TvChoiceChips
@@ -244,53 +241,7 @@ private fun TvSettingsLanding(
 
 @Composable
 private fun TvSettingsHeroCard(state: TvBoxUiState) {
-    val detectedMode = DeviceMode.detectFromSystem(androidx.compose.ui.platform.LocalContext.current)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        TvColors.Accent.copy(alpha = 0.28f),
-                        TvColors.AccentStrong.copy(alpha = 0.12f),
-                    )
-                )
-            )
-            .border(1.dp, TvColors.Accent.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
-            .padding(18.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(TvColors.Accent))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "当前配置",
-                    color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HeroStat("视频源", state.selectedApiLine?.name ?: "未配置", Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
-                HeroStat("直播源", "${state.appSettings.liveSourceUrls.count { it.isNotEmpty() }} 条", Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HeroStat("设备", state.appSettings.deviceMode.summaryLabel(detectedMode), Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
-                HeroStat("EPG 节目单", epgPresenceText(state), Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
-            }
-        }
-    }
+    SettingsHeroCard(state = state)
 }
 
 @Composable
@@ -851,16 +802,7 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         )
     }
     if (showShortcutHelp) {
-        val shortcutHelpText = """
-            方向键（上/下/左/右）：移动焦点、浏览列表；播放时左右=快进/快退，上下=换台/换线路。
-            确认键（OK）：确认选择；电视直播/平台直播播放时打开频道（节目）列表。
-            返回键：返回上一级 / 关闭当前浮层。
-            菜单键：点播时切换倍速；电视直播时打开频道列表；平台直播时强制重连。
-            数字键：首页 1=历史 2=搜索 4=电视 5=直播 6=设置 7=豆瓣热播 8=源管理 9=刷新 0=远程管理；电视直播中直接输入频道号选台。
-            播放/暂停键：播放或暂停。
-            上一集/下一集键（或数字 1/3）：点播时切换剧集。
-            信息键（INFO）：查看线路信息 / 节目单。
-        """.trimIndent()
+        val shortcutHelpText = settingsShortcutHelpText
         AlertDialog(
             onDismissRequest = { showShortcutHelp = false },
             confirmButton = {
@@ -1298,6 +1240,7 @@ private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 
 @Composable
 private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHistory: () -> Unit, onClearPlaybackStats: () -> Unit) {
+    var showStorageCleanup by remember { mutableStateOf(false) }
     // 卡 1：观看历史（管理 / 隐私模式 / 保留条数）
     TvSettingsGroup {
         TvSettingsRow(
@@ -1376,12 +1319,29 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
     TvSettingsGroup {
         TvSettingsRow(
             icon = Icons.Default.Delete,
+            title = "存储清理",
+            subtitle = "扫描临时分片、旧版 JAR 与过期日志，预览后可分类清理",
+            trailing = {
+                TvFocusButton(text = "清理", onClick = { showStorageCleanup = true })
+            },
+        )
+        SettingsGroupDivider()
+        TvSettingsRow(
+            icon = Icons.Default.Delete,
             title = "清空线路统计",
             subtitle = "清除自动换线健康度统计，不影响观看历史",
             trailing = {
                 TvFocusButton(text = "清空", onClick = onClearPlaybackStats)
             },
         )
+    }
+    // 节目预约提醒：与手机端共用组件；TV 直播浮层保持面板级单焦点模型，不新增逐行焦点节点。
+    TvSettingsGroupGap()
+    TvSettingsGroup {
+        EpgReminderSettingsSection(state = state, actions = actions)
+    }
+    if (showStorageCleanup) {
+        StorageCleanupDialog(onDismiss = { showStorageCleanup = false })
     }
 }
 

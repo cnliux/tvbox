@@ -1559,6 +1559,14 @@ private fun MobileLivePlayerScreen(
                                     color = if (isCurrent) LiveAccent else Color.White.copy(alpha = 0.6f),
                                 )
                             }
+                            // 未开播节目可精确预约；同包组件，电视直播浮层不使用（保持单焦点模型）。
+                            EpgReminderRowAction(
+                                channel = channel,
+                                program = program,
+                                state = state,
+                                actions = actions,
+                                nowMs = epgNowMs,
+                            )
                         }
                     }
                 }

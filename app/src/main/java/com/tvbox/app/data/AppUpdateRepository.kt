@@ -2,8 +2,6 @@ package com.tvbox.app.data
 
 import android.content.Context
 import android.app.DownloadManager
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import com.tvbox.app.BuildConfig
@@ -101,8 +99,6 @@ class DefaultAppUpdateRepository(
     private val settingsProvider: suspend () -> AppSettings = { AppSettings() },
 ) : AppUpdateRepository {
     private val appContext = context.applicationContext
-    private val connectivityManager =
-        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     // S5-30：lazy 优先取已预热实例（Application.onCreate 的 IO 协程经 [warmUp] 置入）；
     // 预热未完成时回退按需初始化，框架 SharedPreferences 进程缓存仍保证不重复读盘。
     private val downloadPrefs by lazy {

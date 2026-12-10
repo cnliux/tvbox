@@ -40,9 +40,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -63,7 +60,6 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.DecoderStrategy
 import com.tvbox.app.domain.LiveInfoBannerDuration
-import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.domain.effectiveDecoderStrategy
 import com.tvbox.app.domain.partitionUserAgent

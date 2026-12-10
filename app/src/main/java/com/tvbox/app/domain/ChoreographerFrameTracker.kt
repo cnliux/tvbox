@@ -1,6 +1,5 @@
 package com.tvbox.app.domain
 
-import android.os.Build
 import android.view.Choreographer
 import java.util.ArrayDeque
 

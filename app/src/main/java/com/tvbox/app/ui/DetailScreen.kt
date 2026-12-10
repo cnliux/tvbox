@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.DeviceMode
+import com.tvbox.app.domain.FollowState
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.NewEpisodeHint
 import com.tvbox.app.domain.PlayEpisode
@@ -211,6 +212,15 @@ fun DetailScreen(
                                                     Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
                                                 }
                                                 Spacer(modifier = Modifier.height(8.dp))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(onClick = { actions.toggleFavorite(movie) }) {
+                                                        Text(if (actions.followStateOf(movie) == FollowState.Favorite) "取消收藏" else "收藏")
+                                                    }
+                                                    Button(onClick = { actions.toggleFollowing(movie) }) {
+                                                        Text(if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更")
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(8.dp))
                                                 Button(onClick = actions::goBack) {
                                                     Text("返回")
                                                 }
@@ -329,6 +339,12 @@ private fun MobileDetailContent(
                                 enabled = canPlay,
                             ) {
                                 Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
+                            }
+                            Button(onClick = { actions.toggleFavorite(movie) }) {
+                                Text(if (actions.followStateOf(movie) == FollowState.Favorite) "取消收藏" else "收藏")
+                            }
+                            Button(onClick = { actions.toggleFollowing(movie) }) {
+                                Text(if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更")
                             }
                             Button(onClick = actions::goBack) {
                                 Text("返回")

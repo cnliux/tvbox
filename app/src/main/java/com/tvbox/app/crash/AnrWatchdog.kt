@@ -25,6 +25,9 @@ object AnrWatchdog {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean(false)
+    // 主线程心跳写、看门狗线程读：必须 Volatile，否则可能读到过期值（甚至非原子的 64 位撕裂值），
+    // 造成误判 ANR 并触发一次无谓的抓栈与降级。
+    @Volatile
     private var lastSeenAtMs = System.currentTimeMillis()
     private var watchdogThread: Thread? = null
     private val started = AtomicBoolean(false)

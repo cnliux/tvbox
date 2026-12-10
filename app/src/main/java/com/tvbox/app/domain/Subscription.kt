@@ -1,5 +1,7 @@
 package com.tvbox.app.domain
 
+import kotlinx.serialization.Serializable
+
 /**
  * 「两状态模型」：把收藏（用户主动保存）与追更（关注新集）统一成一条 [FollowEntry]。
  *
@@ -10,6 +12,7 @@ package com.tvbox.app.domain
  */
 
 /** 追更/收藏状态：None=无、Favorite=收藏、Following=追更。 */
+@Serializable
 enum class FollowState {
     /** 未收藏也未追更。 */
     None,
@@ -20,11 +23,16 @@ enum class FollowState {
 }
 
 /** 一部片的追更/收藏条目，键为 [mediaKey]。 */
+@Serializable
 data class FollowEntry(
     /** 媒体唯一键（如 `apiLineId:movieId`）。 */
     val mediaKey: String,
     /** 当前状态。 */
     val state: FollowState,
+    /** 收藏时的片名快照，供列表页离线展示；进入详情时以源站最新值为准。 */
+    val title: String = "",
+    /** 收藏时的海报快照，避免收藏列表为空图。 */
+    val posterUrl: String = "",
     /** 已知的最大总集数；0 表示未知或尚未检查。 */
     val latestKnownEpisode: Int = 0,
     /** 最近一次跨源新集检查时间（epoch ms）；0 表示从未检查。 */

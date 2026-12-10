@@ -10,7 +10,6 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,7 +61,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -99,7 +96,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -163,6 +159,12 @@ fun TvBoxApp(
         val message = state.settingsSaveError ?: return@LaunchedEffect
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         actions.consumeSettingsSaveError()
+    }
+    // 节目预约写入/取消/清空的一次性结果提示；展示后立即消费，避免重复弹。
+    LaunchedEffect(state.epgReminderMessage) {
+        val message = state.epgReminderMessage ?: return@LaunchedEffect
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        actions.consumeEpgReminderMessage()
     }
     // 导航层级由设备模式决定：手机走底部导航，电视走页面内顶部快捷入口。
     // LocalTouchMode 必须在根部提供，否则更新弹窗等顶层覆盖层在手机上仍读到 TV 默认值。
@@ -236,6 +238,8 @@ fun TvBoxApp(
                     .padding(horizontal = 16.dp),
             )
         }
+        // 节目预约到点提醒：根层弹窗，播放页也能看到；一键跳频道由 ViewModel 切直播并定位。
+        EpgReminderPromptDialog(reminder = state.pendingEpgReminder, actions = actions)
     }
     }
 }
@@ -460,6 +464,7 @@ private fun TvBoxScreen(
     holder.SaveableStateProvider(screenSaveableKey(state)) {
     when (state.screen) {
         TvScreen.Home -> HomeScreen(state = state, actions = actions)
+        TvScreen.Favorites -> FavoriteScreen(state = state, actions = actions)
         TvScreen.History -> HistoryScreen(state = state, actions = actions)
         TvScreen.Search -> SearchScreen(state = state, actions = actions)
         TvScreen.Detail -> DetailScreen(state = state, actions = actions)
@@ -721,6 +726,7 @@ private fun HomeScreen(
                         title = "TVBox",
                         subtitle = homeSubtitle,
                         onHistory = actions::openHistory,
+                        onFavorites = actions::openFavorites,
                         onSearch = actions::openSearch,
                         onLive = actions::openLive,
                         onPlatformLive = actions::openPlatformLive,
@@ -2679,7 +2685,11 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
     if (importDialogVisible) {
         val importMessage = state.sourceImportMessage
         AlertDialog(
-            onDismissRequest = { importDialogVisible = false; actions.dismissSourceImportMessage() },
+            onDismissRequest = {
+                importDialogVisible = false
+                actions.dismissSourceImportMessage()
+                actions.dismissSourceImportPreview()
+            },
             title = { Text("导入源配置") },
             text = {
                 Column {
@@ -2700,11 +2710,19 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        TextButton(onClick = { importDraft = "" }) { Text("清空草稿") }
                         TextButton(
-                            onClick = {
-                                importDraft = ""
-                            },
-                        ) { Text("清空草稿") }
+                            onClick = { actions.previewSourceConfig(importDraft) },
+                            enabled = importDraft.isNotBlank() && !state.sourceImporting,
+                        ) { Text("预览差异") }
+                    }
+                    state.sourceImportPreview?.let { preview ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = preview,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     if (importMessage != null) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -2725,11 +2743,19 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                 SettingsActionButton(
                     text = "导入",
                     enabled = importDraft.isNotBlank() && !state.sourceImporting,
-                    onClick = { actions.importSourceConfig(importDraft); importDialogVisible = false },
+                    onClick = {
+                        actions.importSourceConfig(importDraft)
+                        actions.dismissSourceImportPreview()
+                        importDialogVisible = false
+                    },
                 )
             },
             dismissButton = {
-                TextButton(onClick = { importDialogVisible = false; actions.dismissSourceImportMessage() }) { Text("取消") }
+                TextButton(onClick = {
+                    importDialogVisible = false
+                    actions.dismissSourceImportMessage()
+                    actions.dismissSourceImportPreview()
+                }) { Text("取消") }
             },
         )
     }
@@ -2947,7 +2973,7 @@ private fun MobileNavScreenContent(
         // 另外 TvBoxScreen 内部已经用同一个 key 注册 SaveableStateProvider，这里不能再包一层，否则 key 重复会崩溃。
         TvScreen.Detail, TvScreen.Player, TvScreen.Settings,
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager,
-        TvScreen.PlatformLive, TvScreen.AiSearch -> TvBoxScreen(
+        TvScreen.PlatformLive, TvScreen.AiSearch, TvScreen.Favorites -> TvBoxScreen(
             holder = holder,
             state = state,
             actions = actions,

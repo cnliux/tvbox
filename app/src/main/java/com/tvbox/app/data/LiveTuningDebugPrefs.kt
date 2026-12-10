@@ -91,6 +91,15 @@ object LiveTuningDebugPrefs {
 
     fun nextProfileIndex(site: Site, current: Int): Int = (current + 1) % profiles(site).size
 
+    /**
+     * UI 展示用档位名：rememberSaveable 恢复的下标理论上可能越界（版本间档位数变化、
+     * 外部写入的保存状态），这里统一回落默认档，避免 `profiles(site)[idx]` 直接崩在组合期。
+     */
+    fun profileLabel(site: Site, index: Int): String {
+        val list = profiles(site)
+        return list.getOrNull(index)?.label ?: list[1].label
+    }
+
     // ── 虎牙码率上限（弱设备自动降档） ──────────────────────────────
     //
     // 真机（p230）实测：蓝光 8M 1080p60 下 Amlogic OMX AVC 解码器只能渲出 ~34fps，

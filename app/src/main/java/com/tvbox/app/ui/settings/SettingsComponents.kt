@@ -1,17 +1,33 @@
 package com.tvbox.app.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.QuantitySetting
+import com.tvbox.app.ui.components.HeroStat
+import com.tvbox.app.ui.theme.TvColors
 
 /**
  * 扫码/远程配置三态徽标（B3）：设置页所有"是否已配置"类状态共用。
@@ -98,3 +114,70 @@ fun epgPresenceText(state: com.tvbox.app.ui.TvBoxUiState): String =
     } else {
         "无（未设置）"
     }
+
+/**
+ * 设置页顶部「当前配置」卡：手机与 TV 两端共用，避免两份逐字重复的卡片布局各自漂移。
+ * 只依赖 [state]，不含点击行为，两端调用方无需额外参数。
+ */
+@Composable
+fun SettingsHeroCard(state: com.tvbox.app.ui.TvBoxUiState) {
+    val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        TvColors.Accent.copy(alpha = 0.28f),
+                        TvColors.AccentStrong.copy(alpha = 0.12f),
+                    )
+                )
+            )
+            .border(1.dp, TvColors.Accent.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
+            .padding(18.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(TvColors.Accent))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "当前配置",
+                    color = TvColors.TextPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HeroStat("视频源", state.selectedApiLine?.name ?: "未配置", Modifier.weight(1f),
+                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
+                HeroStat("直播源", "${state.appSettings.liveSourceUrls.count { it.isNotEmpty() }} 条", Modifier.weight(1f),
+                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HeroStat("设备", state.appSettings.deviceMode.summaryLabel(detectedMode), Modifier.weight(1f),
+                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
+                HeroStat("EPG 节目单", epgPresenceText(state), Modifier.weight(1f),
+                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
+            }
+        }
+    }
+}
+
+/** 遥控器快捷键帮助文案（手机/TV 两设置页完全相同）。 */
+val settingsShortcutHelpText: String = """
+    方向键（上/下/左/右）：移动焦点、浏览列表；播放时左右=快进/快退，上下=换台/换线路。
+    确认键（OK）：确认选择；电视直播/平台直播播放时打开频道（节目）列表。
+    返回键：返回上一级 / 关闭当前浮层。
+    菜单键：点播时切换倍速；电视直播时打开频道列表；平台直播时强制重连。
+    数字键：首页 1=历史 2=搜索 4=电视 5=直播 6=设置 7=豆瓣热播 8=源管理 9=刷新 0=远程管理；电视直播中直接输入频道号选台。
+    播放/暂停键：播放或暂停。
+    上一集/下一集键（或数字 1/3）：点播时切换剧集。
+    信息键（INFO）：查看线路信息 / 节目单。
+""".trimIndent()

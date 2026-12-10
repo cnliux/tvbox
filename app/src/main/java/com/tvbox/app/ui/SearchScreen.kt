@@ -88,7 +88,6 @@ import com.tvbox.app.ui.components.MediaCard
 import com.tvbox.app.ui.components.DoubanHotPosterCard
 import com.tvbox.app.ui.components.PosterImage
 import com.tvbox.app.ui.components.PosterKind
-import com.tvbox.app.data.PinyinInitialsMatcher
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.SearchSourceGroup

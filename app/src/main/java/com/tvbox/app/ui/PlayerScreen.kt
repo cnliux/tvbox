@@ -62,7 +62,6 @@ import com.tvbox.app.data.DlnaCaster
 import com.tvbox.app.data.DlnaDevice
 import com.tvbox.app.domain.PlaybackAgentDecision
 import com.tvbox.app.domain.GlobalPlayState
-import com.tvbox.app.domain.PlaybackFailureCode
 import com.tvbox.app.domain.appendPlaybackErrorHint
 import com.tvbox.app.domain.effectiveDecoderStrategy
 import com.tvbox.app.domain.DeviceMode
@@ -87,6 +86,8 @@ import com.tvbox.app.domain.resetSkipCreditsRuntime
 import com.tvbox.app.domain.resolveSkipCredits
 import com.tvbox.app.domain.nextPlaybackSpeed
 import com.tvbox.app.domain.PLAYER_SPEED_STEPS
+import com.tvbox.app.domain.AbLoopPolicy
+import com.tvbox.app.domain.AbLoopState
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.ui.components.EmptyState
 import com.tvbox.app.ui.theme.TvColors
@@ -95,6 +96,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -244,12 +246,25 @@ fun PlayerScreen(
     val uiPosition = playbackHost.progress.positionMs
     val uiDuration = playbackHost.progress.durationMs
     val uiPlaying = playbackHost.wantsToPlay
+    // 轮询协程只启动一次，用 rememberUpdatedState 读取最新 AB 状态，避免每次设点都重建协程。
+    val currentAbLoop by rememberUpdatedState(abLoopState)
     LaunchedEffect(player, lifecycleOwner) {
-        // 进度/时长/播放意图由 rememberPlaybackHost 轮询；这里只维护续播锚点。
+        // 进度/时长/播放意图由 rememberPlaybackHost 轮询；这里维护续播锚点与 AB 循环回跳。
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
+            var lastLoopBackAtMs = 0L
+            while (isActive) {
                 if (isCurrentPlayback() && player.playbackState == Player.STATE_READY) {
                     resumeAnchor.update(player.currentPosition)
+                }
+                // AB 循环：越过 B 点即回到 A 点。只用纯函数判定 + seekTo，
+                // 1 秒冷却避免 seek 期间 position 尚未回落造成连续触发（低端盒子尤其重要）。
+                val loopBack = AbLoopPolicy.loopBackTo(currentAbLoop, player.currentPosition)
+                val nowMs = System.currentTimeMillis()
+                if (loopBack != null && player.playbackState == Player.STATE_READY &&
+                    nowMs - lastLoopBackAtMs >= 1_000L
+                ) {
+                    lastLoopBackAtMs = nowMs
+                    player.seekTo(loopBack)
                 }
                 delay(250)
             }
@@ -274,6 +289,11 @@ fun PlayerScreen(
     var playbackIssue by remember { mutableStateOf<PlaybackIssueNotice?>(null) }
     var seekGesturePrompt by remember { mutableStateOf<String?>(null) }
     var seekGesturePromptNonce by remember { mutableIntStateOf(0) }
+    // AB 循环：播放会话级状态（不持久化）；换片/换源时复位，避免跨集误用旧时间点。
+    var abLoopState by remember { mutableStateOf(AbLoopState()) }
+    LaunchedEffect(movie.apiLineId, movie.id, state.playerSourceIndex) {
+        abLoopState = AbLoopState()
+    }
     var playbackNoticeNonce by remember { mutableIntStateOf(0) }
     var playbackNotice by remember { mutableStateOf<String?>(null) }
     val bufferMonitor = remember { PlaybackBufferMonitor() }
@@ -1361,6 +1381,29 @@ fun PlayerScreen(
                 // 手机/平板点播提供全屏切换（与直播竖版同规则：竖屏精简只留全屏+返回）。
                 orientation = !isTelevision,
                 lock = playbackSettings.gestureLockEnabled,
+                // AB 循环：单按钮状态机（关闭 → 设 A → 设 B 开启 → 关闭），
+                // 竖屏精简模式会由共享层自动清空 actions，与既有裁剪规则一致。
+                actions = listOfNotNull(
+                    PlayerChromeAction(
+                        label = AbLoopPolicy.label(abLoopState),
+                        primary = abLoopState.isActive,
+                        onClick = {
+                            val (next, message) = AbLoopPolicy.advance(abLoopState, player.currentPosition)
+                            abLoopState = next
+                            seekGesturePrompt = message
+                            seekGesturePromptNonce++
+                        },
+                    ),
+                    if (abLoopState.pointA != null) {
+                        PlayerChromeAction(label = "清除AB") {
+                            abLoopState = AbLoopState()
+                            seekGesturePrompt = "已清除 AB 循环"
+                            seekGesturePromptNonce++
+                        }
+                    } else {
+                        null
+                    },
+                ),
             ),
             hiddenControls = state.appSettings.playerHiddenControls,
             actions = PlayerChromeActions(
