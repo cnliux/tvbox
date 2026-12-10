@@ -1,6 +1,5 @@
 package com.tvbox.app.ui
 
-import com.tvbox.app.data.SourceConfigBackup
 import com.tvbox.app.data.SourceConfigCodec
 import com.tvbox.app.data.parseAppUpdateManifest
 import com.tvbox.app.domain.UntrustedJson
@@ -22,34 +21,10 @@ import org.junit.Test
 class GoldenCorpusTest {
 
     private fun load(name: String): String {
-        val stream: InputStream = javaClass.classLoader.getResourceAsStream("golden/$name")
+        val stream: InputStream = checkNotNull(javaClass.classLoader)
+            .getResourceAsStream("golden/$name")
             ?: throw AssertionError("黄金语料缺失：golden/$name")
         return stream.use { it.readBytes().toString(Charsets.UTF_8) }
-    }
-
-    @Test
-    fun `source config envelope golden has real checksum and round-trips`() {
-        // checksum 若是占位值，SourceConfigBackup.parse 会因完整性校验失败而返回 error。
-        val result = SourceConfigBackup.parse(load("envelope_v1.json"))
-        assertNull(result.error)
-        val payload = checkNotNull(result.payload)
-        assertEquals(2, payload.lines.size)
-        assertEquals(listOf("douyin-hot", "bb-movie"), payload.lines.map { it.id })
-        assertEquals(2, payload.liveUrls.size)
-        assertTrue(payload.liveUrls.all { it.isNotBlank() })
-        assertEquals(listOf("douyin-hot", "bb-movie"), payload.order)
-        assertEquals(mapOf("douyin-hot" to 10, "bb-movie" to 8), payload.weights)
-    }
-
-    @Test
-    fun `tampered source config envelope is rejected by checksum`() {
-        // 改掉一个 URL 但保留原 checksum，必须被完整性校验拦下（证明校验不是空转）。
-        val tampered = load("envelope_v1.json")
-            .replace("https://live.example.com/huya.m3u", "https://evil.example.com/huya.m3u")
-        val result = SourceConfigBackup.parse(tampered)
-        assertNotNull(result.error)
-        assertTrue(checkNotNull(result.error).contains("校验失败"))
-        assertNull(result.payload)
     }
 
     @Test

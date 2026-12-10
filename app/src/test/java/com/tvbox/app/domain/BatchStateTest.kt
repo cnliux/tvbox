@@ -39,10 +39,6 @@ class BatchStateTest {
         assertTrue(importStatusMessage(failed).contains("域名解析失败"))
         assertTrue(importStatusMessage(failed).contains("保留上次成功配置"))
         assertEquals("预览 5 条，跳过 2 条", importStatusMessage(ImportUiState(previewCount = 5, skippedCount = 2)))
-        val blocked = backupExportState(hasSensitiveKeys = true)
-        assertFalse(blocked.canExport)
-        assertTrue(blocked.message!!.contains("阻止导出"))
-        assertTrue(backupExportState(hasSensitiveKeys = false).sanitized)
         assertEquals("可用 120ms", sourceStatusLabel(SourceHealthSnapshot("x", SourceAvailability.Available, latencyMs = 120)))
     }
 

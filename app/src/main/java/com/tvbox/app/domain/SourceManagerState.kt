@@ -2,8 +2,8 @@ package com.tvbox.app.domain
 
 /**
  * 源管理状态层（第 87/88/89/113/114/115/116/154/155/156/157 轮）。
- * 与第 73 轮 `SubscriptionDiagnostics`、第 90 轮 `SourceConfigBackup` 联动：
- * 探活结果决定状态标签与是否参与 fan-out，排序/权重与备份共用同一份顺序。
+ * 与第 73 轮 `SubscriptionDiagnostics` 联动：
+ * 探活结果决定状态标签与是否参与 fan-out，排序/权重共用同一份顺序。
  */
 
 enum class SourceAvailability { Available, Degraded, Unavailable, Unknown }
@@ -78,17 +78,4 @@ fun importStatusMessage(state: ImportUiState): String {
         return "$reason，已保留上次成功配置"
     }
     return "预览 ${state.previewCount} 条，跳过 ${state.skippedCount} 条"
-}
-
-data class BackupUiState(
-    val canExport: Boolean = true,
-    val sanitized: Boolean = true,
-    val message: String? = null,
-)
-
-/** 导出前自检：不通过时禁止导出，避免把凭据写进可分享的备份。 */
-fun backupExportState(hasSensitiveKeys: Boolean): BackupUiState = if (hasSensitiveKeys) {
-    BackupUiState(canExport = false, sanitized = false, message = "检测到敏感字段，已阻止导出")
-} else {
-    BackupUiState(canExport = true, sanitized = true, message = "备份不含密钥")
 }

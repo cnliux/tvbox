@@ -15,7 +15,7 @@ import kotlinx.serialization.json.putJsonObject
 /**
  * P1-09：`remote_profile.json` 的纯领域模型 + 编解码（schemaVersion 2）。
  *
- * 设计口径与 `SourceConfigBackup` 一致：先构造**不含 checksum 的规范 body**，
+ * 设计口径与信封类导出一致：先构造**不含 checksum 的规范 body**，
  * 对 `body.toString()` 取 SHA-256；导入时剔除 checksum 字段后同法重算比对，
  * 校验失败整份拒绝，绝不把半套配置写进设置。旧格式（无 checksum）放行以兼容手工编辑。
  *
