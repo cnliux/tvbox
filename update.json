@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.96/20096",
-  "versionCode": 20096,
-  "versionName": "1.0.96",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.96/juhe-video-v1.0.96.apk",
-  "apkSha256": "64435ca9e01151eecf45823733ca451265e68e794ff9dfaf0dc0cfdb0a525fe3",
-  "apkSize": 27245613,
+   "createdBy": "1.0.97/20097",
+  "versionCode": 20097,
+  "versionName": "1.0.97",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.97/juhe-video-v1.0.97.apk",
+  "apkSha256": "ae5900f34dfba720b796b01353beba1fbc66ff89031a0594f380db5f50629434",
+  "apkSize": 27245617,
   "force": false,
   "changelog": [],
-  "release_highlights": ["电视搜索页新增「远程搜索」：按一下电视出二维码，手机扫码在网页顶部输入片名，电视立即出搜索结果，可连续提交，遥控器不用再一个字母一个字母戳。", "手机点播竖屏播放不再强制横屏：进入播放页保持竖屏小窗，右上「⛶」一键全屏（横屏后选集/倍速/线路全都有），再点一下退回竖屏。", "历史记录更聪明：原来源失效时自动跨源找到同一部剧继续播，并把这条记录改挂到新源，下次不再反复撞坏源。"],
+  "release_highlights": ["手机点播进入播放页**直接横屏全屏**（跟随传感器可 180° 翻转），不再默认竖屏小窗；「⛶」按钮改为横竖切换。", "远程管理网页（9527）的「平台站点」分区新增第三方代理管理：一键开关、内置默认模板常驻显示、自定义模板在线编辑，还有「填入标准模板」「恢复内置默认」。", "内置第三方代理移除了已下线的 cfss.cc，只保留 mursor；已保存的自定义模板不受影响。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.96/juhe-video-v1.0.96.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.96/juhe-video-v1.0.96.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.97/juhe-video-v1.0.97.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.97/juhe-video-v1.0.97.apk"
   ]
 }
