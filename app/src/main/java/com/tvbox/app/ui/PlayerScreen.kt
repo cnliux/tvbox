@@ -246,6 +246,12 @@ fun PlayerScreen(
     val uiPosition = playbackHost.progress.positionMs
     val uiDuration = playbackHost.progress.durationMs
     val uiPlaying = playbackHost.wantsToPlay
+    // AB 循环：播放会话级状态（不持久化）；换片/换源时复位，避免跨集误用旧时间点。
+    // 声明必须早于下方轮询协程：currentAbLoop 直接读取该变量，后置声明会构成前向引用。
+    var abLoopState by remember { mutableStateOf(AbLoopState()) }
+    LaunchedEffect(movie.apiLineId, movie.id, state.playerSourceIndex) {
+        abLoopState = AbLoopState()
+    }
     // 轮询协程只启动一次，用 rememberUpdatedState 读取最新 AB 状态，避免每次设点都重建协程。
     val currentAbLoop by rememberUpdatedState(abLoopState)
     LaunchedEffect(player, lifecycleOwner) {
@@ -287,13 +293,10 @@ fun PlayerScreen(
         }
     }
     var playbackIssue by remember { mutableStateOf<PlaybackIssueNotice?>(null) }
+    // 跨源救援每部影片最多触发一次：线路再次耗尽时不再重复发起全网找片，避免搜索风暴。
+    var crossSourceRescueTried by remember(movie.apiLineId, movie.id) { mutableStateOf(false) }
     var seekGesturePrompt by remember { mutableStateOf<String?>(null) }
     var seekGesturePromptNonce by remember { mutableIntStateOf(0) }
-    // AB 循环：播放会话级状态（不持久化）；换片/换源时复位，避免跨集误用旧时间点。
-    var abLoopState by remember { mutableStateOf(AbLoopState()) }
-    LaunchedEffect(movie.apiLineId, movie.id, state.playerSourceIndex) {
-        abLoopState = AbLoopState()
-    }
     var playbackNoticeNonce by remember { mutableIntStateOf(0) }
     var playbackNotice by remember { mutableStateOf<String?>(null) }
     val bufferMonitor = remember { PlaybackBufferMonitor() }
@@ -488,9 +491,15 @@ fun PlayerScreen(
         }
     }
 
-    val handlePlaybackIssue = issue@ { issueType: PlaybackIssueType, switchPrefix: String, finalPrefix: String, message: String ->
+    fun handlePlaybackIssue(
+        issueType: PlaybackIssueType,
+        switchPrefix: String,
+        finalPrefix: String,
+        message: String,
+        persistent: Boolean = true,
+    ) {
         val currentState = actions.state.value
-        if (!session.canPlay || !isCurrentPlayback()) return@issue
+        if (!session.canPlay || !isCurrentPlayback()) return
         val resumePosition = resumeAnchor.positionForFailure(player.currentPosition)
         saveCurrentProgress(resumePosition, player.duration.takeIf { it > 0 } ?: 0)
         val failedSources = failedSourceIndexes + currentState.playerSourceIndex
@@ -514,14 +523,43 @@ fun PlayerScreen(
             playbackNoticeNonce++
         } else {
             playbackNotice = null
-            val errorMessage = if (!currentState.appSettings.playbackAgentAutoSwitchEnabled) {
+            val autoSwitchEnabled = currentState.appSettings.playbackAgentAutoSwitchEnabled
+            val errorMessage = if (!autoSwitchEnabled) {
                 "$message（播放管家自动换线已关闭）"
-            } else if (currentState.detailMovie?.playSources.orEmpty().size > 1) {
-                "$finalPrefix：$message"
-            } else {
+            } else if (finalPrefix.isBlank() ||
+                currentState.detailMovie?.playSources.orEmpty().size <= 1
+            ) {
                 message
+            } else {
+                "$finalPrefix：$message"
             }
-            playbackIssue = PlaybackIssueNotice(issueType, errorMessage)
+            if (autoSwitchEnabled && !crossSourceRescueTried) {
+                // 当前源内线路全部耗尽：播放管家最后兜底，跨源按片名找同名影片续播。
+                crossSourceRescueTried = true
+                playbackNotice = "播放管家：本源线路已用尽，正在其它源查找同名影片…"
+                playbackNoticeNonce++
+                actions.rescuePlaybackAcrossSources(
+                    positionMs = resumePosition,
+                    playWhenReady = player.playWhenReady,
+                ) { rescued ->
+                    if (rescued) {
+                        playbackNotice = "播放管家：已切换到其它源的同名线路继续播放"
+                        playbackNoticeNonce++
+                    } else if (persistent) {
+                        playbackNotice = null
+                        playbackIssue = PlaybackIssueNotice(issueType, errorMessage)
+                    } else {
+                        // 轻提示路径：失败卡已常驻提供重试/换线操作，底部文字到时自动消失。
+                        playbackNotice = errorMessage
+                        playbackNoticeNonce++
+                    }
+                }
+            } else if (persistent) {
+                playbackIssue = PlaybackIssueNotice(issueType, errorMessage)
+            } else {
+                playbackNotice = errorMessage
+                playbackNoticeNonce++
+            }
         }
     }
 
@@ -533,6 +571,7 @@ fun PlayerScreen(
                 messages.switchPrefix,
                 messages.finalPrefix,
                 messages.message,
+                persistent = true,
             )
         }
     }
@@ -572,6 +611,7 @@ fun PlayerScreen(
                     "播放管家：当前线路播放失败",
                     "播放失败，播放管家已尝试所有可用线路",
                     message,
+                    persistent = true,
                 )
             }
 
@@ -852,13 +892,14 @@ fun PlayerScreen(
         autoReconnectTried += 1
         handlePlaybackIssue(
             PlaybackIssueType.Error,
-            "播放管家：首帧超时，正在自动换线",
-            "首帧超时，播放管家已尝试所有可用线路",
-            "首帧超时，正在自动换线",
+            "播放管家：首帧超时",
+            "",
+            "首帧超时未出画面，可点重试或换线路再试",
+            persistent = false,
         )
     }
 
-    PromptTimer(nonce = playbackNoticeNonce, hideDelayMs = 2_000L) { playbackNotice = null; playbackNoticeNonce = 0 }
+    PromptTimer(nonce = playbackNoticeNonce, hideDelayMs = 4_000L) { playbackNotice = null; playbackNoticeNonce = 0 }
     LaunchedEffect(bufferingCheckNonce, bufferingPlaybackKey) {
         val watchedPlaybackKey = bufferingPlaybackKey ?: return@LaunchedEffect
         delay(PlaybackBufferMonitor.DEFAULT_CONTINUOUS_BUFFER_THRESHOLD_MS)
@@ -1297,6 +1338,27 @@ fun PlayerScreen(
                         resumeAnchor.positionForFailure(player.currentPosition),
                         playWhenReady = true,
                     )
+                }
+            } else {
+                null
+            },
+            // 失败卡上的手动跨源救援：不受「每片自动一次」限制，用户随时可再发起；
+            // ViewModel 内的进行中守卫防止并发重复探测。
+            onRescue = if (failureKind != null && state.appSettings.playbackAgentAutoSwitchEnabled) {
+                {
+                    playbackNotice = "播放管家：正在其它源查找同名影片…"
+                    playbackNoticeNonce++
+                    actions.rescuePlaybackAcrossSources(
+                        positionMs = resumeAnchor.positionForFailure(player.currentPosition),
+                        playWhenReady = true,
+                    ) { rescued ->
+                        playbackNotice = if (rescued) {
+                            "播放管家：已切换到其它源的同名线路继续播放"
+                        } else {
+                            "未在其它源找到可播的同名影片"
+                        }
+                        playbackNoticeNonce++
+                    }
                 }
             } else {
                 null

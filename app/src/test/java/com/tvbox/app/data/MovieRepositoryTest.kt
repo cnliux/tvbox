@@ -444,7 +444,7 @@ class MovieRepositoryTest {
                 }
             },
         ))
-        val movie = repo.resolveMovieOnAlternativeLine("dead", "测试影片")
+        val movie = repo.resolveMovieOnAlternativeLine("dead", "测试影片", emptySet())
         assertEquals("good", movie?.apiLineId)
         assertEquals(42, movie?.id)
         assertTrue(movie!!.playSources.any { it.episodes.isNotEmpty() })

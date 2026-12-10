@@ -2561,7 +2561,33 @@ class TvBoxViewModel(
             try {
                 repository.getDetailProgressively(apiLineId = apiLineId, id = movieId).collect { update ->
                     // 渐进补线的迟到结果只属于本次请求；换片/返回后不得覆盖新详情。
-                    if (lastDetailRequest != requestKey || _state.value.screen != TvScreen.Detail) return@collect
+                    if (lastDetailRequest != requestKey) return@collect
+                    if (_state.value.screen == TvScreen.Player) {
+                        // 播放中不中断补线：把后到的同名源线路追加进线路池，
+                        // 播放管家的换线候选随详情进度持续变大；只追加线路，
+                        // 不改当前选中源/集数/进度，避免打断正在播的画面。
+                        if (update.error != null) return@collect
+                        _state.update { current ->
+                            val active = current.detailMovie ?: return@update current
+                            if (active.id != update.movie.id || active.apiLineId != update.movie.apiLineId) {
+                                return@update current
+                            }
+                            val merged = (active.playSources + update.movie.playSources)
+                                .distinctBy { source -> source.episodes.map { it.url } }
+                            if (merged.size == active.playSources.size &&
+                                current.detailCompletedSources == update.completedSources
+                            ) {
+                                return@update current
+                            }
+                            current.copy(
+                                detailMovie = active.copy(playSources = merged),
+                                detailCompletedSources = update.completedSources,
+                                detailTotalSources = update.totalSources,
+                            )
+                        }
+                        return@collect
+                    }
+                    if (_state.value.screen != TvScreen.Detail) return@collect
                     // 主源获取失败（repository 发出降级 error 信号）：直接展示错误，不进入正常渲染。
                     if (update.error != null) {
                         _state.update {
@@ -2894,6 +2920,83 @@ class TvBoxViewModel(
             return PlaybackAgentDecision(nextSourceIndex = null)
         }
         return decision
+    }
+
+    /** 播放管家跨源救援的进行中标记：同一次只允许一路找片请求。 */
+    private var playbackRescueInFlight = false
+
+    /**
+     * 播放管家线路耗尽后的最后兜底：在当前线路池之外的其它已启用源里按片名找同名影片，
+     * 找到即把它的线路追加进线路池并直接切到对应集续播（不替换影片身份）。
+     *
+     * [onResult] 在主线程回调：true=已切到新源线路；false=未找到可用替代源。
+     */
+    fun rescuePlaybackAcrossSources(
+        positionMs: Long,
+        playWhenReady: Boolean,
+        onResult: (Boolean) -> Unit,
+    ) {
+        if (playbackRescueInFlight) return
+        val current = _state.value
+        val movie = current.detailMovie ?: run { onResult(false); return }
+        playbackRescueInFlight = true
+        val triedLineIds = movie.playSources
+            .mapNotNull { it.lineId.takeIf(String::isNotBlank) }
+            .toSet()
+        viewModelScope.launch {
+            var rescued = false
+            try {
+                val alt = runCatching {
+                    repository.resolveMovieOnAlternativeLine(movie.apiLineId, movie.name, triedLineIds)
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                }.getOrNull()
+                val newSources = alt?.playSources.orEmpty().filter { source ->
+                    source.episodes.any { it.url.isNotBlank() } &&
+                        movie.playSources.none { existing ->
+                            existing.episodes.map { it.url } == source.episodes.map { it.url }
+                        }
+                }
+                if (alt == null || newSources.isEmpty()) return@launch
+                val active = _state.value.detailMovie ?: return@launch
+                if (active.id != movie.id || active.apiLineId != movie.apiLineId) return@launch
+                val episodeTitle = active.playSources
+                    .getOrNull(_state.value.playerSourceIndex)
+                    ?.episodes?.getOrNull(_state.value.playerEpisodeIndex)
+                    ?.title.orEmpty()
+                val targetIndex = active.playSources.size
+                val targetEpisodeIndex = correspondingEpisodeIndex(
+                    source = newSources.first(),
+                    title = episodeTitle,
+                    fallbackIndex = _state.value.playerEpisodeIndex,
+                ) ?: 0
+                _state.update { st ->
+                    val playing = st.detailMovie ?: return@update st
+                    st.copy(
+                        detailMovie = playing.copy(playSources = playing.playSources + newSources),
+                        selectedSourceIndex = targetIndex,
+                        selectedEpisodeIndex = targetEpisodeIndex,
+                        playerSourceIndex = targetIndex,
+                        playerEpisodeIndex = targetEpisodeIndex,
+                        playerStartPositionMs = positionMs,
+                        playerPlayWhenReady = playWhenReady,
+                    )
+                }
+                rescued = true
+                val evidence = com.tvbox.app.domain.PlaybackEvidence(
+                    atMs = System.currentTimeMillis(),
+                    source = newSources.first().name.ifBlank { alt.apiLineName },
+                    event = com.tvbox.app.domain.PlaybackEvidenceEvent.AutoSwitch,
+                    detail = "当前源线路耗尽，跨源在「${alt.apiLineName}」找到同名影片",
+                    actionResult = "已切换到新源线路继续播放",
+                )
+                runCatching { playbackHealthRepository.recordEvidence(evidence) }
+                    .onSuccess { list -> _state.update { it.copy(playbackEvidence = list) } }
+            } finally {
+                playbackRescueInFlight = false
+                onResult(rescued)
+            }
+        }
     }
 
     fun recordPlaybackSuccess() {

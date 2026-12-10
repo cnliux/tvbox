@@ -407,24 +407,44 @@ class DefaultMovieRepository(
     }
 
     /**
-     * 原源失效时的跨源同名找片：其余已启用源按健康分降序逐个尝试，
-     * 熔断冷却中的源直接跳过（不再反复撞死源），命中「有可播线路」即返回。
+     * 原源失效时的跨源同名找片：其余已启用源并发探测（限流 + 总预算），
+     * 熔断冷却中的源直接跳过（不再反复撞死源），最先命中「有可播线路」的源即返回，
+     * 并把命中站点的全部可播线路展开进结果，供播放管家换线池直接使用。
      */
-    override suspend fun resolveMovieOnAlternativeLine(apiLineId: String, movieName: String): Movie? {
+    override suspend fun resolveMovieOnAlternativeLine(
+        apiLineId: String,
+        movieName: String,
+        excludeApiLineIds: Set<String>,
+    ): Movie? {
         if (movieName.isBlank()) return null
         val candidates = apiLines
-            .filterNot { it.id == apiLineId }
+            .filterNot { it.id == apiLineId || it.id in excludeApiLineIds }
+            .filterNot { sourceHealth.isCoolingDown(it.id, sourceCircuitBreakerEnabled) }
             .sortedByDescending { sourceHealth.score(it.id) }
-        for (line in candidates) {
-            if (sourceHealth.isCoolingDown(line.id, sourceCircuitBreakerEnabled)) continue
-            val movie = runCatching {
-                withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(DETAIL_SOURCE_TIMEOUT_MS * 2) { findSameMovie(line, movieName) }
+        if (candidates.isEmpty()) return null
+        return coroutineScope {
+            val probeSemaphore = Semaphore(ALTERNATIVE_RESOLVE_MAX_PARALLEL)
+            val hit = CompletableDeferred<Movie>()
+            val jobs = candidates.map { line ->
+                launch(Dispatchers.IO) {
+                    probeSemaphore.withPermit {
+                        if (hit.isCompleted) return@withPermit
+                        val movie = runCatching {
+                            withTimeoutOrNull(DETAIL_SOURCE_TIMEOUT_MS * 2) {
+                                findSameMovie(line, movieName)
+                            }
+                        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                            ?.takeIf { it.playSources.any { source -> source.episodes.isNotEmpty() } }
+                            ?: return@withPermit
+                        val expanded = movie.copy(playSources = movie.toLinePlaySources())
+                        if (expanded.playSources.isNotEmpty()) hit.complete(expanded)
+                    }
                 }
-            }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: continue
-            if (movie.playSources.any { it.episodes.isNotEmpty() }) return movie
+            }
+            val winner = withTimeoutOrNull(ALTERNATIVE_RESOLVE_TOTAL_BUDGET_MS) { hit.await() }
+            jobs.forEach { it.cancel() }
+            winner
         }
-        return null
     }
 
     override fun getDetailProgressively(apiLineId: String, id: Int): Flow<MovieDetailUpdate> = channelFlow {
@@ -479,14 +499,14 @@ class DefaultMovieRepository(
             return@channelFlow
         }
         val lines = prioritizedLines(apiLineId)
-        val primarySource = primary.toLinePlaySource()
+        val primarySources = primary.toLinePlaySources()
         val sourceMutex = Mutex()
-        val matchedSources = mutableMapOf<String, PlaySource>()
+        val matchedSources = mutableMapOf<String, List<PlaySource>>()
         var completedSources = 1
 
         send(
             MovieDetailUpdate(
-                movie = primary.copy(playSources = listOfNotNull(primarySource)),
+                movie = primary.copy(playSources = primarySources.ifEmpty { primary.playSources }),
                 completedSources = completedSources,
                 totalSources = lines.size,
             ),
@@ -507,7 +527,7 @@ class DefaultMovieRepository(
                                     // 网络读取若不切 IO 会阻塞主线程并堆积按键事件。
                                     Result.success(
                                         withContext(Dispatchers.IO) {
-                                            findSameMovie(line, primary.name)?.toLinePlaySource()
+                                            findSameMovie(line, primary.name)?.toLinePlaySources()
                                         },
                                     )
                                 }
@@ -531,13 +551,12 @@ class DefaultMovieRepository(
 
                         sourceMutex.withLock {
                             completedSources += 1
-                            matched?.let { matchedSources[line.id] = it }
+                            matched?.takeIf { it.isNotEmpty() }?.let { matchedSources[line.id] = it }
                             val sources = buildList {
-                                primarySource?.let(::add)
+                                addAll(primarySources)
                                 lines
                                     .filterNot { it.id == primary.apiLineId }
-                                    .mapNotNull { matchedSources[it.id] }
-                                    .forEach(::add)
+                                    .forEach { line -> matchedSources[line.id]?.let(::addAll) }
                             }
                             // 挂起 send：rendezvous 通道上 trySend 会在收集方忙于消费上一条时丢包，
                             // 并发补齐（多源同毫秒完成）时最后一条全量快照可能永久缺失。
@@ -662,15 +681,32 @@ class DefaultMovieRepository(
         return shorter.length.toDouble() / longer.length.toDouble() >= 0.85
     }
 
-    private fun Movie.toLinePlaySource(): com.tvbox.app.domain.PlaySource? {
-        val selected = playSources.getOrNull(preferredSourceIndex()) ?: return null
-        if (selected.episodes.isEmpty()) return null
-        return selected.copy(
-            name = apiLineName,
-            lineId = apiLineId,
-            lineName = apiLineName,
-            sourceName = selected.name,
-        )
+    private fun Movie.toLinePlaySources(): List<com.tvbox.app.domain.PlaySource> {
+        // 把站点详情里的全部可播线路展开进换线池：首选线路沿用源级标识并保持
+        // 「源名」标签（与既有健康键、测速、去重逻辑兼容），其余线路带
+        // 「源名·线路名」前缀便于面板区分；同站点线路共享 lineId，测速/延迟天然复用。
+        val preferred = preferredSourceIndex()
+        return playSources.mapIndexed { index, source ->
+            if (source.episodes.isEmpty()) return@mapIndexed null
+            if (index == preferred) {
+                source.copy(
+                    name = apiLineName,
+                    lineId = apiLineId,
+                    lineName = apiLineName,
+                    sourceName = source.name,
+                )
+            } else {
+                val lineLabel = source.name
+                    .ifBlank { "线路${index + 1}" }
+                    .let { if (it == apiLineName) "线路${index + 1}" else it }
+                source.copy(
+                    name = "$apiLineName·$lineLabel",
+                    lineId = apiLineId,
+                    lineName = apiLineName,
+                    sourceName = source.name,
+                )
+            }
+        }.filterNotNull()
     }
 
     private fun normalizeTitle(title: String): String {
@@ -859,6 +895,10 @@ class DefaultMovieRepository(
         const val MAX_PROBE_PARALLEL_SOURCES = 3
         const val SEARCH_TIMEOUT_MS = 6_000L
         const val DETAIL_SOURCE_TIMEOUT_MS = 4_000L
+        /** 跨源同名找片的并发探测上限（内部限流，避免一次打满全部源）。 */
+        const val ALTERNATIVE_RESOLVE_MAX_PARALLEL = 4
+        /** 跨源同名找片的整体预算：超时未命中即放弃，避免救援长时间挂起。 */
+        const val ALTERNATIVE_RESOLVE_TOTAL_BUDGET_MS = 20_000L
         /** PE-5：镜像均分预算后的单次尝试下限，避免镜像过多时每跳只剩几百毫秒。 */
         const val MIN_MIRROR_ATTEMPT_MS = 1_000L
         const val SPEED_TEST_TIMEOUT_MS = 10_000L

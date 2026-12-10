@@ -54,8 +54,15 @@ interface MovieRepository {
     /**
      * 原源失效时的跨源同名找片：在其余已启用源（按健康分、跳过熔断冷却中的源）里
      * 按片名匹配并返回带播放线路的完整详情；找不到返回 null。
+     *
+     * @param excludeApiLineIds 额外排除的源 id（例如播放管家换线已试过且失败的线路所属源），
+     *   避免救援时反复撞回已知失效的源。
      */
-    suspend fun resolveMovieOnAlternativeLine(apiLineId: String, movieName: String): Movie? = null
+    suspend fun resolveMovieOnAlternativeLine(
+        apiLineId: String,
+        movieName: String,
+        excludeApiLineIds: Set<String> = emptySet(),
+    ): Movie? = null
 
     /**
      * 探测该影片在「任一已启用源」中的已知最大集数，供历史跨源更新检查使用。

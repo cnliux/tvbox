@@ -203,6 +203,8 @@ internal fun PlaybackStatusOverlay(
     status: PlaybackStatus,
     onRetry: () -> Unit = {},
     onNext: (() -> Unit)? = null,
+    /** 点播线路耗尽时的手动跨源救援入口；为空时不显示该按钮。 */
+    onRescue: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     retryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     finishedBackFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
@@ -268,6 +270,9 @@ internal fun PlaybackStatusOverlay(
                     val nextLabel = status.nextLabel
                     if (nextLabel != null && onNext != null) {
                         ControlButton(nextLabel, onNext)
+                    }
+                    if (onRescue != null) {
+                        ControlButton("其它源找同名", onRescue)
                     }
                 }
             }

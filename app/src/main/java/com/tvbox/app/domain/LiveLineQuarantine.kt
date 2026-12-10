@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 传入 [store] 后快照可跨重启沿用；未传时退化为纯内存（单测默认路径）。
  * 全部线路都被隔离时调用方必须回退原下标——绝不因隔离造成彻底无源。
  */
-fun interface QuarantineSnapshotStore {
+interface QuarantineSnapshotStore {
     fun load(): Map<String, Int>
     fun save(snapshot: Map<String, Int>)
 }
