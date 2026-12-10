@@ -1398,31 +1398,12 @@ fun PlayerScreen(
                 ),
             )
         }
-        PlayerChrome(
-            state = chrome,
-            data = PlayerChromeData(
-                title = movie.name,
-                episodes = chromeEpisodeTitles,
-                sources = chromeSources,
-                episodeIndex = currentEpisodeIndex,
-                sourceIndex = state.playerSourceIndex,
-                sourceEnabled = chromeSourceEnabled,
-                positionMs = uiPosition,
-                durationMs = uiDuration,
-                bufferedMs = playbackHost.progress.bufferedMs,
-                playing = uiPlaying,
-                speed = state.playerSpeed,
-                resizeMode = videoScaleMode,
-                sourceLatencies = state.sourceLatencies,
-                buffering = player.playbackState == Player.STATE_BUFFERING,
-                audioTracks = playerTracks.audioTracks,
-                subtitleTracks = playerTracks.subtitleTracks,
-                playbackInfo = diagnostics?.info,
-                decoderStrategy = state.appSettings.decoderStrategy,
-                decoderFallbackKinds = HardwareDecoderFallbackNotice.kinds,
-                playbackUrls = chromePlaybackUrls,
-            ),
-            capabilities = PlayerChromeCapabilities(
+        // 卡顿优化：本页每 250ms 进度 tick 重组一次，capabilities/actions 若就地重建，
+        // 共享层按引用做的 remember 缓存会全部失效，控件树（顶栏/面板/功能行）每 tick 白白重组。
+        // 这里显式记忆：lambda 只捕获 remember 的稳定实例与 by-remember 委托变量，
+        // key 覆盖所有影响文案/语义的取值，取值变化时才重建。
+        val chromeCapabilities = remember(canCast, castingDevice, isTelevision, abLoopState) {
+            PlayerChromeCapabilities(
                 seek = true,
                 episodes = true,
                 sources = true,
@@ -1442,7 +1423,9 @@ fun PlayerScreen(
                 castActive = castingDevice != null,
                 // 手机/平板点播提供全屏切换（与直播竖版同规则：竖屏精简只留全屏+返回）。
                 orientation = !isTelevision,
-                lock = playbackSettings.gestureLockEnabled,
+                // 锁定按钮触摸端常显（不再跟随 gestureLockEnabled）：
+                // 用户需要「防误触」入口；gestureLockEnabled 只控制双击手势锁屏，不影响按钮。
+                lock = true,
                 // AB 循环：单按钮状态机（关闭 → 设 A → 设 B 开启 → 关闭），
                 // 竖屏精简模式会由共享层自动清空 actions，与既有裁剪规则一致。
                 actions = listOfNotNull(
@@ -1466,9 +1449,12 @@ fun PlayerScreen(
                         null
                     },
                 ),
-            ),
-            hiddenControls = state.appSettings.playerHiddenControls,
-            actions = PlayerChromeActions(
+            )
+        }
+        val chromeActions = remember(
+            state, player, actions, uiDuration, currentEpisodeIndex, videoScaleContentKey,
+        ) {
+            PlayerChromeActions(
                 onToggle = { togglePlaybackByGesture() },
                 onSeek = { position ->
                     val nowMs = System.currentTimeMillis()
@@ -1504,17 +1490,44 @@ fun PlayerScreen(
                     if (castingDevice != null) stopCasting() else castDialogVisible = true
                 },
                 onLockChange = { locked ->
-                    if (playbackSettings.gestureLockEnabled) {
-                        chrome.interaction++
-                        if (locked) {
-                            touchController.cancelPendingGestures()
-                        }
-                        seekGesturePrompt = if (locked) "播放已锁定" else "已解锁"
-                        seekGesturePromptNonce++
+                    // 不再跟随 gestureLockEnabled：锁屏按钮是常显入口，锁定/解锁必须始终生效。
+                    chrome.interaction++
+                    if (locked) {
+                        touchController.cancelPendingGestures()
                     }
+                    seekGesturePrompt = if (locked) "播放已锁定" else "已解锁"
+                    seekGesturePromptNonce++
                 },
                 onInteraction = { chrome.interaction++ },
+            )
+        }
+        PlayerChrome(
+            state = chrome,
+            data = PlayerChromeData(
+                title = movie.name,
+                episodes = chromeEpisodeTitles,
+                sources = chromeSources,
+                episodeIndex = currentEpisodeIndex,
+                sourceIndex = state.playerSourceIndex,
+                sourceEnabled = chromeSourceEnabled,
+                positionMs = uiPosition,
+                durationMs = uiDuration,
+                bufferedMs = playbackHost.progress.bufferedMs,
+                playing = uiPlaying,
+                speed = state.playerSpeed,
+                resizeMode = videoScaleMode,
+                sourceLatencies = state.sourceLatencies,
+                buffering = player.playbackState == Player.STATE_BUFFERING,
+                audioTracks = playerTracks.audioTracks,
+                subtitleTracks = playerTracks.subtitleTracks,
+                playbackInfo = diagnostics?.info,
+                decoderStrategy = state.appSettings.decoderStrategy,
+                decoderFallbackKinds = HardwareDecoderFallbackNotice.kinds,
+                playbackUrls = chromePlaybackUrls,
             ),
+            capabilities = chromeCapabilities,
+            hiddenControls = state.appSettings.playerHiddenControls,
+            actions = chromeActions,
             touch = isMobile,
             episodeSortReverse = state.appSettings.episodeSortReverse,
             onSortReverse = { actions.toggleEpisodeSortReverse() },

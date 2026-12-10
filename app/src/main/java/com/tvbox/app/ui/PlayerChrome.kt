@@ -92,6 +92,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -489,15 +490,23 @@ internal fun PlayerChromeCapabilities.forSurface(
 
 /**
  * 按屏幕方向裁剪控件能力：
- * - 竖版且本页提供全屏入口时，只保留全屏（返回由触摸布局固定提供），其余按钮关闭；
+ * - 竖版且本页提供全屏入口时精简底栏；点播保留基础传输控件
+ *   （进度条 / 播放暂停 / 上下集 / ±10s / 投屏），直播与平台直播竖屏维持原有精简（页面另有换台入口）；
+ *   返回由触摸布局顶栏固定提供；
  * - 横屏与电视端保持页面注入的完整能力，避免键位/手势/按钮集合被竖版规则带偏。
  *
  * 页面仍注入完整能力，裁剪只发生在共享层，避免各页为竖版另写散装 if。
  */
-internal fun PlayerChromeCapabilities.forOrientation(portrait: Boolean): PlayerChromeCapabilities =
+internal fun PlayerChromeCapabilities.forOrientation(
+    portrait: Boolean,
+    surface: PlayerSurface = PlayerSurface.Vod,
+): PlayerChromeCapabilities =
     if (portrait && orientation) {
+        // 点播竖屏保留 seek 能力：底部基础栏（播放/快进退/进度）随之渲染；
+        // 其余竖屏场景保持 seek=false，走原有的「只留顶栏」精简路径。
+        val keepBasicControls = surface == PlayerSurface.Vod
         copy(
-            seek = false,
+            seek = if (keepBasicControls) this.seek else false,
             episodes = false,
             sources = false,
             speed = false,
@@ -599,7 +608,7 @@ internal fun PlayerChrome(
         capabilities
             // 场景清单 → 全局隐藏（兼容旧设置）→ 场景独立隐藏 → 竖版裁剪。
             .forSurface(surface, hiddenControls, hiddenControlsBySurface[surface.storageKey].orEmpty())
-            .forOrientation(portrait)
+            .forOrientation(portrait, surface)
     }
     AnimatedVisibility(
         visible = state.visible,
@@ -875,7 +884,18 @@ private fun PlayerChromeTouch(
 ) {
     // v1.0.69 双端按钮样式统一后不再区分宽窄布局：功能行统一为 TV 同款
     // ControlButton 单行横向滚动，窄屏不再需要 wide 分支的换行网格。
-    val episodeTitle = data.subtitle.orEmpty()
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    // 卡顿优化：播放进度每 250ms 刷新一次，data 随之整体换新实例。
+    // 这里缓存一份「静态视图」——只收录进度条以外的字段：顶栏、面板、功能行
+    // 只依赖这些字段，引用不变即可整棵子树跳过重组；仅进度行跟随 tick 刷新。
+    val staticData = remember(
+        data.title, data.subtitle, data.episodes, data.sources, data.episodeIndex,
+        data.sourceIndex, data.sourceEnabled, data.durationMs, data.playing, data.speed,
+        data.resizeMode, data.sourceLatencies, data.buffering, data.audioTracks,
+        data.subtitleTracks, data.playbackInfo, data.playbackUrls, data.decoderStrategy,
+        data.decoderFallbackKinds, data.epgNow, data.epgNext, data.epgStale,
+        data.hasEpg, data.epgUrl, data.epgSourceLabel,
+    ) { data }
     Box(modifier = modifier.fillMaxSize()) {
         if (state.locked) {
             Box(
@@ -904,74 +924,18 @@ private fun PlayerChromeTouch(
             return@Box
         }
 
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.92f), Color.Transparent))),
-            color = Color.Transparent,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 2.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = { actions.onBack(); state.interaction++ },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text("返回", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = data.title,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (episodeTitle.isNotBlank()) {
-                            Text(
-                                text = episodeTitle,
-                                color = Color.White.copy(alpha = 0.65f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                        }
-                        if (data.buffering) {
-                            Text("缓冲中", color = TvColors.Success, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                // v1.0.69 双端按钮统一：收藏移入底部功能行（对齐 TV 点播）；
-                // 仅竖屏精简（底部栏不渲染）时保留顶栏收藏入口，避免竖屏完全失去收藏能力。
-                if (capabilities.favorite && capabilities.portraitMinimal) {
-                    MobileChip(
-                        text = capabilities.favoriteLabel ?: "★",
-                        modifier = Modifier.width(48.dp),
-                        selected = capabilities.favoriteSelected,
-                        onClick = { actions.onFavorite(); state.interaction++ },
-                    )
-                    Spacer(Modifier.width(4.dp))
-                }
-                if (capabilities.orientation) {
-                    MobileChip(
-                        text = "⛶",
-                        modifier = Modifier.width(48.dp),
-                        onClick = { actions.onOrientation(); state.interaction++ },
-                    )
-                    Spacer(Modifier.width(4.dp))
-                }
-                if (capabilities.lock) {
-                    TextButton(onClick = { state.locked = true; actions.onLockChange(true); state.interaction++ }) {
-                        Text("锁定", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
-        if (capabilities.portraitMinimal) {
-            // 竖版只保留顶部返回/全屏；底部进度、播放与面板入口全部隐藏，避免小画面里挤占全屏按钮。
+        TouchTopBar(
+            data = staticData,
+            capabilities = capabilities,
+            actions = actions,
+            state = state,
+            portrait = portrait,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+        if (capabilities.portraitMinimal && !capabilities.seek) {
+            // 竖版精简且无基础传输能力（直播/平台直播竖屏）：只保留顶部返回/全屏，
+            // 底部进度、播放与面板入口全部隐藏，避免小画面里挤占全屏按钮。
+            // 点播竖屏 seek=true，继续往下渲染基础底栏（播放/±10s/进度/投屏）。
             return@Box
         }
         Surface(
@@ -998,7 +962,7 @@ private fun PlayerChromeTouch(
                 if (state.panel != PlayerPanel.None) {
                     PlayerChromeMobilePanel(
                         section = state.panel,
-                        data = data,
+                        data = staticData,
                         actions = actions,
                         onClose = { state.closePanel() },
                         episodeSortReverse = episodeSortReverse,
@@ -1012,7 +976,7 @@ private fun PlayerChromeTouch(
                 if (capabilities.seek) {
                     MobileProgressRow(
                         positionMs = data.positionMs,
-                        durationMs = data.durationMs,
+                        durationMs = staticData.durationMs,
                         bufferedMs = data.bufferedMs,
                         onScrubbing = { scrubbing -> state.scrubbing = scrubbing; state.interaction++ },
                         onSeek = { actions.onSeek(it); state.interaction++ },
@@ -1032,22 +996,23 @@ private fun PlayerChromeTouch(
                         // 窄屏内边距收紧到 6dp：5 个等分按钮加上 8dp 间距后，
                         // 默认 18dp 内边距会让「上一集」这类四字标签折行。
                         val transferPadding = 6.dp
-                        ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ },
+                        ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ },
                             primary = true, modifier = Modifier.weight(1.2f), horizontalPadding = transferPadding)
                         ControlButton("上一集", { actions.onPrevious(); state.interaction++ },
-                            enabled = data.episodeIndex > 0, modifier = Modifier.weight(1.15f),
+                            enabled = staticData.episodeIndex > 0, modifier = Modifier.weight(1.15f),
                             horizontalPadding = transferPadding)
                         ControlButton("下一集", { actions.onNext(); state.interaction++ },
-                            enabled = data.episodeIndex < data.episodes.lastIndex, modifier = Modifier.weight(1.15f),
+                            enabled = staticData.episodeIndex < staticData.episodes.lastIndex, modifier = Modifier.weight(1.15f),
                             horizontalPadding = transferPadding)
                         // 快进退用固定 10 秒：按钮文案写了秒数，就必须是确定值，
                         // 不能跟随设置里给双击手势用的 fastSeekStepSeconds 漂移。
                         // onSeekBy 内部已做边界钳制、进度保存与「快进 10 秒」提示。
+                        // enabled 依赖实时位置，只能用 data 而不是 staticData。
                         ControlButton("−10s", { actions.onSeekBy(-FAST_SEEK_STEP_MS) },
                             enabled = data.positionMs > 0, modifier = Modifier.weight(1f),
                             horizontalPadding = transferPadding)
                         ControlButton("+10s", { actions.onSeekBy(FAST_SEEK_STEP_MS) },
-                            enabled = data.durationMs <= 0 || data.positionMs < data.durationMs - 1_000L,
+                            enabled = staticData.durationMs <= 0 || data.positionMs < staticData.durationMs - 1_000L,
                             modifier = Modifier.weight(1f), horizontalPadding = transferPadding)
                     }
                 } else {
@@ -1058,17 +1023,24 @@ private fun PlayerChromeTouch(
                     ) {
                         if (capabilities.channel || capabilities.room) {
                             ControlButton(if (capabilities.channel) "上一台" else "上一个", { actions.onPrevious(); state.interaction++ })
-                            ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
+                            ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
                             ControlButton(if (capabilities.channel) "下一台" else "下一个", { actions.onNext(); state.interaction++ })
                         } else {
-                            ControlButton(if (data.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
+                            ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
                         }
                     }
                 }
                 // v1.0.69 双端按钮统一：功能按钮顺序对齐 TV 点播底栏——
-                // 投屏 → 选集 → 线路 → 收藏 → 倍速 → 音轨 → 字幕 → 画面 → 跳过 → 信息 → 地址 → 设置，
+                // 投屏 → 选集 → 线路 → 收藏 → 倍速 → 字幕 → 画面 → 跳过 → 信息 → 地址 → 设置，
                 // 页面自定义按钮其后，手机端特有（音量/调试/重连档位）垫底。
-                val features = buildList {
+                // 音轨按钮暂不下发（功能未开发完，TV 端面板保留）。
+                //
+                // 卡顿优化：整个列表 remember 缓存。key 只含影响按钮文案/可用性的字段，
+                // 250ms 进度 tick 不改变任何 key → 列表与全部 onClick 闭包引用不变，
+                // 下游 ControlButton 逐参比较后整体跳过重组。
+                val features = remember(
+                    staticData, capabilities, state.panel, introSkipSeconds, actions,
+                ) { buildList {
                     if (capabilities.cast) add(ChromeFeature(capabilities.castLabel ?: "投屏", capabilities.castActive) {
                         actions.onCast(); state.interaction++
                     })
@@ -1084,22 +1056,38 @@ private fun PlayerChromeTouch(
                     if (capabilities.favorite) add(ChromeFeature(capabilities.favoriteLabel ?: "收藏", capabilities.favoriteSelected) {
                         actions.onFavorite(); state.interaction++
                     })
-                    if (capabilities.speed) add(ChromeFeature("${formatSpeedLabel(data.speed)}x") {
+                    if (capabilities.speed) add(ChromeFeature("${formatSpeedLabel(staticData.speed)}x") {
                         // 直接切下一档：不再弹层，按钮本身就是档位显示与切换入口。
-                        actions.onSelectSpeed(nextPlaybackSpeed(data.speed)); state.interaction++
+                        actions.onSelectSpeed(nextPlaybackSpeed(staticData.speed)); state.interaction++
                     })
-                    if (capabilities.audioTracks) add(ChromeFeature("音轨", state.panel == PlayerPanel.Audio) {
-                        state.openPanel(PlayerPanel.Audio)
+                    if (capabilities.subtitleTracks) {
+                        // 字幕改为点击循环：关 → 轨1 → 轨2 → … → 关，
+                        // 不再弹面板——手机上看字幕是「有/没有/换一条」的短操作。
+                        val tracks = staticData.subtitleTracks
+                        val activeIndex = tracks.indexOfFirst { it.selected }
+                        add(ChromeFeature(
+                            label = if (activeIndex < 0) "字幕" else "字幕·${activeIndex + 1}",
+                            selected = activeIndex >= 0,
+                        ) {
+                            actions.onSelectSubtitleTrack(nextSubtitleTrackId(tracks, activeIndex))
+                            state.interaction++
+                        })
+                    }
+                    if (capabilities.resize) add(ChromeFeature("画面") {
+                        // 点击直接循环比例，按钮不再显示「画面·原始比例」这类长文案；
+                        // 当前档位由画面变化本身反馈，切换时另有页面 Toast 提示。
+                        actions.onSelectResize(nextVideoScaleMode(staticData.resizeMode)); state.interaction++
                     })
-                    if (capabilities.subtitleTracks) add(ChromeFeature("字幕", state.panel == PlayerPanel.Subtitle) {
-                        state.openPanel(PlayerPanel.Subtitle)
-                    })
-                    if (capabilities.resize) add(ChromeFeature("画面·${data.resizeMode.displayName}") {
-                        actions.onSelectResize(nextVideoScaleMode(data.resizeMode)); state.interaction++
-                    })
-                    if (capabilities.skip) add(ChromeFeature("跳过", state.panel == PlayerPanel.Skip) {
-                        state.openPanel(PlayerPanel.Skip)
-                    })
+                    if (capabilities.skip) {
+                        // 跳过片头改为点击循环档位（0→10→20→30→60→0），
+                        // 滑动面板交互层级太深；片尾仍走 TV 面板/设置。
+                        add(ChromeFeature(
+                            label = if (introSkipSeconds > 0) "跳过·${introSkipSeconds}s" else "跳过",
+                            selected = introSkipSeconds > 0,
+                        ) {
+                            onIntroSkip(nextIntroSkipSeconds(introSkipSeconds)); state.interaction++
+                        })
+                    }
                     if (capabilities.info) add(ChromeFeature("信息", state.panel == PlayerPanel.Info) {
                         state.openPanel(PlayerPanel.Info)
                     })
@@ -1136,7 +1124,7 @@ private fun PlayerChromeTouch(
                             cb(); actions.onInteraction()
                         })
                     }
-                }
+                } }
                 // v1.0.69 双端按钮样式统一：功能行同样复用 TV 点播 ControlButton
                 // （透明底文字按钮，激活/面板打开态用白底胶囊 primary 表达），
                 // 横向滚动兜底按钮溢出，与 TV compact 行为一致。
@@ -1162,6 +1150,130 @@ private data class ChromeFeature(
     val selected: Boolean = false,
     val onClick: () -> Unit,
 )
+
+/**
+ * 纯函数：字幕按钮点击循环的下一档。
+ * 顺序：关 → 轨1 → 轨2 → … → 轨N → 关；返回空字符串表示关闭字幕。
+ * 无可用轨道时保持关闭（点击无副作用）。
+ */
+internal fun nextSubtitleTrackId(tracks: List<PlayerChromeTrack>, activeIndex: Int): String {
+    if (tracks.isEmpty()) return ""
+    // 当前无选中轨道 = 关闭态 → 直接进第一条轨。
+    if (activeIndex < 0) return tracks.first().id
+    if (activeIndex >= tracks.lastIndex) return ""
+    return tracks[activeIndex + 1].id
+}
+
+/** 纯函数：跳过片头按钮点击循环的下一档（0→10→20→30→60→0）。 */
+internal fun nextIntroSkipSeconds(current: Int): Int {
+    val index = introSkipOptions.indexOf(current).let { if (it < 0) 0 else it }
+    return introSkipOptions[(index + 1) % introSkipOptions.size]
+}
+
+/**
+ * 触摸端顶栏：返回 / 标题 / 收藏（竖屏）/ 全屏 / 锁定。
+ *
+ * 单独成函数是为了配合 staticData：进度 tick 时参数全部等值，
+ * 整个顶栏（含渐变背景）跳过重组，不再每 250ms 重建一次。
+ *
+ * 按钮全部改为胶囊底 + ≥48dp 触摸目标：此前「返回」是无底色 TextButton，
+ * 内边距小、又贴在状态栏渐变上，经常点不中（用户反馈）。
+ */
+@Composable
+private fun TouchTopBar(
+    data: PlayerChromeData,
+    capabilities: PlayerChromeCapabilities,
+    actions: PlayerChromeActions,
+    state: PlayerChromeState,
+    portrait: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val episodeTitle = data.subtitle.orEmpty()
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.92f), Color.Transparent))),
+        color = Color.Transparent,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 返回：胶囊底 + 最小 64dp 宽，明确可点区域。
+            MobileChip(
+                text = "返回",
+                modifier = Modifier.widthIn(min = 64.dp),
+                onClick = { actions.onBack(); state.interaction++ },
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = data.title,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (episodeTitle.isNotBlank()) {
+                        Text(
+                            text = episodeTitle,
+                            color = Color.White.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    if (data.buffering) {
+                        Text("缓冲中", color = TvColors.Success, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            // v1.0.69 双端按钮统一：收藏移入底部功能行（对齐 TV 点播）；
+            // 仅竖屏精简（底部栏不渲染）时保留顶栏收藏入口，避免竖屏完全失去收藏能力。
+            if (capabilities.favorite && capabilities.portraitMinimal) {
+                MobileChip(
+                    text = capabilities.favoriteLabel ?: "★",
+                    modifier = Modifier.width(48.dp),
+                    selected = capabilities.favoriteSelected,
+                    onClick = { actions.onFavorite(); state.interaction++ },
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            if (capabilities.orientation) {
+                // 全屏入口改为醒目文字按钮（原 ⛶ 图标太小、看不出可点）：
+                // 白底黑字胶囊，在深色渐变顶栏上对比最强。
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White)
+                        .clickable(role = Role.Button) { actions.onOrientation(); state.interaction++ }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (portrait) "全屏" else "退出全屏",
+                        color = Color.Black,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            if (capabilities.lock) {
+                MobileChip(
+                    text = "锁定",
+                    modifier = Modifier.widthIn(min = 56.dp),
+                    onClick = { state.locked = true; actions.onLockChange(true); state.interaction++ },
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

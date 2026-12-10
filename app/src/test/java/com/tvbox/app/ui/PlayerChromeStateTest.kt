@@ -223,7 +223,7 @@ class PlayerChromeStateTest {
             info = true,
             url = true,
         )
-        val portrait = live.forOrientation(portrait = true)
+        val portrait = live.forOrientation(portrait = true, surface = com.tvbox.app.domain.PlayerSurface.LiveTv)
         assertTrue(portrait.orientation)
         assertTrue(portrait.portraitMinimal)
         assertFalse(portrait.seek)
@@ -236,6 +236,26 @@ class PlayerChromeStateTest {
         assertFalse(portrait.url)
     }
 
+    /** 点播竖屏保留基础传输控件：进度/播放/±10s 与投屏入口可用，面板类入口仍精简。 */
+    @Test
+    fun portraitVodKeepsBasicControls() {
+        val vod = PlayerChromeCapabilities(
+            seek = true,
+            episodes = true,
+            sources = true,
+            speed = true,
+            orientation = true,
+            cast = true,
+        )
+        val portrait = vod.forOrientation(portrait = true, surface = com.tvbox.app.domain.PlayerSurface.Vod)
+        assertTrue(portrait.portraitMinimal)
+        assertTrue(portrait.seek)
+        assertTrue(portrait.cast)
+        assertFalse(portrait.episodes)
+        assertFalse(portrait.sources)
+        assertFalse(portrait.speed)
+    }
+
     @Test
     fun landscapeAndPagesWithoutFullscreenKeepCapabilities() {
         val live = PlayerChromeCapabilities(seek = false, orientation = true, channel = true)
@@ -244,5 +264,35 @@ class PlayerChromeStateTest {
         // 竖版但本页没有全屏入口（如手机点播）不裁剪，避免只剩返回按钮。
         val vod = PlayerChromeCapabilities(seek = true, episodes = true, speed = true)
         assertEquals(vod, vod.forOrientation(portrait = true))
+    }
+
+    // ── 触摸端功能行：字幕 / 跳过改为点击循环 ──
+
+    @Test
+    fun subtitleCycleGoesOffThroughTracksAndWrapsBackToOff() {
+        val tracks = listOf(
+            PlayerChromeTrack(id = "0:0", label = "中文"),
+            PlayerChromeTrack(id = "0:1", label = "English"),
+        )
+        // 关 → 轨1 → 轨2 → 关
+        assertEquals("0:0", nextSubtitleTrackId(tracks, activeIndex = -1))
+        assertEquals("0:1", nextSubtitleTrackId(tracks, activeIndex = 0))
+        assertEquals("", nextSubtitleTrackId(tracks, activeIndex = 1))
+    }
+
+    @Test
+    fun subtitleCycleWithNoTracksStaysOff() {
+        assertEquals("", nextSubtitleTrackId(emptyList(), activeIndex = -1))
+    }
+
+    @Test
+    fun introSkipCycleWalksFixedStepsAndWraps() {
+        assertEquals(10, nextIntroSkipSeconds(0))
+        assertEquals(20, nextIntroSkipSeconds(10))
+        assertEquals(30, nextIntroSkipSeconds(20))
+        assertEquals(60, nextIntroSkipSeconds(30))
+        // 末档回到关闭；非档位值（旧数据）从第一档重新开始。
+        assertEquals(0, nextIntroSkipSeconds(60))
+        assertEquals(10, nextIntroSkipSeconds(45))
     }
 }
