@@ -149,14 +149,20 @@ class DefaultMovieRepository(
     private suspend fun testSpeedUrl(baseUrl: String): Long {
         val api = apiFactory(baseUrl)
         val startedAt = System.currentTimeMillis()
+        // 探活请求与首页「获取分类」保持一致：ac=list，不附加 ids/typeId 过滤。
+        // 旧实现固定 ids="1"，凡是没有 vod_id=1 影片、或对该过滤返回 total=0 的源，
+        // 都会被误判「失效」——而它们的接口与分类其实完全可用（实测接口 787ms / 分类 3989ms）。
         val response = withContext(Dispatchers.IO) {
             withTimeoutOrNull(SPEED_TEST_TIMEOUT_MS) {
-                api.getVod(action = "list", ids = "1")
+                api.getVod(action = "list")
             }
         } ?: throw IOException("测速超时")
-        // 「快但坏」源识别：空壳源对 ids=1 秒回 JSON 却没有任何影片，若按响应耗时
-        // 直接计成功，会在健康排序里挤掉真正能出片的好源。
-        val hasContent = response.list.isNotEmpty() || positiveTotal(response.total)
+        // 「快但坏」源识别：只有既无分类、又无影片、total 也不为正的空壳才判失败。
+        // 分类非空即视为可用——任何能在首页正常展示的 MacCMS 源都必须能返回分类，
+        // 这比「必须存在 id=1 影片」可靠得多，也消除了大量假失效。
+        val hasContent = response.categories.isNotEmpty() ||
+            response.list.isNotEmpty() ||
+            positiveTotal(response.total)
         if (!hasContent) throw IOException("测速响应无有效内容")
         return System.currentTimeMillis() - startedAt
     }

@@ -389,7 +389,7 @@ class MovieRepositoryTest {
         assertEquals(7, movies.single().id)
     }
 
-    /** 空壳源：ids=1 秒回但无任何影片/total，测速必须判失败，不能挤占健康排序。 */
+    /** 空壳源：ac=list 秒回但无分类/影片/total，测速必须判失败，不能挤占健康排序。 */
     @Test
     fun speedTestRejectsEmptyShellResponse() = runBlocking {
         val repo = repository(listOf(line("shell")), mapOf(
@@ -405,6 +405,35 @@ class MovieRepositoryTest {
             line("good").baseUrls.single() to fakeApi { _, _, _, _, _, _ -> response(vod(7, "有效片")) },
         ))
         assertTrue(repo.testSpeed("good") != null)
+    }
+
+    /**
+     * 回归：只返回分类、没有影片（更没有 id=1）的健康源，测速必须判可用。
+     * 这正是「一键测速误判大量失效」的根因——旧实现固定 ids="1" 并要求 list/total 有效。
+     */
+    @Test
+    fun speedTestAcceptsCategoriesOnlySourceWithoutVideoIdOne() = runBlocking {
+        var requestedIds: String? = "unset"
+        val categories = listOf(com.tvbox.app.data.CategoryDto(typeId = 1, typeName = "动作片"))
+        val repo = repository(listOf(line("cats")), mapOf(
+            line("cats").baseUrls.single() to fakeApi { _, _, _, _, _, ids ->
+                requestedIds = ids
+                MacCmsResponse(code = 1, categories = categories)
+            },
+        ))
+        assertTrue("只有分类也算有效源", repo.testSpeed("cats") != null)
+        org.junit.Assert.assertNull("探活不应再固定附带 ids=1 过滤", requestedIds)
+    }
+
+    /** 回归：total 为正但 list/categories 为空（部分源的分页回包）同样算可用。 */
+    @Test
+    fun speedTestAcceptsPositiveTotalWithoutList() = runBlocking {
+        val repo = repository(listOf(line("total")), mapOf(
+            line("total").baseUrls.single() to fakeApi { _, _, _, _, _, _ ->
+                MacCmsResponse(code = 1, total = kotlinx.serialization.json.JsonPrimitive(1234))
+            },
+        ))
+        assertTrue("total>0 的回包应判可用", repo.testSpeed("total") != null)
     }
 
     /** 镜像战绩：反复挂死的镜像连挂 2 次后垫底，下一轮测速先打可用镜像。 */
