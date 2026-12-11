@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.101/20101",
-  "versionCode": 20101,
-  "versionName": "1.0.101",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.101/juhe-video-v1.0.101.apk",
-  "apkSha256": "8fe5259f2b9330537a2457fa18a4761477ab75f07ff37aaef451f564ee2f1ff6",
+   "createdBy": "1.0.102/20102",
+  "versionCode": 20102,
+  "versionName": "1.0.102",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.102/juhe-video-v1.0.102.apk",
+  "apkSha256": "4b5635bb1a6ff3ac53309370bd96eb02c849eada17a649b01593d65684f8816e",
   "apkSize": 27311793,
   "force": false,
   "changelog": [],
-  "release_highlights": ["手机版详情页的「收藏 / 追更 / 返回」三个按钮改成一排显示，大字号和窄屏下也不会竖着堆叠，一眼就能找到。", "视频接口管理新增「一键屏蔽无效源」：测速失败或超时的源一键批量屏蔽，不删数据，随时可以在列表里逐个恢复。", "源健康体检改为每天只跑一轮，反复点「立即体检」也不会重复打接口，避免视频源被封锁。"],
+  "release_highlights": ["视频接口管理的「一键测速并排序」不再把大量正常源误标成「失效」：以前要求接口必须有一条 id=1 的影片才算可用，很多真实源根本没有这条数据。", "现在只要接口能返回分类、影片或有效总数就算测速通过，与首页实际加载分类的口径一致；空壳源（什么数据都没有）依然会被拦截。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.101/juhe-video-v1.0.101.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.101/juhe-video-v1.0.101.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.102/juhe-video-v1.0.102.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.102/juhe-video-v1.0.102.apk"
   ]
 }
