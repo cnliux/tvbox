@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>收藏合并到历史 · 区分展示演示</title>
+<style>
+:root{
+  /* 取自 app/ui/theme/Theme.kt DefaultTokens + history 专用色 */
+  --bg:#121212; --surface:#181818; --raised:#252525; --border:#4d4d4d;
+  --text:#ffffff; --text2:#b3b3b3; --text3:#9a9a9a;
+  --accent:#1ed760; --accent-soft:rgba(30,215,96,.16);
+  --gold:#ffc857; --gold-soft:rgba(255,200,87,.14);
+  --amber:#ffa42b;
+  --danger:#f3727f;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{min-height:100%}
+body{
+  background:#0b0b0e radial-gradient(1000px 520px at 50% -8%,#1b2020,transparent 70%);
+  color:#e9e9f0;font-family:"Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;
+  padding:26px 20px 60px;
+}
+.page{max-width:1120px;margin:0 auto}
+h1{font-size:22px;font-weight:800;letter-spacing:.3px}
+h1 em{font-style:normal;color:var(--accent)}
+.sub{color:var(--text3);font-size:13px;margin-top:7px;line-height:1.8}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:24px}
+.card{background:#ffffff06;border:1px solid #ffffff12;border-radius:18px;padding:18px;display:flex;flex-direction:column;align-items:center}
+.card.before{border-color:rgba(243,114,127,.35)}
+.card.after{border-color:rgba(30,215,96,.45)}
+.card h2{font-size:15px;margin-bottom:4px}
+.card.before h2{color:var(--danger)}
+.card.after h2{color:var(--accent)}
+.card .note{font-size:12px;color:var(--text3);margin-bottom:14px;text-align:center;line-height:1.6;min-height:34px}
+
+/* 手机外壳 */
+.phone{width:316px;border-radius:34px;padding:9px;background:linear-gradient(160deg,#3a3a42,#15151a);box-shadow:0 22px 60px #0009,0 0 0 1px #ffffff18}
+.screen{position:relative;border-radius:26px;overflow:hidden;background:var(--bg);height:610px;display:flex;flex-direction:column}
+.notch{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:84px;height:19px;border-radius:12px;background:#000;z-index:5}
+.status{height:30px;flex:0 0 30px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:10px;color:var(--text2)}
+
+/* 顶部栏 */
+.topbar{height:50px;flex:0 0 50px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #ffffff10}
+.topbar .tt{font-size:16px;font-weight:800;flex:1}
+.iconbtn{width:38px;height:38px;border-radius:19px;display:flex;align-items:center;justify-content:center;background:var(--surface);color:var(--text2);font-size:16px;position:relative}
+.iconbtn.star{color:var(--gold)}
+.srcpill{display:flex;align-items:center;gap:5px;background:var(--raised);border-radius:16px;padding:7px 10px;font-size:11px;color:#fff;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srcpill .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:0 0 7px}
+
+/* 筛选 chip */
+.filters{flex:0 0 auto;display:flex;gap:8px;padding:12px 14px 8px}
+.chip{padding:7px 14px;border-radius:18px;font-size:12px;color:var(--text2);background:#ffffff0d;border:1px solid #ffffff16;cursor:pointer;user-select:none;transition:.15s;white-space:nowrap}
+.chip:hover{background:#ffffff16;color:#fff}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#08170d;font-weight:800}
+.chip .n{opacity:.75;margin-left:3px;font-size:11px}
+.chip.star.on{background:var(--gold);border-color:var(--gold);color:#241a05}
+
+/* 列表 */
+.list{flex:1;overflow-y:auto;padding:4px 14px 12px}
+.list::-webkit-scrollbar{width:0}
+.day{font-size:11px;color:var(--text3);padding:10px 2px 6px;font-weight:700}
+.row{display:flex;gap:10px;padding:9px 0 9px 0;border-bottom:1px solid #ffffff0a;position:relative}
+.row.fav{background:linear-gradient(90deg,var(--gold-soft),transparent 70%);border-radius:10px;padding-left:8px}
+.row.fav::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:2px;background:linear-gradient(var(--gold),transparent)}
+.poster{width:58px;height:80px;flex:0 0 58px;border-radius:7px;position:relative;overflow:hidden;display:flex;align-items:flex-end;padding:6px}
+.poster b{font-size:11px;color:#fff;line-height:1.25;text-shadow:0 1px 4px #000}
+.starbadge{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:10px;background:var(--gold);color:#241a05;font-size:12px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px #0008}
+.prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:#ffffff33}
+.prog i{display:block;height:100%;background:var(--accent)}
+.meta{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:5px}
+.name{font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name .favtag{display:inline-block;font-size:9px;color:#241a05;background:var(--gold);border-radius:4px;padding:1px 4px;margin-right:5px;vertical-align:1px;font-weight:900}
+.desc{font-size:10px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.desc .f{color:var(--gold)}
+.desc .h{color:var(--accent)}
+.time{font-size:9px;color:var(--text3)}
+
+/* 底部导航 */
+.nav{flex:0 0 58px;height:58px;display:flex;border-top:1px solid #ffffff10;background:var(--surface)}
+.nav div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:9px;color:var(--text3)}
+.nav div .ic{font-size:16px}
+.nav div.on{color:var(--accent);font-weight:800}
+
+/* 注释气泡 */
+.bubble{margin-top:12px;font-size:11px;line-height:1.7;color:#c9c9d4;background:#ffffff08;border:1px solid #ffffff12;border-radius:10px;padding:10px 12px;width:100%}
+.bubble b{color:var(--gold)}
+.bubble .g{color:var(--accent)}
+
+/* 设计要点 */
+.points{margin-top:28px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.point{background:#ffffff06;border:1px solid #ffffff12;border-radius:14px;padding:16px}
+.point h3{font-size:13px;color:var(--accent);margin-bottom:8px}
+.point p{font-size:12px;color:var(--text2);line-height:1.8}
+.legend{margin-top:18px;font-size:12px;color:var(--text3);line-height:2}
+.legend span{display:inline-block;margin-right:18px}
+.k-fav{color:var(--gold);font-weight:700}
+.k-his{color:var(--accent);font-weight:700}
+@media(max-width:900px){.compare,.points{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>收藏合并到历史 · <em>区分展示</em>演示</h1>
+  <p class="sub">现在：收藏是独立页面（顶栏 ⭐ 进入），历史是独立 Tab，同一部片可能在两处各存一份、两个入口。<br>
+  合并后：统一到「历史」一页，收藏项照常出现，但用 <span class="k-fav">金色星标 + 收藏标签</span> 与 <span class="k-his">观看进度</span> 区分，并可一键筛选。点右侧筛选 chip 试试。</p>
+
+  <div class="compare">
+    <!-- 合并前 -->
+    <section class="card before">
+      <h2>合并前 · BEFORE</h2>
+      <p class="note">历史页只看待过的片；收藏藏在另一个页面，入口分散、同片两处重复</p>
+      <div class="phone"><div class="screen">
+        <div class="notch"></div>
+        <div class="status"><span>9:41</span><span>●●● ▰</span></div>
+        <div class="topbar">
+          <div class="srcpill"><i class="dot"></i>如意资源</div>
+          <div style="flex:1"></div>
+          <div class="iconbtn star">★</div>
+          <div class="iconbtn">⚙</div>
+        </div>
+        <div class="filters"><div class="chip">搜索历史…</div></div>
+        <div class="list">
+          <div class="day">今天</div>
+          <div class="row">
+            <div class="poster" style="background:linear-gradient(150deg,#2b4a5e,#101820)"><b>某某传奇<br>第三季</b><div class="prog"><i style="width:82%"></i></div></div>
+            <div class="meta">
+              <div class="name">某某传奇 第三季</div>
+              <div class="desc">看到第30集 · 如意资源</div>
+              <div class="time">今天 09:12</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="poster" style="background:linear-gradient(150deg,#5e2b3a,#1a1016)"><b>怪兽8号</b><div class="prog"><i style="width:45%"></i></div></div>
+            <div class="meta">
+              <div class="name">怪兽8号</div>
+              <div class="desc">看到第9集 · 如意资源</div>
+              <div class="time">昨天 21:40</div>
+            </div>
+          </div>
+          <div class="day">更早</div>
+          <div class="row">
+            <div class="poster" style="background:linear-gradient(150deg,#3d5e2b,#121a10)"><b>深海迷航</b><div class="prog"><i style="width:100%"></i></div></div>
+            <div class="meta">
+              <div class="name">深海迷航</div>
+              <div class="desc">已看完 · 如意资源</div>
+              <div class="time">12-08</div>
+            </div>
+          </div>
+        </div>
+        <div class="nav"><div>🏠<span>首页</span></div><div class="on">🕘<span>历史</span></div><div>🔍<span>搜索</span></div><div>📺<span>电视</span></div><div>📡<span>直播</span></div></div>
+      </div></div>
+      <div class="bubble">《某某传奇》其实已被 <b>★收藏</b>，但历史页看不出来；想看收藏得点顶栏 ⭐ 跳到另一个页面。</div>
+    </section>
+
+    <!-- 合并后 -->
+    <section class="card after">
+      <h2>合并后 · AFTER</h2>
+      <p class="note">一个「历史」页容纳两类条目；收藏用金色星标 + 标签区分，进度仍在，筛选一键切换</p>
+      <div class="phone"><div class="screen">
+        <div class="notch"></div>
+        <div class="status"><span>9:41</span><span>●●● ▰</span></div>
+        <div class="topbar">
+          <div class="tt">历史</div>
+          <div class="iconbtn" title="清空">🗑</div>
+        </div>
+        <div class="filters" id="filters">
+          <div class="chip on" data-f="all">全部<span class="n">5</span></div>
+          <div class="chip star" data-f="fav">★收藏<span class="n">3</span></div>
+          <div class="chip" data-f="his">观看历史<span class="n">4</span></div>
+        </div>
+        <div class="list" id="list"></div>
+        <div class="nav"><div>🏠<span>首页</span></div><div class="on">🕘<span>历史</span></div><div>🔍<span>搜索</span></div><div>📺<span>电视</span></div><div>📡<span>直播</span></div></div>
+      </div></div>
+      <div class="bubble">同一部片只显示一条：<b>★收藏</b> 与 <span class="g">观看进度</span> 叠加呈现；顶栏 ⭐ 入口移除，收藏并入历史。</div>
+    </section>
+  </div>
+
+  <div class="points">
+    <div class="point"><h3>① 合并入口</h3><p>取消收藏独立页与顶栏 ⭐ 入口，收藏条目统一进入「历史」Tab，一个地方看全。</p></div>
+    <div class="point"><h3>② 明确区分</h3><p>收藏项：金色星标角标 +「收藏/追更」标签 + 卡片左侧金色竖条与浅金底；普通历史项保持原样。</p></div>
+    <div class="point"><h3>③ 去重与筛选</h3><p>同一部片既有收藏又有观看记录时合并为一条、同时带两种标识；顶部「全部 / ★收藏 / 观看历史」一键过滤。</p></div>
+  </div>
+
+  <div class="legend">
+    <span><i class="k-fav">★ 收藏项</i>：金色角标 / 金色竖条 / 收藏标签</span>
+    <span><i class="k-his">▬ 观看项</i>：海报底部绿色观看进度</span>
+    <span>★ + ▬ = 既收藏又看过（合并为一条）</span>
+  </div>
+</div>
+
+<script>
+// 条目：fav=收藏, his=观看历史；两者都有即“合并去重”后的一条
+var entries = [
+  {name:"某某传奇 第三季", fav:true,  his:true,  detail:"★收藏·追更至32集 ｜ 看到第30集", time:"今天 09:12", pct:82, g:"linear-gradient(150deg,#2b4a5e,#101820)"},
+  {name:"怪兽8号",         fav:false, his:true,  detail:"看到第9集 · 如意资源", time:"昨天 21:40", pct:45, g:"linear-gradient(150deg,#5e2b3a,#1a1016)"},
+  {name:"深海迷航",         fav:true,  his:true,  detail:"★收藏 ｜ 已看完", time:"12-08", pct:100, g:"linear-gradient(150deg,#3d5e2b,#121a10)"},
+  {name:"家和万事兴",       fav:true,  his:false, detail:"★收藏·追更至18集 ｜ 尚未观看", time:"12-07 收藏", pct:0, g:"linear-gradient(150deg,#5e4a1f,#1a160c)"},
+  {name:"星际漫游指南",     fav:false, his:true,  detail:"看到第2集 · 如意资源", time:"12-06", pct:20, g:"linear-gradient(150deg,#3d2b5e,#140f1a)"}
+];
+var filter = "all";
+function render(){
+  var list = document.getElementById('list');
+  var shown = entries.filter(function(e){
+    if(filter==='fav') return e.fav;
+    if(filter==='his') return e.his;
+    return true;
+  });
+  var favN = shown.filter(function(e){return e.fav;}).length;
+  var hisN = shown.filter(function(e){return e.his;}).length;
+  var html = '<div class="day">'+(filter==='fav'?'我的收藏':filter==='his'?'观看历史':'最近')+' · '+shown.length+' 条</div>';
+  shown.forEach(function(e){
+    var star = e.fav ? '<div class="starbadge">★</div>' : '';
+    var favtag = e.fav ? '<span class="favtag">'+(/追更/.test(e.detail)?'追更':'收藏')+'</span>' : '';
+    var prog = e.his && e.pct>0 ? '<div class="prog"><i style="width:'+e.pct+'%"></i></div>' : '';
+    var cls = 'row' + (e.fav ? ' fav' : '');
+    var d = e.detail.replace('★收藏·','').replace('★收藏','');
+    html += '<div class="'+cls+'">'+
+      '<div class="poster" style="background:'+e.g+'"><b>'+e.name.slice(0,6)+'</b>'+star+prog+'</div>'+
+      '<div class="meta">'+
+        '<div class="name">'+favtag+e.name+'</div>'+
+        '<div class="desc">'+(e.fav?'<span class="f">★</span> ':'')+(e.his?'<span class="h">▸</span> ':'')+d+'</div>'+
+        '<div class="time">'+e.time+'</div>'+
+      '</div>'+
+    '</div>';
+  });
+  list.innerHTML = html;
+}
+document.getElementById('filters').addEventListener('click', function(ev){
+  var chip = ev.target.closest('.chip');
+  if(!chip) return;
+  filter = chip.dataset.f;
+  document.querySelectorAll('#filters .chip').forEach(function(c){
+    c.classList.toggle('on', c===chip);
+  });
+  render();
+});
+render();
+</script>
+</body>
+</html>

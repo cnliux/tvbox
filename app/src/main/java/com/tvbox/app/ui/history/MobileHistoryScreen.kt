@@ -29,12 +29,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,13 +60,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tvbox.app.domain.FollowEntry
+import com.tvbox.app.domain.FollowState
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.TvScreen
 import com.tvbox.app.ui.components.EmptyState
+import com.tvbox.app.ui.components.PosterImage
+import com.tvbox.app.ui.components.PosterKind
 import com.tvbox.app.ui.history.component.HistoryCardRow
 import com.tvbox.app.ui.history.component.SectionHeader
 import com.tvbox.app.ui.components.TvA11y
@@ -111,6 +118,17 @@ internal fun MobileHistoryScreen(
     val normalizedHistoryQuery = historyQuery.trim()
     // 「仅看更新」Chip：只保留有新集提示（newEpisodeHint != null）的记录。
     var onlyUpdates by remember { mutableStateOf(false) }
+    // 收藏合并进历史页：顶部「全部 / ★收藏 / 观看历史」三档筛选。
+    var contentFilter by remember { mutableStateOf(HistoryContentFilter.ALL) }
+    // 收藏条目键集合（apiLineId:movieId）：观看记录命中即在状态行加金色 ★ 收藏标识。
+    val favoritedMediaKeys = remember(state.followEntries) {
+        state.followEntries.map { it.mediaKey }.toSet()
+    }
+    // 「全部」视图置顶收藏节：只放没有观看记录的收藏（有记录的已在历史列表带标识），避免同片两条。
+    val favoritedOnlyEntries = remember(state.followEntries, state.historyItems) {
+        val watchedKeys = state.historyItems.map { "${it.apiLineId}:${it.movieId}" }.toSet()
+        state.followEntries.filter { it.mediaKey !in watchedKeys }
+    }
     val filteredHistoryItems = remember(state.historyItems, normalizedHistoryQuery, onlyUpdates) {
         val queried = if (normalizedHistoryQuery.isBlank()) {
             state.historyItems
@@ -145,6 +163,12 @@ internal fun MobileHistoryScreen(
             buildHistorySections(sortedHistoryItems, dayStartMs)
         }
     }
+    // 「全部」视图下收藏节（1 个分组头 + N 条）排在历史分组之前，跳未读下标要把它算进 item 偏移。
+    val favoritesPreludeCount = if (contentFilter == HistoryContentFilter.ALL && favoritedOnlyEntries.isNotEmpty()) {
+        1 + favoritedOnlyEntries.size
+    } else {
+        0
+    }
 
     // ---- 新增：封面装饰与脉冲 gate ----
     val newCount = filteredHistoryItems.count { it.newEpisodeHint != null }
@@ -157,10 +181,11 @@ internal fun MobileHistoryScreen(
     val firstNewIndex = remember(sortedHistoryItems) { sortedHistoryItems.firstNewIndex() }
     // PD-8：把「列表内下标」换算成 LazyColumn 真实 item 下标——沉浸式 Header 占 1 个 item，
     // 每个分组头再占 1 个 item；直接用列表下标会少滚若干条，为 0 时甚至滚回顶部。
-    val firstNewListItemIndex = remember(sections, firstNewIndex) {
+    // 「全部」视图的收藏节排在历史之前，需计入 favoritesPreludeCount。
+    val firstNewListItemIndex = remember(sections, firstNewIndex, favoritesPreludeCount) {
         if (firstNewIndex < 0) -1 else run {
             var consumed = 0
-            var offset = 1 // 顶部沉浸式 Header
+            var offset = 1 + favoritesPreludeCount // 顶部沉浸式 Header + 收藏节（若有）
             var target = -1
             for (section in sections) {
                 if (firstNewIndex < consumed + section.items.size) {
@@ -254,8 +279,9 @@ internal fun MobileHistoryScreen(
 
     val listState = rememberLazyListState()
     var showJumpBtn by remember { mutableStateOf(firstNewIndex >= 0) }
-    LaunchedEffect(firstNewIndex) {
-        showJumpBtn = firstNewIndex >= 0
+    LaunchedEffect(firstNewIndex, contentFilter) {
+        // ★收藏筛选下不显示历史条目的跳未读钮。
+        showJumpBtn = contentFilter != HistoryContentFilter.FAVORITES && firstNewIndex >= 0
     }
 
     Surface(
@@ -267,10 +293,10 @@ internal fun MobileHistoryScreen(
             .windowInsetsPadding(WindowInsets.statusBars),
         color = TvColors.Background,
     ) {
-        if (state.historyItems.isEmpty()) {
+        if (state.historyItems.isEmpty() && state.followEntries.isEmpty()) {
             EmptyState(
-                title = "还没有观看记录",
-                subtitle = "在首页选择影片开始观看，进度会自动记录在这里",
+                title = "还没有观看记录和收藏",
+                subtitle = "观看影片会记录进度，详情页点「收藏 / 追更」也会集中在这里",
                 actionLabel = "去豆瓣热播",
                 // PD-7：此前 onAction=null 使 EmptyState 判定无动作、按钮永不渲染；
                 // 补上真实动作——切首页 Feed 到豆瓣热播并回到首页 Tab。
@@ -387,121 +413,207 @@ internal fun MobileHistoryScreen(
                                         )
                                         HistoryChip(label = "取消", onClick = { exitMultiSelect() })
                                     } else {
-                                        HistoryChip(
-                                            label = sortMode.label,
-                                            selected = sortMode == HistorySortMode.RECENT,
-                                            onClick = {
-                                                sortMode = if (sortMode == HistorySortMode.RECENT) {
-                                                    HistorySortMode.ADDED
-                                                } else {
-                                                    HistorySortMode.RECENT
-                                                }
-                                            },
-                                        )
-                                        // 琥珀 "有更新" chip（已存在的 onlyUpdates 换皮）
-                                        HistoryChip(
-                                            label = "↺ 有更新 $newCount",
-                                            selected = onlyUpdates,
-                                            accent = true,
-                                            onClick = { onlyUpdates = !onlyUpdates },
-                                        )
-                                        HistoryChip(
-                                            label = "清理失效源",
-                                            enabled = staleItems.isNotEmpty(),
-                                            onClick = { confirmCleanStale = true },
-                                        )
-                                        HistoryChip(
-                                            label = "清空历史",
-                                            danger = true,
-                                            onClick = { confirmClear = true },
-                                        )
+                                        // 内容筛选：全部（收藏节 + 历史）/ 仅收藏 / 仅观看历史。
+                                        HistoryContentFilter.entries.forEach { f ->
+                                            HistoryChip(
+                                                label = f.label,
+                                                selected = contentFilter == f,
+                                                onClick = { contentFilter = f },
+                                            )
+                                        }
+                                        if (contentFilter != HistoryContentFilter.FAVORITES) {
+                                            HistoryChip(
+                                                label = sortMode.label,
+                                                selected = sortMode == HistorySortMode.RECENT,
+                                                onClick = {
+                                                    sortMode = if (sortMode == HistorySortMode.RECENT) {
+                                                        HistorySortMode.ADDED
+                                                    } else {
+                                                        HistorySortMode.RECENT
+                                                    }
+                                                },
+                                            )
+                                            // 琥珀 "有更新" chip（已存在的 onlyUpdates 换皮）
+                                            HistoryChip(
+                                                label = "↺ 有更新 $newCount",
+                                                selected = onlyUpdates,
+                                                accent = true,
+                                                onClick = { onlyUpdates = !onlyUpdates },
+                                            )
+                                            HistoryChip(
+                                                label = "清理失效源",
+                                                enabled = staleItems.isNotEmpty(),
+                                                onClick = { confirmCleanStale = true },
+                                            )
+                                            HistoryChip(
+                                                label = "清空历史",
+                                                danger = true,
+                                                onClick = { confirmClear = true },
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        if (filteredHistoryItems.isEmpty()) {
-                            item(key = "history_no_match") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 64.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "没有匹配「$normalizedHistoryQuery」",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = TvColors.TextPrimary,
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            listOf("已看完", "有更新", "直播").forEach { suggest ->
-                                                Text(
-                                                    text = suggest,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = TvColors.TextSecondary,
-                                                    modifier = Modifier
-                                                        // M-03：建议词原为纯 Text+clickable（约16-20dp）几乎点不中，
-                                                        // 扩到 48dp 最小触摸目标。
-                                                        .heightIn(min = 48.dp)
-                                                        .wrapContentHeight(Alignment.CenterVertically)
-                                                        .semantics {
-                                                            role = androidx.compose.ui.semantics.Role.Button
-                                                            // M-11：建议词原本只念文字不带动作语义。
-                                                            contentDescription = TvA11y.action(suggest, "按此筛选")
-                                                        }
-                                                        .clickable { historyQuery = suggest },
-                                                )
-                                            }
+                        when {
+                            // ★收藏筛选：只渲染收藏条目（金色标识 + 移除），不含观看记录。
+                            contentFilter == HistoryContentFilter.FAVORITES -> {
+                                if (state.followEntries.isEmpty()) {
+                                    item(key = "fav_empty") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 64.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "还没有收藏",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = TvColors.TextPrimary,
+                                            )
                                         }
+                                    }
+                                } else {
+                                    item(key = "header_fav_all") {
+                                        SectionHeader(
+                                            label = "★ 我的收藏",
+                                            count = state.followEntries.size,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    items(items = state.followEntries, key = { "fav_${it.mediaKey}" }) { entry ->
+                                        FavoriteRowCompact(
+                                            entry = entry,
+                                            onClick = { openFavoriteEntry(actions, entry) },
+                                            onRemove = { actions.removeFollow(entry.mediaKey) },
+                                        )
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 110.dp),
+                                            thickness = HistoryTokens.M.SegH,
+                                            color = HistoryTokens.Divider,
+                                        )
                                     }
                                 }
                             }
-                        } else {
-                            sections.forEachIndexed { sectionIndex, section ->
-                                // M-06：用稳定的分组标签作 key（下标会随排序/筛选变化导致标题闪错位）。
-                                item(key = "header_${section.label}") {
-                                    SectionHeader(
-                                        label = section.label,
-                                        count = section.items.size,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                            else -> {
+                                // 全部视图：没有观看记录的收藏单独成节置顶（有记录的已在历史列表带 ★ 标识）。
+                                if (contentFilter == HistoryContentFilter.ALL && favoritedOnlyEntries.isNotEmpty()) {
+                                    item(key = "header_fav_only") {
+                                        SectionHeader(
+                                            label = "★ 我的收藏",
+                                            count = favoritedOnlyEntries.size,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    items(items = favoritedOnlyEntries, key = { "fav_${it.mediaKey}" }) { entry ->
+                                        FavoriteRowCompact(
+                                            entry = entry,
+                                            onClick = { openFavoriteEntry(actions, entry) },
+                                            onRemove = { actions.removeFollow(entry.mediaKey) },
+                                        )
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 110.dp),
+                                            thickness = HistoryTokens.M.SegH,
+                                            color = HistoryTokens.Divider,
+                                        )
+                                    }
                                 }
-                                items(items = section.items, key = { historyItemKey(it) }) { entry ->
-                                    val decor = decorCache[entry]
-                                        ?: entry.toCoverDecor(pulseEnabled)
-
-                                    HistoryCardRow(
-                                        item = entry,
-                                        // PD-10：把预计算的 decor 传进去复用，卡片内部不再重算
-                                        // （此前 decorCache 从未被使用，且内部 remember 缺 pulseEnabled 键）。
-                                        decor = decor,
-                                        multiSelectMode = multiSelectMode,
-                                        selected = historyItemKey(entry) in selectedKeys,
-                                        onClick = {
-                                            if (multiSelectMode) toggleSelection(entry)
-                                            else actions.resumeHistory(entry, TvScreen.History)
-                                        },
-                                        onLongClick = {
-                                            if (!multiSelectMode) {
-                                                multiSelectMode = true
-                                                selectedKeys = setOf(historyItemKey(entry))
-                                            } else {
-                                                toggleSelection(entry)
+                                if (filteredHistoryItems.isEmpty()) {
+                                    // 观看历史为空：有筛选词时给匹配建议；无词时（收藏已置顶展示）给引导文案。
+                                    if (contentFilter == HistoryContentFilter.WATCHED || favoritedOnlyEntries.isEmpty()) {
+                                        item(key = "history_no_match") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 64.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Text(
+                                                        text = if (normalizedHistoryQuery.isBlank()) {
+                                                            "还没有观看记录"
+                                                        } else {
+                                                            "没有匹配「$normalizedHistoryQuery」"
+                                                        },
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = TvColors.TextPrimary,
+                                                    )
+                                                    if (normalizedHistoryQuery.isNotBlank()) {
+                                                        Spacer(modifier = Modifier.height(8.dp))
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                            listOf("已看完", "有更新", "直播").forEach { suggest ->
+                                                                Text(
+                                                                    text = suggest,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = TvColors.TextSecondary,
+                                                                    modifier = Modifier
+                                                                        // M-03：建议词原为纯 Text+clickable（约16-20dp）几乎点不中，
+                                                                        // 扩到 48dp 最小触摸目标。
+                                                                        .heightIn(min = 48.dp)
+                                                                        .wrapContentHeight(Alignment.CenterVertically)
+                                                                        .semantics {
+                                                                            role = androidx.compose.ui.semantics.Role.Button
+                                                                            // M-11：建议词原本只念文字不带动作语义。
+                                                                            contentDescription = TvA11y.action(suggest, "按此筛选")
+                                                                        }
+                                                                        .clickable { historyQuery = suggest },
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        },
-                                        onDelete = { pendingDelete = entry },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp)),
-                                    )
-                                    // 扁平列表：细分隔线对齐文字列左缘（竖条2dp+海报96dp+gap12dp=110dp）
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 110.dp),
-                                        thickness = HistoryTokens.M.SegH,
-                                        color = HistoryTokens.Divider,
-                                    )
+                                        }
+                                    }
+                                } else {
+                                    sections.forEachIndexed { sectionIndex, section ->
+                                        // M-06：用稳定的分组标签作 key（下标会随排序/筛选变化导致标题闪错位）。
+                                        item(key = "header_${section.label}") {
+                                            SectionHeader(
+                                                label = section.label,
+                                                count = section.items.size,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        items(items = section.items, key = { historyItemKey(it) }) { entry ->
+                                            val decor = decorCache[entry]
+                                                ?: entry.toCoverDecor(pulseEnabled)
+
+                                            HistoryCardRow(
+                                                item = entry,
+                                                // PD-10：把预计算的 decor 传进去复用，卡片内部不再重算
+                                                // （此前 decorCache 从未被使用，且内部 remember 缺 pulseEnabled 键）。
+                                                decor = decor,
+                                                multiSelectMode = multiSelectMode,
+                                                selected = historyItemKey(entry) in selectedKeys,
+                                                // 收藏合并：该影片同时被收藏/追更 → 金色 ★ 收藏标识。
+                                                favorited = "${entry.apiLineId}:${entry.movieId}" in favoritedMediaKeys,
+                                                onClick = {
+                                                    if (multiSelectMode) toggleSelection(entry)
+                                                    else actions.resumeHistory(entry, TvScreen.History)
+                                                },
+                                                onLongClick = {
+                                                    if (!multiSelectMode) {
+                                                        multiSelectMode = true
+                                                        selectedKeys = setOf(historyItemKey(entry))
+                                                    } else {
+                                                        toggleSelection(entry)
+                                                    }
+                                                },
+                                                onDelete = { pendingDelete = entry },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp)),
+                                            )
+                                            // 扁平列表：细分隔线对齐文字列左缘（竖条2dp+海报96dp+gap12dp=110dp）
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 110.dp),
+                                                thickness = HistoryTokens.M.SegH,
+                                                color = HistoryTokens.Divider,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -559,8 +671,100 @@ internal enum class HistorySortMode(val label: String) {
     ADDED("添加时间"),
 }
 
+/**
+ * 收藏合并进历史页后的内容筛选：
+ * - ALL：收藏节（无观看记录的收藏）置顶 + 全部观看历史；
+ * - FAVORITES：只看收藏/追更条目；
+ * - WATCHED：只看观看历史（旧行为）。
+ */
+internal enum class HistoryContentFilter(val label: String) {
+    ALL("全部"),
+    FAVORITES("★收藏"),
+    WATCHED("观看历史"),
+}
+
 internal fun historyItemKey(item: WatchHistoryItem): String =
     "${item.apiLineId}:${item.movieId}:${item.episodeIndex}"
+
+/**
+ * 收藏条目点击：解析 mediaKey（apiLineId:movieId）回详情页重新取源播放。
+ */
+private fun openFavoriteEntry(actions: TvBoxViewModel, entry: FollowEntry) {
+    val movieId = entry.mediaKey.substringAfterLast(':').toIntOrNull() ?: return
+    actions.openDetail(movieId, entry.mediaKey.substringBeforeLast(':'))
+}
+
+/**
+ * 收藏条目行（合并进历史页）：与 [HistoryCardRow] 同构（2dp 金色竖条 + 96×136 海报），
+ * 状态行显示「追更中 / ★收藏 · 已记录 N 集」用金色区分观看记录；右侧移除收藏/追更。
+ */
+@Composable
+private fun FavoriteRowCompact(
+    entry: FollowEntry,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = HistoryTokens.M.RowH)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 左 2dp 金色竖条：收藏条目的视觉锚点（历史条目的「有更新」琥珀条优先级更高）。
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .heightIn(min = HistoryTokens.M.RowH)
+                .background(Brush.verticalGradient(listOf(HistoryTokens.DirtyAmber, Color.Transparent))),
+        )
+        PosterImage(
+            url = entry.posterUrl,
+            kind = PosterKind.CARD,
+            contentDescription = null,
+            modifier = Modifier
+                .size(HistoryTokens.M.PW, HistoryTokens.M.PH)
+                .clip(RoundedCornerShape(HistoryTokens.M.Radius)),
+        )
+        Spacer(modifier = Modifier.width(HistoryTokens.M.Gap))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = entry.title.ifBlank { "未命名影片" },
+                fontSize = HistoryTokens.M.TitleSz,
+                fontWeight = FontWeight.Medium,
+                color = HistoryTokens.Title,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (entry.state == FollowState.Following) {
+                    "追更中 · 已记录 ${entry.latestKnownEpisode} 集"
+                } else {
+                    "★收藏 · 已记录 ${entry.latestKnownEpisode} 集"
+                },
+                fontSize = HistoryTokens.M.MetaSz,
+                color = HistoryTokens.DirtyAmber,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(
+            onClick = onRemove,
+            // 触摸目标 ≥48dp，与历史行的删除按钮一致。
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Delete,
+                contentDescription = "移除收藏",
+                tint = HistoryTokens.IconIdle,
+            )
+        }
+    }
+}
 
 /**
  * 历史筛选/操作 Chip：横向滑动一排里的小胶囊。

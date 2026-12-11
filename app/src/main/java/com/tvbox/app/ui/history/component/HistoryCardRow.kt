@@ -56,6 +56,11 @@ fun HistoryCardRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onDelete: () -> Unit,
+    /**
+     * 收藏合并进历史页：该影片同时被收藏/追更时为 true——左侧金色竖条 +
+     * 状态行金色 ★ 收藏前缀，与普通观看记录区分。
+     */
+    favorited: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -73,17 +78,26 @@ fun HistoryCardRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左 2dp 琥珀竖条：仅 hasNew 时出现，列表唯一不被滚动糊掉的锚点。
+        // 左 2dp 竖条：hasNew 时琥珀（有更新锚点）；收藏未更新时金色（收藏标识）；
         // ❌ 别用 drawBehind —— LazyColumn clipToBounds 会啃掉 1px。
-        if (decor.badge != CoverBadgeState.None) {
-            Box(
-                modifier = Modifier
-                    .width(2.dp)
-                    .fillMaxHeight()
-                    .background(Brush.verticalGradient(listOf(HistoryTokens.DirtyAmber, Color.Transparent))),
-            )
-        } else {
-            Spacer(modifier = Modifier.width(2.dp))
+        when {
+            decor.badge != CoverBadgeState.None -> {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(Brush.verticalGradient(listOf(HistoryTokens.DirtyAmber, Color.Transparent))),
+                )
+            }
+            favorited -> {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(Brush.verticalGradient(listOf(HistoryTokens.DirtyAmber.copy(alpha = 0.9f), Color.Transparent))),
+                )
+            }
+            else -> Spacer(modifier = Modifier.width(2.dp))
         }
 
         // 海报 + 装饰（64×86dp 全出血，无内边距 → 与基准稿 64×86 严格一致）
@@ -121,8 +135,8 @@ fun HistoryCardRow(
 
             Spacer(modifier = Modifier.height(3.dp))
 
-            // 状态行：badge + 集数信息
-            StatusRow(item = item)
+            // 状态行：badge + 集数信息（收藏条目带金色 ★ 收藏前缀）
+            StatusRow(item = item, favorited = favorited)
 
             Spacer(modifier = Modifier.height(4.dp))
 

@@ -15,9 +15,12 @@ import com.tvbox.app.ui.history.HistoryTokens
  *
  * 更新/追平状态由海报底部 CoverTag 统一标识，本行只负责观看进度，避免与海报标签重复。
  * 单行显示，超长省略；占满文字列宽度（父级 HistoryCardRow 的 weight(1f) Column）。
+ *
+ * [favorited]：该影片同时被收藏/追更时，前缀金色 ★ 收藏标识——收藏合并进历史页后，
+ * 用户能一眼区分「看过且收藏」与「只看过」的条目。
  */
 @Composable
-fun StatusRow(item: WatchHistoryItem) {
+fun StatusRow(item: WatchHistoryItem, favorited: Boolean = false) {
     val epDisplay = remember(item.episodeTitle, item.episodeIndex) {
         val t = item.episodeTitle.takeIf { it.isNotBlank() }
             ?.let { displayEpisodeTitle(it, item.episodeIndex) }
@@ -28,9 +31,9 @@ fun StatusRow(item: WatchHistoryItem) {
     // 简化：海报底部 CoverTag 已负责"有更新/今日开播/已追平"状态标识，
     // 右侧只显示观看进度，避免信息重复且节省横向空间（防止"上次看到..."被裁）。
     Text(
-        text = "上次看到 $epDisplay",
+        text = if (favorited) "★收藏 · 上次看到 $epDisplay" else "上次看到 $epDisplay",
         fontSize = HistoryTokens.M.MetaSz,
-        color = HistoryTokens.Meta,
+        color = if (favorited) HistoryTokens.DirtyAmber else HistoryTokens.Meta,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth(),
