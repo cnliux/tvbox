@@ -51,6 +51,36 @@ fun shouldJoinFanOut(
     return cooledDown
 }
 
+/**
+ * 一键屏蔽无效源的纯计划：口径与 `deleteInvalidSources` 完全一致（已测速且结果为失败/超时），
+ * 但只改屏蔽状态、不删除源，用户可随时取消屏蔽。
+ *
+ * 安全兜底：[availableIds] 全部无效时不允许把可用源清空（否则首页/搜索彻底无源），
+ * 保留当前选中源；当前源不在候选里则保留首个候选，并在 [keptId] 回传以便 UI 说明。
+ */
+data class BlockInvalidPlan(
+    val blockedIds: Set<String> = emptySet(),
+    /** 因「全部无效」被保留的源 id；null 表示未触发保留兜底。 */
+    val keptId: String? = null,
+)
+
+fun planBlockInvalidSources(
+    availableIds: List<String>,
+    latencies: Map<String, Long?>,
+    selectedId: String? = null,
+    alreadyBlocked: Set<String> = emptySet(),
+): BlockInvalidPlan {
+    // containsKey 区分「未测速」与「测速失败」：只有明确测过的 null 才算无效。
+    val invalid = availableIds.filter { id ->
+        id !in alreadyBlocked && latencies.containsKey(id) && latencies[id] == null
+    }
+    if (invalid.isEmpty()) return BlockInvalidPlan()
+    if (invalid.size < availableIds.size) return BlockInvalidPlan(invalid.toSet())
+    // 可用源全部无效：保留一个，避免一键屏蔽后无源可用。
+    val keeper = if (selectedId != null && selectedId in invalid) selectedId else invalid.first()
+    return BlockInvalidPlan(blockedIds = (invalid - keeper).toSet(), keptId = keeper)
+}
+
 fun sourceStatusLabel(snapshot: SourceHealthSnapshot?): String = when (snapshot?.availability) {
     SourceAvailability.Available -> "可用 ${snapshot.latencyMs}ms"
     SourceAvailability.Degraded -> "较慢"

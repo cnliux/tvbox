@@ -94,6 +94,8 @@ internal object SettingsStorageKeys {
     // 自定义 User-Agent 与视频源健康管理（本轮新增）。
     const val CUSTOM_USER_AGENT = "custom_user_agent"
     const val SOURCE_HEALTH_CHECK_ENABLED = "source_health_check_enabled"
+    /** 最近一轮体检时间戳，独立于 AppSettings（纯运行时闸门，不参与设置读写/迁移）。 */
+    const val SOURCE_LAST_HEALTH_CHECK_AT_MS = "source_last_health_check_at_ms"
     // 设置页对照参考稿新增项：画面亮度 / 自动下一集 / 播放手势 / 快进步长 / 历史布局 / 封面角标 / 崩溃只本地。
     const val PLAYER_BRIGHTNESS = "player_brightness"
     const val AUTO_NEXT_EPISODE = "auto_next_episode"

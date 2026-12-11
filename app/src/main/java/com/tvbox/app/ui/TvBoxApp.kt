@@ -1854,6 +1854,11 @@ private fun SourceManagerToolbar(
                 onClick = actions::sortSourcesBySpeed,
             )
             SettingsActionButton(
+                text = "一键屏蔽无效源",
+                enabled = !state.sourceTesting && !state.sourceImporting && state.apiLines.isNotEmpty(),
+                onClick = actions::blockInvalidSources,
+            )
+            SettingsActionButton(
                 text = "删除无效源",
                 enabled = !state.sourceTesting && !state.sourceImporting && state.apiLines.isNotEmpty(),
                 onClick = actions::deleteInvalidSources,

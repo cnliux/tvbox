@@ -318,6 +318,30 @@ internal class DataStoreAppSettingsRepository(
         }
     }
 
+    override suspend fun getLastSourceHealthCheckAtMs(): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            dataStore.data.first()[androidx.datastore.preferences.core.stringPreferencesKey(SettingsStorageKeys.SOURCE_LAST_HEALTH_CHECK_AT_MS)]
+                ?.toLongOrNull() ?: 0L
+        }.onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(0L)
+    }
+
+    override suspend fun saveLastSourceHealthCheckAtMs(atMs: Long) = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            if (ensureMigratedLocked() == null) {
+                TLog.w(TAG) { "设置存储尚未完成迁移，跳过体检时间戳写入" }
+                return@withLock
+            }
+            dataStore.updateData { current ->
+                current.toMutablePreferences().apply {
+                    // 用本文件统一的字符串键扩展（SettingsPreferencesCodec.putString），
+                    // 不引入 DataStore 的 Preferences.Key 重载，避免与本文件扩展冲突。
+                    putString(SettingsStorageKeys.SOURCE_LAST_HEALTH_CHECK_AT_MS, atMs.toString())
+                }
+            }
+        }
+    }
+
     /**
      * 保证数据已迁移，返回可用于读取的偏好快照；返回 null 表示迁移未完成。
      * 调用方必须持有 [writeMutex]。

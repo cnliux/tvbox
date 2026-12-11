@@ -83,4 +83,39 @@ class SourceHealthGateTest {
         assertEquals(3, budget.size)
         assertTrue(budget.all { it > 0L })
     }
+
+    // ---------- 一天一轮的体检闸门：反复触发会把源打封 ----------
+
+    @Test
+    fun firstHealthCheckIsAlwaysAllowed() {
+        assertTrue(shouldRunSourceHealthCheck(lastRunAtMs = 0L, nowMs = 1_000L))
+    }
+
+    @Test
+    fun healthCheckWithinSameDayIsRejected() {
+        val last = 1_000L
+        val oneHourLater = last + 60 * 60 * 1000L
+        org.junit.Assert.assertFalse(shouldRunSourceHealthCheck(last, oneHourLater))
+        org.junit.Assert.assertFalse(shouldRunSourceHealthCheck(last, last + 23 * 60 * 60 * 1000L))
+    }
+
+    @Test
+    fun healthCheckAfterFullDayIsAllowed() {
+        val last = 1_000L
+        assertTrue(shouldRunSourceHealthCheck(last, last + 24 * 60 * 60 * 1000L))
+        assertTrue(shouldRunSourceHealthCheck(last, last + 25 * 60 * 60 * 1000L))
+    }
+
+    @Test
+    fun clockRollbackRejectsHealthCheck() {
+        val last = 10_000L
+        org.junit.Assert.assertFalse(shouldRunSourceHealthCheck(last, nowMs = 9_000L))
+    }
+
+    @Test
+    fun customIntervalIsHonored() {
+        val last = 1_000L
+        assertTrue(shouldRunSourceHealthCheck(last, last + 2_000L, minIntervalMs = 2_000L))
+        org.junit.Assert.assertFalse(shouldRunSourceHealthCheck(last, last + 1_999L, minIntervalMs = 2_000L))
+    }
 }

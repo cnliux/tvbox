@@ -632,6 +632,8 @@ class TvBoxViewModel(
     private var detailSourceTestJob: Job? = null
     /** 视频源健康管理循环：应用运行期间按周期静默体检，开关关闭时循环空转。 */
     private var sourceHealthJob: Job? = null
+    /** 最近一轮体检时间戳（跨会话持久化）：一天只跑一轮，防止反复请求把源封锁。 */
+    private var lastSourceHealthCheckAtMs: Long = 0L
     /** T2-16：各视频源的探活冷却状态（避免把活源自己探死）。 */
     private val probeCooldownStates = mutableMapOf<String, com.tvbox.app.domain.ProbeCooldown.State>()
     private var detailAutoTestedKey: String? = null
@@ -794,6 +796,8 @@ class TvBoxViewModel(
                 .getOrDefault(emptyMap())
             val persistedLatencyTimes = runCatching { appSettingsRepository.getSpeedLatencyTimes() }
                 .getOrDefault(emptyMap())
+            lastSourceHealthCheckAtMs = runCatching { appSettingsRepository.getLastSourceHealthCheckAtMs() }
+                .getOrDefault(0L)
             val restoreNowMs = System.currentTimeMillis()
             speedTestedAtMs.clear()
             speedTestedAtMs.putAll(persistedLatencyTimes.filterValues { restoreNowMs - it < SPEED_LATENCY_TTL_MS })
@@ -4973,7 +4977,8 @@ class TvBoxViewModel(
      * 单轮后台体检：静默并发测速全部视频接口（不复用用户测速的进度条状态），
      * 结果合并进延迟表并持久化；随后按延迟自动排序（快源靠前、失效靠后）。
      * 用户正在手动测速时跳过本轮，避免两路测速互相覆盖进度与结论。
-     * [force] 为 true 时（T2-18 体检卡「立即体检」）跳过「开关必须开启」的门控。
+     * [force] 为 true 时（T2-18 体检卡「立即体检」）跳过「开关必须开启」的门控，
+     * 但「一天一轮」的闸门对所有入口一视同仁——反复点按会打封源站。
      */
     private suspend fun runBackgroundSourceHealthCheck(force: Boolean = false) {
         val current = _state.value
@@ -4981,11 +4986,26 @@ class TvBoxViewModel(
         if (current.source.testing) return
         val lines = current.apiLines
         if (lines.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        // 一天一轮：周期性、开关重开、手动「立即体检」共用同一闸门与持久化时间戳，
+        // 重启应用也不会重置窗口；被拦下时给手动入口一句明确反馈，避免用户以为按钮失效。
+        if (!com.tvbox.app.domain.shouldRunSourceHealthCheck(lastSourceHealthCheckAtMs, nowMs)) {
+            if (force) {
+                val leftMin = ((com.tvbox.app.domain.SourceHealthSetting.IntervalMs - (nowMs - lastSourceHealthCheckAtMs)) / 60_000L).coerceAtLeast(1L)
+                _state.update {
+                    it.copy(
+                        source = it.source.copy(
+                            managerMessage = "今天已体检过，为避免接口被封锁，请 $leftMin 分钟后再试。",
+                        ),
+                    )
+                }
+            }
+            return
+        }
         _state.update {
             it.copy(source = it.source.copy(healthCheckRunning = true))
         }
         // T2-16：只探测「不在冷却窗口内」的源，避免把活源自己探死。
-        val nowMs = System.currentTimeMillis()
         val probeable = lines.map { it.id }.filter { id ->
             com.tvbox.app.domain.ProbeCooldown.shouldProbe(probeCooldownStates[id], nowMs)
         }
@@ -5056,6 +5076,14 @@ class TvBoxViewModel(
         _state.update {
             it.copy(source = it.source.copy(lastHealthCheckSummary = summary))
         }
+        // 一轮结束（含全失败）即落盘时间戳：无论成功与否都算「今天已体检」，
+        // 失败也计入是为了防止用户反复重试把失效源一直打、进而被源站封锁。
+        lastSourceHealthCheckAtMs = nowMs
+        runCatching { appSettingsRepository.saveLastSourceHealthCheckAtMs(nowMs) }
+            .onFailure { error ->
+                if (error is CancellationException) throw error
+                TLog.w("TVBoxSourceHealth", error) { "体检时间戳写入失败" }
+            }
         TLog.i("TVBoxSourceHealth") { summary }
     }
 
@@ -5387,6 +5415,65 @@ class TvBoxViewModel(
             )
         }
         persistSourceLatencies()
+        if (selectionMissing) {
+            switchHomeApiLine(finalSettings.homeApiLineId)
+        }
+    }
+
+    /**
+     * 一键屏蔽无效源：与 [deleteInvalidSources] 同口径（已测速且失败/超时）但只标记屏蔽，
+     * 不删除源，可在源列表里逐个「取消屏蔽」恢复。屏蔽会同步禁用 repository 线路，
+     * 若当前选中源被屏蔽则自动切到剩余可用源；全部无效时保留一个，避免出现无源可用的空窗。
+     */
+    fun blockInvalidSources() {
+        val current = _state.value
+        if (current.source.testing || current.source.importing) return
+        val tested = current.source.latencies
+        val plan = com.tvbox.app.domain.planBlockInvalidSources(
+            availableIds = current.apiLines.map { it.id },
+            latencies = tested,
+            selectedId = current.selectedApiLineId.takeIf { it.isNotBlank() },
+            alreadyBlocked = current.appSettings.blockedSourceIds.toSet(),
+        )
+        if (plan.blockedIds.isEmpty()) {
+            _state.update {
+                it.copy(
+                    source = it.source.copy(
+                        managerMessage = if (tested.isEmpty()) {
+                            "尚未测速，请先点击“一键测速并排列”，再屏蔽无效源。"
+                        } else {
+                            "没有可屏蔽的无效源（已测速且失败或超时的源）。"
+                        },
+                    ),
+                )
+            }
+            return
+        }
+        val settings = current.appSettings.copy(
+            blockedSourceIds = (current.appSettings.blockedSourceIds + plan.blockedIds).distinct(),
+        )
+        applySourceSettings(settings)
+        val available = availableApiLinesFor(settings)
+        val allLines = allApiLinesFor(settings)
+        val (finalSettings, selectionMissing) = resolveHomeSelection(settings, available)
+        saveSettings(finalSettings)
+        _state.update {
+            it.copy(
+                apiLines = available,
+                allSourceLines = allLines,
+                selectedApiLineId = finalSettings.homeApiLineId,
+                appSettings = finalSettings,
+                source = it.source.copy(
+                    managerMessage = buildString {
+                        append("已屏蔽 ${plan.blockedIds.size} 个无效源（测速失败或超时），可在源列表取消屏蔽。")
+                        if (plan.keptId != null) {
+                            val kept = allLines.firstOrNull { it.id == plan.keptId }?.name ?: plan.keptId
+                            append("全部源无效，已保留“$kept”避免无源可用。")
+                        }
+                    },
+                ),
+            )
+        }
         if (selectionMissing) {
             switchHomeApiLine(finalSettings.homeApiLineId)
         }

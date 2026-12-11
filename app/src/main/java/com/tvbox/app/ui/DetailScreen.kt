@@ -319,38 +319,59 @@ private fun MobileDetailContent(
                             SmallMeta(movie.remarks)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        val resumeMs = resumePositionForEpisode(
+                            movie = movie,
+                            historyItems = state.historyItems,
+                            sourceIndex = state.selectedSourceIndex,
+                            episodeIndex = state.selectedEpisodeIndex,
+                        )
+                        Button(
+                            onClick = {
+                                actions.openPlayer(
+                                    state.selectedSourceIndex,
+                                    state.selectedEpisodeIndex,
+                                    resumeMs,
+                                )
+                            },
+                            enabled = canPlay,
                         ) {
-                            val resumeMs = resumePositionForEpisode(
-                                movie = movie,
-                                historyItems = state.historyItems,
-                                sourceIndex = state.selectedSourceIndex,
-                                episodeIndex = state.selectedEpisodeIndex,
-                            )
-                            Button(
-                                onClick = {
-                                    actions.openPlayer(
-                                        state.selectedSourceIndex,
-                                        state.selectedEpisodeIndex,
-                                        resumeMs,
-                                    )
-                                },
-                                enabled = canPlay,
-                            ) {
-                                Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
-                            }
-                            Button(onClick = { actions.toggleFavorite(movie) }) {
-                                Text(if (actions.followStateOf(movie) == FollowState.Favorite) "取消收藏" else "收藏")
-                            }
-                            Button(onClick = { actions.toggleFollowing(movie) }) {
-                                Text(if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更")
-                            }
-                            Button(onClick = actions::goBack) {
-                                Text("返回")
-                            }
+                            Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
                         }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                // 收藏/追更/返回 从海报右侧窄列里移出，独占整行并三等分：
+                // 窄列宽度约等于屏宽减海报与间距，四个按钮同放 FlowRow 会换行，把这三个竖着排列；
+                // 放到全宽 Row 后，任意屏宽/大字号下都保持一行，按钮文字也不会被挤压省略。
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { actions.toggleFavorite(movie) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = if (actions.followStateOf(movie) == FollowState.Favorite) "取消收藏" else "收藏",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = { actions.toggleFollowing(movie) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = actions::goBack,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("返回")
                     }
                 }
                 Spacer(modifier = Modifier.height(sectionGap))

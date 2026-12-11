@@ -133,7 +133,8 @@ class UserAgentSettingTest {
     fun `健康管理默认开启`() {
         assertTrue(AppSettings().sourceHealthCheckEnabled)
         assertEquals(90_000L, SourceHealthSetting.InitialDelayMs)
-        assertEquals(30L * 60_000L, SourceHealthSetting.IntervalMs)
+        // 一天一轮：频繁体检会把源站打封，周期由 30 分钟收紧为 24 小时。
+        assertEquals(24L * 60 * 60 * 1000L, SourceHealthSetting.IntervalMs)
         assertEquals(3, SourceHealthSetting.Parallelism)
     }
 }

@@ -62,7 +62,7 @@ fun settingsEntriesFrom(settings: AppSettings): List<SettingEntry> = listOf(
         id = "source_health_check",
         group = SettingGroup.ContentSources,
         label = "视频源健康管理",
-        valueSummary = if (settings.sourceHealthCheckEnabled) "开启（每 30 分钟后台体检）" else "关闭",
+        valueSummary = if (settings.sourceHealthCheckEnabled) "开启（每天后台体检一次）" else "关闭",
     ),
     SettingEntry(
         id = "font_scale",

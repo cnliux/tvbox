@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机版详情页 · 收藏/追更/返回 一排布局修复演示</title>
+<style>
+:root{
+  /* 取自 app/ui/theme/Theme.kt DefaultTokens，尽量贴近真机深色主题 */
+  --bg:#121212; --surface:#181818; --raised:#252525; --border:#4d4d4d;
+  --text:#ffffff; --text2:#b3b3b3; --text3:#9a9a9a;
+  --accent:#1ed760; --accent-strong:#1db954; --accent-soft:rgba(30,215,96,.20);
+  --danger:#f3727f; --ok:#4fd48a;
+  --fs:1.15;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{min-height:100%}
+body{
+  background:#0b0b0e radial-gradient(1000px 520px at 50% -8%,#1d1d26,transparent 70%);
+  color:#e9e9f0;font-family:"Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;
+  padding:26px 20px 70px;
+}
+.page{max-width:1120px;margin:0 auto}
+h1{font-size:22px;font-weight:800;letter-spacing:.3px}
+h1 em{font-style:normal;color:var(--accent)}
+.sub{color:var(--text3);font-size:13px;margin-top:6px;line-height:1.8}
+.toolbar{
+  display:flex;align-items:center;gap:18px;flex-wrap:wrap;
+  margin:20px 0 8px;padding:14px 18px;border-radius:12px;
+  background:#ffffff08;border:1px solid #ffffff14;
+}
+.toolbar label{font-size:13px;color:var(--text2);display:flex;align-items:center;gap:10px}
+.toolbar input[type=range]{width:170px;accent-color:var(--accent)}
+.toolbar output{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700;min-width:44px}
+.legend{font-size:12px;color:var(--text3);margin-left:auto}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:22px}
+.card{
+  background:#ffffff06;border:1px solid #ffffff12;border-radius:18px;
+  padding:18px 18px 22px;display:flex;flex-direction:column;align-items:center;
+}
+.card.bad{border-color:rgba(243,114,127,.35)}
+.card.good{border-color:rgba(79,212,138,.4)}
+.card h2{font-size:15px;margin-bottom:4px}
+.card.bad h2{color:var(--danger)}
+.card.good h2{color:var(--ok)}
+.card .note{font-size:12px;color:var(--text3);margin-bottom:16px;text-align:center;line-height:1.6}
+
+/* ── 手机外壳 ── */
+.phone{
+  width:318px;border-radius:34px;padding:9px;
+  background:linear-gradient(160deg,#3a3a42,#15151a);
+  box-shadow:0 22px 60px #0009,0 0 0 1px #ffffff18;
+}
+.screen{position:relative;border-radius:26px;overflow:hidden;background:var(--bg);height:620px}
+.notch{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:88px;height:20px;border-radius:12px;background:#000;z-index:2}
+.status{height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:11px;color:var(--text2)}
+.body{padding:0 12px}
+.head-row{display:flex;gap:10px;align-items:flex-start}
+.poster{
+  flex:0 0 76px;width:76px;height:114px;border-radius:8px;position:relative;overflow:hidden;
+  background:linear-gradient(150deg,#2b3a4a,#101820 60%,#1d2b36);
+}
+.poster:after{content:"";position:absolute;inset:0;background:radial-gradient(60px 40px at 60% 30%,#ffffff1c,transparent)}
+.poster span{position:absolute;bottom:7px;left:7px;right:7px;font-size:10px;color:#ffffffcc;font-weight:700}
+.info{min-width:0;flex:1}
+.title{font-size:calc(17px * var(--fs));font-weight:800;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.chip{font-size:calc(10px * var(--fs));color:var(--text2);background:#ffffff0f;border:1px solid #ffffff17;border-radius:20px;padding:2px 8px}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  height:40px;padding:0 24px;border-radius:20px;
+  font-size:calc(14px * var(--fs));font-weight:600;white-space:nowrap;
+  background:#2a2a2a;color:var(--text);border:1px solid #ffffff14;
+}
+.btn.play{background:var(--accent);color:#0b1a10;border-color:transparent}
+
+/* 修复前：四个按钮同在海报右侧窄列的 FlowRow 里，自然换行 → 三个按钮竖着排 */
+.before-btns{
+  display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;width:186px;
+  outline:2px dashed rgba(243,114,127,.8);outline-offset:5px;border-radius:10px;
+}
+/* 修复后：三个按钮移出窄列，独占全宽 Row 并三等分 */
+.after-btns{
+  display:flex;gap:6px;margin-top:9px;width:100%;
+  outline:2px dashed var(--accent);outline-offset:5px;border-radius:10px;
+}
+.after-btns .btn{flex:1;min-width:0;padding:0 6px;overflow:hidden;text-overflow:ellipsis}
+
+.meta{margin-top:16px;font-size:calc(11px * var(--fs));color:var(--text2);line-height:1.9}
+.meta b{color:var(--text3);font-weight:500;margin-right:6px}
+.desc{
+  margin-top:10px;font-size:calc(11px * var(--fs));color:var(--text3);line-height:1.7;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.sec{margin-top:16px;display:flex;justify-content:space-between;align-items:center;font-size:calc(12px * var(--fs));font-weight:700}
+.sec small{color:var(--accent);font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.ep{height:36px;border-radius:6px;background:var(--raised);display:flex;align-items:center;justify-content:center;font-size:calc(10px * var(--fs));color:var(--text2)}
+.ep.on{background:var(--accent-soft);color:var(--accent);border:1px solid rgba(30,215,96,.45)}
+.count{font-size:12px;color:var(--text2);margin-top:14px;text-align:center}
+.count b{color:var(--danger)}
+.card.good .count b{color:var(--ok)}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;margin-bottom:8px}
+.card.bad .tag{background:rgba(243,114,127,.14);color:var(--danger)}
+.card.good .tag{background:rgba(79,212,138,.14);color:var(--ok)}
+
+.code{margin-top:30px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+pre{
+  background:#141419;border:1px solid #ffffff14;border-radius:12px;padding:16px 18px;
+  font-family:Consolas,"SFMono-Regular",Menlo,monospace;font-size:12px;line-height:1.65;
+  color:#d6d6e0;overflow-x:auto;white-space:pre-wrap;
+}
+pre.bad{border-color:rgba(243,114,127,.3)}
+pre.good{border-color:rgba(79,212,138,.35)}
+pre h3{font-family:inherit;font-size:12px;margin-bottom:10px;color:var(--text3)}
+pre.bad h3{color:var(--danger)}
+pre.good h3{color:var(--ok)}
+.foot{margin-top:22px;font-size:12px;color:var(--text3);line-height:1.9}
+.foot code{background:#ffffff10;padding:1px 5px;border-radius:4px;color:var(--text2)}
+@media(max-width:900px){
+  .compare,.code{grid-template-columns:1fr}
+  .legend{margin-left:0;width:100%}
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>手机版详情页 · 收藏 / 追更 / 返回 <em>一排布局修复演示</em></h1>
+  <p class="sub">问题：<code>收藏、追更、返回</code> 三个按钮原本和「立即播放」一起放在海报右侧窄列的 <code>FlowRow</code> 里，屏宽不够时自动换行，变成竖着排列。<br>修复：三个按钮移出窄列，独占整行并用 <code>Modifier.weight(1f)</code> 三等分，任意屏宽 / 大字号都保持一排。</p>
+
+  <div class="toolbar">
+    <label>系统字号 <input id="fs" type="range" min="0.9" max="1.5" step="0.05" value="1.15"><output id="fsOut">1.15x</output></label>
+    <span class="legend">拖动滑块调大字号：左侧按钮换行更严重，右侧始终一排 ✅</span>
+  </div>
+
+  <div class="compare">
+    <!-- ─── 修复前 ─── -->
+    <section class="card bad">
+      <span class="tag">修复前 · BEFORE</span>
+      <h2>窄列 FlowRow → 按钮换行竖排</h2>
+      <p class="note">「立即播放」占掉大半宽度，收藏 / 追更 / 返回 被挤到下面几行</p>
+      <div class="phone"><div class="notch"></div><div class="screen">
+        <div class="status"><span>9:41</span><span>●●● ▰</span></div>
+        <div class="body">
+          <div class="head-row">
+            <div class="poster"><span>剧 集 海 报</span></div>
+            <div class="info">
+              <div class="title">某某传奇 第三季</div>
+              <div class="chips"><span class="chip">剧情</span><span class="chip">2026</span><span class="chip">更新至32集</span></div>
+              <div class="before-btns">
+                <button class="btn play">立即播放</button>
+                <button class="btn">收藏</button>
+                <button class="btn">追更</button>
+                <button class="btn">返回</button>
+              </div>
+            </div>
+          </div>
+          <div class="meta">
+            <div><b>主演</b>张三 / 李四 / 王五</div>
+            <div><b>导演</b>赵六</div>
+            <div><b>地区</b>中国大陆</div>
+            <div><b>语言</b>普通话</div>
+          </div>
+          <div class="desc">这是一段影片简介，默认折叠显示两行，展开后跟随整页滚动……</div>
+          <div class="sec"><span>选集（共 32 集）</span><small>倒序</small></div>
+          <div class="grid">
+            <div class="ep on">第32集</div><div class="ep">第31集</div><div class="ep">第30集</div><div class="ep">第29集</div>
+            <div class="ep">第28集</div><div class="ep">第27集</div><div class="ep">第26集</div><div class="ep">第25集</div>
+          </div>
+        </div>
+      </div></div>
+      <p class="count">结果：<b>收藏 / 追更 / 返回 竖着排列</b>，需要向下找按钮</p>
+    </section>
+
+    <!-- ─── 修复后 ─── -->
+    <section class="card good">
+      <span class="tag">修复后 · AFTER</span>
+      <h2>全宽 Row + weight(1f) → 一排三等分</h2>
+      <p class="note">播放按钮留在海报右侧，其余三个按钮下移独占整行</p>
+      <div class="phone"><div class="notch"></div><div class="screen">
+        <div class="status"><span>9:41</span><span>●●● ▰</span></div>
+        <div class="body">
+          <div class="head-row">
+            <div class="poster"><span>剧 集 海 报</span></div>
+            <div class="info">
+              <div class="title">某某传奇 第三季</div>
+              <div class="chips"><span class="chip">剧情</span><span class="chip">2026</span><span class="chip">更新至32集</span></div>
+              <div style="margin-top:9px"><button class="btn play">立即播放</button></div>
+            </div>
+          </div>
+          <div class="after-btns">
+            <button class="btn">收藏</button>
+            <button class="btn">追更</button>
+            <button class="btn">返回</button>
+          </div>
+          <div class="meta">
+            <div><b>主演</b>张三 / 李四 / 王五</div>
+            <div><b>导演</b>赵六</div>
+            <div><b>地区</b>中国大陆</div>
+            <div><b>语言</b>普通话</div>
+          </div>
+          <div class="desc">这是一段影片简介，默认折叠显示两行，展开后跟随整页滚动……</div>
+          <div class="sec"><span>选集（共 32 集）</span><small>倒序</small></div>
+          <div class="grid">
+            <div class="ep on">第32集</div><div class="ep">第31集</div><div class="ep">第30集</div><div class="ep">第29集</div>
+            <div class="ep">第28集</div><div class="ep">第27集</div><div class="ep">第26集</div><div class="ep">第25集</div>
+          </div>
+        </div>
+      </div></div>
+      <p class="count">结果：<b>三个按钮稳定一排</b>，点按区域更大更顺手</p>
+    </section>
+  </div>
+
+  <div class="code">
+    <pre class="bad"><h3>◆ 修复前（DetailScreen.kt · MobileDetailContent）</h3>FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    Button(onClick = { openPlayer(...) }) { Text("立即播放") }
+    Button(onClick = { toggleFavorite(movie) }) { Text("收藏") }
+    Button(onClick = { toggleFollowing(movie) }) { Text("追更") }
+    Button(onClick = goBack)                   { Text("返回") }
+}
+// 四个按钮挤在海报右侧约 190dp 窄列 → 换行竖排</pre>
+    <pre class="good"><h3>◆ 修复后（DetailScreen.kt · MobileDetailContent）</h3>// 播放按钮留在海报右侧窄列
+Button(onClick = { openPlayer(...) }) { Text("立即播放") }
+
+// 收藏/追更/返回 移出窄列，独占整行并三等分
+Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    Button(onClick = { toggleFavorite(movie) },
+           modifier = Modifier.weight(1f)) { Text("收藏") }
+    Button(onClick = { toggleFollowing(movie) },
+           modifier = Modifier.weight(1f)) { Text("追更") }
+    Button(onClick = goBack,
+           modifier = Modifier.weight(1f)) { Text("返回") }
+}</pre>
+  </div>
+
+  <p class="foot">改动文件：<code>app/src/main/java/com/tvbox/app/ui/DetailScreen.kt</code>（仅手机分支 <code>MobileDetailContent</code>，电视端布局未改动）。<br>按钮文案仍按收藏 / 追更状态切换为「取消收藏 / 取消追更」，并加 <code>maxLines = 1 + Ellipsis</code> 防止极端大字号撑破一行。按项目约定本地不跑 Gradle，交由 GitHub CI 验证。</p>
+</div>
+
+<script>
+  var fs = document.getElementById('fs');
+  var out = document.getElementById('fsOut');
+  function apply(){
+    document.documentElement.style.setProperty('--fs', fs.value);
+    out.textContent = Number(fs.value).toFixed(2) + 'x';
+  }
+  fs.addEventListener('input', apply);
+  apply();
+</script>
+</body>
+</html>

@@ -301,16 +301,31 @@ object UserAgentSetting {
 }
 
 /**
- * 视频源健康管理的节奏常量：启动后先等首查延迟（避开启动高峰），之后按固定周期复查。
+ * 视频源健康管理的节奏常量：每天只跑一轮体检。
+ *
+ * 频繁探活容易被源站判定为爬虫并封锁 IP/账号，因此周期固定为 24 小时，
+ * 且手动「立即体检」也复用同一种子（见 [shouldRunSourceHealthCheck]），
+ * 不允许靠反复点击绕过。首查仍延后 [InitialDelayMs]，避开启动高峰。
  */
 object SourceHealthSetting {
     /** 启动后首次后台体检的延迟：等首屏与延迟启动任务都跑完。 */
     const val InitialDelayMs = 90_000L
-    /** 复查周期：30 分钟足够发现源失效，又不至于频繁打接口。 */
-    const val IntervalMs = 30L * 60_000L
+    /** 复查周期：每天一轮，避免多次执行导致源被封锁。 */
+    const val IntervalMs = 24L * 60 * 60 * 1000L
     /** 单轮体检的并发上限，与用户手动一键测速一致。 */
     const val Parallelism = 3
 }
+
+/**
+ * 一天一轮的体检闸门：距离上一轮不足 [minIntervalMs] 时拒绝再次执行。
+ * [lastRunAtMs] <= 0 表示从未体检过，允许首轮；时钟回拨导致负差值时也按拒绝处理。
+ * 与 `SourceHealthSetting.IntervalMs` 共用同一时长，手动/开关触发都必须过这一关。
+ */
+fun shouldRunSourceHealthCheck(
+    lastRunAtMs: Long,
+    nowMs: Long,
+    minIntervalMs: Long = SourceHealthSetting.IntervalMs,
+): Boolean = lastRunAtMs <= 0L || (nowMs - lastRunAtMs) >= minIntervalMs
 
 /**
  * 计算生效的自定义 UA：订阅 URL 参数 > 用户配置 > 内置默认的「用户配置 → 内置默认」部分。
