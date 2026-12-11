@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.100/20100",
-  "versionCode": 20100,
-  "versionName": "1.0.100",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.100/juhe-video-v1.0.100.apk",
-  "apkSha256": "9ecf71cd83a58ad935c593a7380242583179fb42a08425316990da9aa6b08135",
-  "apkSize": 27295409,
+   "createdBy": "1.0.101/20101",
+  "versionCode": 20101,
+  "versionName": "1.0.101",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.101/juhe-video-v1.0.101.apk",
+  "apkSha256": "8fe5259f2b9330537a2457fa18a4761477ab75f07ff37aaef451f564ee2f1ff6",
+  "apkSize": 27311793,
   "force": false,
   "changelog": [],
-  "release_highlights": ["手机点播播放页明显不卡了：进度刷新时按钮区不再整体重绘，打开选集/线路面板拖动也顺滑。", "新增锁屏：顶栏「锁定」按钮常显，一点全屏防误触，只剩「解锁」一个出口；锁定后点画面只会提示不会误操作。", "顶栏重做：「返回」变成大胶囊好点多了；右上角 ⛶ 图标改成醒目的「全屏 / 退出全屏」文字按钮。"],
+  "release_highlights": ["手机版详情页的「收藏 / 追更 / 返回」三个按钮改成一排显示，大字号和窄屏下也不会竖着堆叠，一眼就能找到。", "视频接口管理新增「一键屏蔽无效源」：测速失败或超时的源一键批量屏蔽，不删数据，随时可以在列表里逐个恢复。", "源健康体检改为每天只跑一轮，反复点「立即体检」也不会重复打接口，避免视频源被封锁。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.100/juhe-video-v1.0.100.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.100/juhe-video-v1.0.100.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.101/juhe-video-v1.0.101.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.101/juhe-video-v1.0.101.apk"
   ]
 }
