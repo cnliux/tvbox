@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.102/20102",
-  "versionCode": 20102,
-  "versionName": "1.0.102",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.102/juhe-video-v1.0.102.apk",
-  "apkSha256": "4b5635bb1a6ff3ac53309370bd96eb02c849eada17a649b01593d65684f8816e",
+   "createdBy": "1.0.103/20103",
+  "versionCode": 20103,
+  "versionName": "1.0.103",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.103/juhe-video-v1.0.103.apk",
+  "apkSha256": "3e708689170e6f06023b9ad51b1485d23c6f322a818e97aa2fd835a688c82a96",
   "apkSize": 27311793,
   "force": false,
   "changelog": [],
-  "release_highlights": ["视频接口管理的「一键测速并排序」不再把大量正常源误标成「失效」：以前要求接口必须有一条 id=1 的影片才算可用，很多真实源根本没有这条数据。", "现在只要接口能返回分类、影片或有效总数就算测速通过，与首页实际加载分类的口径一致；空壳源（什么数据都没有）依然会被拦截。"],
+  "release_highlights": ["手机顶栏的收藏 ★ 图标移除了，收藏改从底部「历史」进入，不用再找两个入口。", "历史页顶部新增「全部 / ★收藏 / 观看历史」筛选，收藏和观看记录集中在一页管理。", "看过且收藏的影片带金色 ★ 标识，只收藏没看过的排在「我的收藏」分组里，一眼区分。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.102/juhe-video-v1.0.102.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.102/juhe-video-v1.0.102.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.103/juhe-video-v1.0.103.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.103/juhe-video-v1.0.103.apk"
   ]
 }
