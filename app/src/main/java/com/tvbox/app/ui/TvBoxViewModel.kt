@@ -237,6 +237,21 @@ data class PlatformLiveQuickCategory(
     val category: PlatformLiveCategory,
 )
 
+/**
+ * 常用分类直达解析：树为 null 或空 categories（弱网下接口可能返回可解析但无内容的
+ * 「成功空树」）一律视为未命中返回 null，避免空树被缓存后直达入口永久丢失；
+ * 分类按名称精确匹配，「主机一起看」等包含关系名称不影响结果。
+ */
+internal fun resolvePlatformLiveQuickCategory(
+    site: PlatformLiveSite,
+    categoryName: String,
+    tree: PlatformLiveCategoryTree?,
+): PlatformLiveQuickCategory? {
+    if (tree == null || tree.categories.isEmpty()) return null
+    val category = tree.categories.firstOrNull { it.name == categoryName } ?: return null
+    return PlatformLiveQuickCategory(site = site, category = category)
+}
+
 data class TvBoxUiState(
     val screen: TvScreen = TvScreen.Home,
     val apiLines: List<ApiLine> = emptyList(),
@@ -6540,13 +6555,18 @@ class TvBoxViewModel(
         platformLiveQuickJob = viewModelScope.launch {
             val quick = quickCategoryTargets.mapNotNull { (siteId, categoryName) ->
                 val site = sites.firstOrNull { it.id == siteId } ?: return@mapNotNull null
+                // 空分类树一律视为未命中：弱网下接口可能返回可解析但无内容的响应，
+                // 若把空树写入缓存，直达入口会从此永久丢失（直至重启）。
+                // 已缓存的空树同样跳过并重新拉取，实现自愈；只有非空树才允许入缓存。
                 val tree = quickCategoryTreeCache[siteId]
+                    ?.takeIf { it.categories.isNotEmpty() }
                     ?: runCatching { platformLiveRepository.getCategoryTree(siteId) }.getOrNull()
-                    ?.also { quickCategoryTreeCache[siteId] = it }
+                        ?.takeIf { it.categories.isNotEmpty() }
+                        ?.also { quickCategoryTreeCache[siteId] = it }
                     ?: return@mapNotNull null
-                val category = tree.categories.firstOrNull { it.name == categoryName }
+                val quick = resolvePlatformLiveQuickCategory(site, categoryName, tree)
                     ?: return@mapNotNull null
-                PlatformLiveQuickCategory(site = site, category = category)
+                quick
             }
             if (quick.isNotEmpty()) {
                 _state.update { it.copy(platformLive = it.platformLive.copy(quickCategories = quick)) }
