@@ -174,6 +174,10 @@ import kotlinx.coroutines.sync.withPermit
 /** 导入订阅时单个直播源 dry-run 的最长等待，避免一条死链拖住整次导入。 */
 private const val LIVE_SOURCE_DRY_RUN_TIMEOUT_MS = 5_000L
 
+/** 仓库源展开：并发拉取上限与单条子配置超时（子配置可能有几十条，全并发会打满带宽/目标站）。 */
+private const val WAREHOUSE_FETCH_CONCURRENCY = 4
+private const val WAREHOUSE_FETCH_TIMEOUT_MS = 20_000L
+
 /** 远程同步单次最多合并的收藏/历史条数，避免局域网表单把电视端存储写爆。 */
 private const val MAX_REMOTE_SYNC_ITEMS = 200
 
@@ -502,6 +506,9 @@ class TvBoxViewModel(
 
     /** 节目预约存储懒创建，同上避免 JVM 单测触碰 Android Context。 */
     private val epgReminderStore by lazy { com.tvbox.app.data.EpgReminderStore(appContext) }
+
+    /** webtv config.json 原文与辅助段存储（spider 站点之外的解析/DoH/代理/规则等）。 */
+    private val webTvConfigStore by lazy { com.tvbox.app.spider.WebTvConfigStore(appContext) }
 
     /** 搜索记录存储懒创建：JVM 单测无 Android Context 时不触发。 */
     private val searchHistory by lazy {
@@ -5547,23 +5554,32 @@ class TvBoxViewModel(
                         }
                     } else {
                         val current = _state.value.appSettings
-                        val diff = SubscriptionImportPlanner.diff(
-                            current = current.customVideoApiLines.map {
-                                ImportSourceRef(it.id, it.name, it.baseUrl)
-                            },
-                            incoming = imported.lines.map {
-                                ImportSourceRef(it.id, it.name, it.baseUrl)
-                            },
-                        )
-                        val existingUrls = current.customVideoApiLines
-                            .map { it.baseUrl.lowercase() }.toSet()
-                        val newVideo = imported.lines.count { it.baseUrl.lowercase() !in existingUrls }
-                        val newLive = imported.liveUrls.count { it !in current.liveSourceUrls }
-                        buildString {
-                            append("订阅差异：新增 ${diff.added} 个，更新 ${diff.updated} 个，改名 ${diff.renamed} 个。")
-                            append("本次实际追加视频源 $newVideo 个、直播源 $newLive 个。")
-                            if (diff.removed > 0) append("现有 ${diff.removed} 个源不在订阅中，导入不会删除。")
-                            if (imported.skipped > 0) append("跳过 ${imported.skipped} 个无效条目。")
+                        if (imported.warehouseEntries.isNotEmpty()) {
+                            // 纯仓库配置：子条目是订阅地址而非 API 直连，预览只提示条数，
+                            // 实际导入时才会逐条展开（预览阶段不发 N 个请求）。
+                            buildString {
+                                append("仓库源：共 ${imported.warehouseEntries.size} 条子配置，导入时将自动展开合并。")
+                                if (imported.skipped > 0) append("跳过 ${imported.skipped} 个无效条目。")
+                            }
+                        } else {
+                            val diff = SubscriptionImportPlanner.diff(
+                                current = current.customVideoApiLines.map {
+                                    ImportSourceRef(it.id, it.name, it.baseUrl)
+                                },
+                                incoming = imported.lines.map {
+                                    ImportSourceRef(it.id, it.name, it.baseUrl)
+                                },
+                            )
+                            val existingUrls = current.customVideoApiLines
+                                .map { it.baseUrl.lowercase() }.toSet()
+                            val newVideo = imported.lines.count { it.baseUrl.lowercase() !in existingUrls }
+                            val newLive = imported.liveUrls.count { it !in current.liveSourceUrls }
+                            buildString {
+                                append("订阅差异：新增 ${diff.added} 个，更新 ${diff.updated} 个，改名 ${diff.renamed} 个。")
+                                append("本次实际追加视频源 $newVideo 个、直播源 $newLive 个。")
+                                if (diff.removed > 0) append("现有 ${diff.removed} 个源不在订阅中，导入不会删除。")
+                                if (imported.skipped > 0) append("跳过 ${imported.skipped} 个无效条目。")
+                            }
                         }
                     }
                 }.getOrElse { "预览失败：${it.message ?: "无法读取订阅"}" }
@@ -5608,8 +5624,8 @@ class TvBoxViewModel(
                     return@withContext message
                 }
                 val result = SourceConfigCodec.parseImport(decoded)
-                val imported = result.imported
-                if (result.error != null || imported == null) {
+                val importedBase = result.imported
+                if (result.error != null || importedBase == null) {
                     // JSON 解析失败后兜底：内容若是可解析的 m3u/TXT 直播订阅，按直播订阅导入。
                     val liveMessage = importLiveSubscriptionIfPresent(input = text, isUrl = isUrl, decoded = decoded)
                     if (liveMessage != null) {
@@ -5623,6 +5639,17 @@ class TvBoxViewModel(
                     val message = result.error ?: "配置解析失败"
                     _state.update { it.copy(source = it.source.copy(importing = false, importMessage = message)) }
                     return@withContext message
+                }
+                // 仓库源（storeHouse / urls）：子条目是另一份订阅配置，逐个拉取解析合并；
+                // 旧实现把子 URL 当 MacCMS API 直连，真仓库源会全部变死源。
+                val imported: SourceConfigCodec.ImportedSources
+                var warehouseSummary = ""
+                if (importedBase.warehouseEntries.isEmpty()) {
+                    imported = importedBase
+                } else {
+                    val expanded = expandWarehouseSources(importedBase, configFetcher)
+                    imported = expanded.data
+                    warehouseSummary = expanded.summary
                 }
                 val current = _state.value
                 val existingUrls = current.appSettings.customVideoApiLines
@@ -5662,6 +5689,20 @@ class TvBoxViewModel(
                 )
                 applySourceSettings(settings)
                 applyLiveSourceConfig(settings)
+                // webtv config：持久化原文（辅助段，多份时最后一份生效）并逐份注册 spider.jar 信任锚点。
+                // 仓库展开会带来多份子配置原文，各自声明的 jar（url+hash）都要注册，否则对应站点加载被拒。
+                val webTvRaws = imported.webTvConfigRaws.ifEmpty {
+                    imported.webTvConfigRaw.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
+                }
+                if (webTvRaws.isNotEmpty()) {
+                    runCatching {
+                        webTvRaws.forEach { webTvConfigStore.save(it) }
+                        webTvRaws.forEach { raw ->
+                            com.tvbox.app.spider.WebTvConfig.parse(raw)
+                                ?.let { com.tvbox.app.spider.SpiderRuntime.trustConfig(it) }
+                        }
+                    }.onFailure { com.tvbox.app.util.TLog.w("WebTvConfig") { "辅助段保存失败：${it.message}" } }
+                }
                 val ordered = availableApiLinesFor(settings)
                 val allLines = allApiLinesFor(settings)
                 saveSettings(settings)
@@ -5676,6 +5717,7 @@ class TvBoxViewModel(
                     }
                     if (adoptImportedEpg) append("，已启用订阅节目单地址")
                     if (imported.skipped > 0) append("，跳过 ${imported.skipped} 个无效条目")
+                    if (warehouseSummary.isNotEmpty()) append("，$warehouseSummary")
                     // 直播源校验摘要：每个源一行，失败的源给出具体原因。
                     liveDryRuns.forEach { (url, dryRun) ->
                         append("\n· ")
@@ -5718,6 +5760,57 @@ class TvBoxViewModel(
 
     fun dismissSourceImportMessage() {
         _state.update { it.copy(source = it.source.copy(importMessage = null)) }
+    }
+
+    /** 仓库展开结果：合并后的导入数据 + 给用户看的摘要。 */
+    private data class WarehouseExpansion(
+        val data: SourceConfigCodec.ImportedSources,
+        val summary: String,
+    )
+
+    /**
+     * 仓库源（storeHouse / urls）嵌套展开：逐个拉取子配置，解析出其中的站点与直播源合并。
+     * 单条失败只跳过该条（计入摘要），不影响整体导入；拉取并发与超时有界，防止几十条
+     * 子配置把导入拖挂。子配置若是 webtv 完整配置，其原文全部带回（每份注册 jar 信任）。
+     */
+    private suspend fun expandWarehouseSources(
+        base: SourceConfigCodec.ImportedSources,
+        fetcher: SourceConfigFetcher,
+    ): WarehouseExpansion = withContext(Dispatchers.IO) {
+        val semaphore = Semaphore(WAREHOUSE_FETCH_CONCURRENCY)
+        val results: List<Pair<SourceConfigCodec.WarehouseEntry, SourceConfigCodec.ImportedSources>?> = coroutineScope {
+            base.warehouseEntries.map { entry ->
+                async {
+                    semaphore.withPermit {
+                        try {
+                            val payload = withTimeout(WAREHOUSE_FETCH_TIMEOUT_MS) { fetcher.fetch(entry.url) }
+                            val decodedBody = SubscriptionDecoder.decode(url = entry.url, payload)
+                            SourceConfigCodec.parseImport(decodedBody).imported?.let { nested -> entry to nested }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        val ok = results.filterNotNull()
+        val lines = ok.flatMap { it.second.lines }.distinctBy { it.id }
+        val liveUrls = ok.flatMap { it.second.liveUrls }.distinct()
+        val liveEpg = ok.flatMap { it.second.liveEpgUrls }.distinct()
+        val webRaws = ok.mapNotNull { it.second.webTvConfigRaw.takeIf { raw -> raw.isNotBlank() } }
+        val merged = base.copy(
+            lines = lines,
+            liveUrls = liveUrls,
+            liveEpgUrls = liveEpg,
+            webTvConfigRaw = webRaws.lastOrNull().orEmpty(),
+            webTvConfigRaws = webRaws,
+            skipped = base.skipped + (base.warehouseEntries.size - ok.size),
+            warehouseEntries = emptyList(),
+        )
+        val summary = "仓库源成功展开 ${ok.size}/${base.warehouseEntries.size} 条子配置"
+        WarehouseExpansion(data = merged, summary = summary)
     }
 
     /**

@@ -32,6 +32,11 @@ object MacCmsNetwork {
     private val apis = ConcurrentHashMap<String, MacCmsApi>()
 
     fun api(baseUrl: String): MacCmsApi {
+        // spider 站点伪 URL：交给 catvod jar 运行时，不走普通 HTTP MacCMS 路径。
+        if (com.tvbox.app.spider.SpiderSourceCodec.isSpiderUrl(baseUrl)) {
+            val spiderApi = com.tvbox.app.spider.SpiderRuntime.apiFor(baseUrl)
+            if (spiderApi != null) return spiderApi
+        }
         return apis.computeIfAbsent(baseUrl) {
             val endpoint = baseUrl.trim()
                 .let { if (it.endsWith('/')) it else "$it/" }

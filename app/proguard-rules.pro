@@ -73,3 +73,15 @@
 # 风险：Compose 编译器生成的 Composer / remember 相关类或反射入口被裁掉时，
 #   表现为线上首屏崩溃；因此本轮不改规则，避免把未验证的收紧带进发布。
 
+
+# ── spider.jar 爬虫契约（com.github.catvod.*）────────────────────────────
+# 远端 spider.jar 是按这些签名编译的，且全部经 DexClassLoader 反射加载：
+# - 契约类被 jar 中的 spider 直接 extends / 调用，不能裁剪或改名；
+# - com.github.catvod.spider.* 是 jar 内的入口类（由 api=csp_xxx 反射实例化）。
+# 宿主自身代码不打这两个包，keep 只影响从 jar 加载的类与契约层。
+-keep class com.github.catvod.** { *; }
+-keep interface com.github.catvod.** { *; }
+-dontwarn com.github.catvod.**
+
+# 本项目的 spider 适配层同样走反射/scheme 构造，保留类名与构造。
+-keep class com.tvbox.app.spider.** { *; }

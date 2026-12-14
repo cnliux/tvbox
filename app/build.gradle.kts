@@ -52,8 +52,8 @@ val hasReleaseSigning = listOf(
 ).all { it.isNotBlank() }
 
 // 版本号统一定义：defaultConfig 与 Release APK 文件名共用。
-val TVBOX_VERSION_NAME = "1.0.106"
-val TVBOX_VERSION_CODE = 20106
+val TVBOX_VERSION_NAME = "1.0.107"
+val TVBOX_VERSION_CODE = 20107
 
 android {
     namespace = "com.tvbox.app"
@@ -703,6 +703,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.okhttp.dnsoverhttps)
+    implementation(libs.okhttp.logging)
+    // spider.jar 爬虫契约（com.github.catvod.*）：远端 jar 按这些签名编译，必须原样提供。
+    implementation(libs.gson)
+    implementation(libs.androidx.collection)
     implementation(libs.zxing.core)
 
     testImplementation(libs.junit)

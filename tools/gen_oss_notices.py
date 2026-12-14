@@ -48,6 +48,10 @@ LICENSES: dict[str, tuple[str, str, str]] = {
     "org.jetbrains.kotlinx:kotlinx-coroutines-android": ("Apache-2.0", "JetBrains s.r.o.", "https://github.com/Kotlin/kotlinx.coroutines"),
     "org.jetbrains.kotlinx:kotlinx-serialization-json": ("Apache-2.0", "JetBrains s.r.o.", "https://github.com/Kotlin/kotlinx.serialization"),
     "com.squareup.okhttp3:okhttp": ("Apache-2.0", "Square, Inc.", "https://square.github.io/okhttp/"),
+    "com.squareup.okhttp3:okhttp-dnsoverhttps": ("Apache-2.0", "Square, Inc.", "https://square.github.io/okhttp/"),
+    "com.squareup.okhttp3:logging-interceptor": ("Apache-2.0", "Square, Inc.", "https://square.github.io/okhttp/"),
+    "com.google.code.gson:gson": ("Apache-2.0", "Google Inc.", "https://github.com/google/gson"),
+    "androidx.collection:collection": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack"),
     "com.google.zxing:core": ("Apache-2.0", "ZXing contributors", "https://github.com/zxing/zxing"),
     # 仅测试/构建期依赖（不进 APK，但许可证义务同样登记）
     "junit:junit": ("EPL-1.0", "JUnit contributors", "https://junit.org/junit4/"),

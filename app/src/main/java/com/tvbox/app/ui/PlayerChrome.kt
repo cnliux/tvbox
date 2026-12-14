@@ -759,8 +759,9 @@ private fun PlayerChromeTv(
                                 Canvas(Modifier.fillMaxWidth().height(if (progressFocused) 5.dp else 3.dp)) {
                                     val center = size.height / 2
                                     drawLine(Color.White.copy(alpha = 0.28f), Offset(0f, center), Offset(size.width, center), size.height, StrokeCap.Round)
-                                    // 缓冲段：浅色延伸在播放进度之下，直观看到"还能往后播多少"。
-                                    drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, center), Offset(size.width * bufferedEnd, center), size.height, StrokeCap.Round)
+                                    // 缓冲段：半透明白压在轨道上（合成 ≈0.5，与轨道明显可分），
+                                    // 直观看到"还能往后播多少"；进度（实心绿）最后画压在上面。
+                                    drawLine(Color.White.copy(alpha = 0.45f), Offset(0f, center), Offset(size.width * bufferedEnd, center), size.height, StrokeCap.Round)
                                     drawLine(progressColor, Offset(0f, center), Offset(size.width * fraction, center), size.height, StrokeCap.Round)
                                 }
                             },
@@ -2462,7 +2463,8 @@ private fun MobileProgressRow(
                 Canvas(Modifier.fillMaxWidth().height(4.dp)) {
                     val center = size.height / 2
                     drawLine(Color.White.copy(alpha = 0.25f), Offset(0f, center), Offset(size.width, center), size.height, StrokeCap.Round)
-                    drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, center), Offset(size.width * bufferedEnd, center), size.height, StrokeCap.Round)
+                    // 缓冲段与 TV 进度条同一配色（alpha 0.45 叠加轨道后 ≈0.5，肉眼可分）。
+                    drawLine(Color.White.copy(alpha = 0.45f), Offset(0f, center), Offset(size.width * bufferedEnd, center), size.height, StrokeCap.Round)
                     drawLine(progressColor2, Offset(0f, center), Offset(size.width * fraction, center), size.height, StrokeCap.Round)
                 }
             },

@@ -48,6 +48,8 @@ class TvBoxApplication : Application() {
         CrashHandler.install(this)
         AnrWatchdog.start()
         CrashHandler.recordOperation("app.onCreate", "version=${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})")
+        // spider.jar 契约层初始化：尽早注入 context，jar 加载器创建但不加载任何 jar（安全默认）。
+        com.tvbox.app.spider.SpiderRuntime.init(this)
         // T3-24：启动基于 Choreographer 的 jank 采样；所有可交互页面注册后即可累计长帧数。
         frameTracker.start()
         // S5-30：启动路径同步等待消除——IO 协程预热 lazy 读盘仓库（目标由 StartupPreheatPolicy 决策）。
