@@ -50,7 +50,7 @@ private val HEADER_ALLOWED_KEYS = setOf("user-agent", "ua", "referer", "cookie")
  */
 internal fun parseHeaderField(element: kotlinx.serialization.json.JsonElement?): Map<String, String> {
     if (element == null) return emptyMap()
-    val obj: kotlinx.serialization.json.JsonObject? = when (element) {
+    val obj = when (element) {
         is kotlinx.serialization.json.JsonObject -> element
         is JsonPrimitive -> runCatching { Json.parseToJsonElement(element.content).jsonObject }.getOrNull()
         else -> null
@@ -138,7 +138,7 @@ private fun fetchJsonParseUrl(apiUrl: String, headers: Map<String, String>): Jso
     val client = com.tvbox.app.data.network.HttpClients.content
     val builder = okhttp3.Request.Builder().url(apiUrl).get()
     headers.forEach { (key, value) -> builder.header(key, value) }
-    client.newCall(builder.build()).execute().use { response ->
+    return client.newCall(builder.build()).execute().use { response ->
         if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
         val body = response.body?.string().orEmpty()
         val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()

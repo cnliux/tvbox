@@ -2811,7 +2811,6 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
  * 订阅源管理行：展示订阅名称/地址/最近导入的源数量，提供同步与删除操作。
  * 粘贴导入的记录没有地址，同步按钮隐藏。
  */
-@Composable
 private fun SourceSubscriptionRow(
     entry: com.tvbox.app.domain.SubscriptionSource,
     busy: Boolean,
@@ -2866,6 +2865,7 @@ private fun SourceSubscriptionRow(
     }
 }
 
+@Composable
 private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     // IPTV 直播源管理页：保存后若键盘/遮罩未退，系统返回键仍必须能回到设置页。
     BackHandler { actions.goBack() }
