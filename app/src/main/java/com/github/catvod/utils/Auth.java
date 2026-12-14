@@ -62,7 +62,13 @@ public class Auth {
         if (hasQop) fields.add("qop=" + qop);
         fields.add("response=\"" + response + "\"");
         if (opaque != null) fields.add("opaque=\"" + opaque + "\"");
-        return "Digest " + String.join(", ", fields);
+        // String.join 是 API 26+，Android 7.x 会 NoSuchMethodError；手写 join。
+        StringBuilder sb = new StringBuilder("Digest ");
+        for (String field : fields) {
+            if (sb.length() > 7) sb.append(", ");
+            sb.append(field);
+        }
+        return sb.toString();
     }
 
     private static String newCnonce() {

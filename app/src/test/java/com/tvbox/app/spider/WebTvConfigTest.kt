@@ -10,6 +10,13 @@ import org.junit.Test
 /** webtv config.json 导入的纯逻辑单测：不触碰 Android Context / jar 下载。 */
 class WebTvConfigTest {
 
+    @org.junit.Before
+    fun injectJvmBase64() {
+        // android.util.Base64 在 JVM 是 stub（返回 null），注入纯 Kotlin 实现等价替换。
+        SpiderSourceCodec.base64Encode = JvmBase64::encode
+        SpiderSourceCodec.base64Decode = JvmBase64::decode
+    }
+
     private val sample = """
     {
       "spider": "https://example.com/spider.jar;md5;2fe20a9210f68dec7863a0b31a2b85d4",
@@ -58,7 +65,7 @@ class WebTvConfigTest {
         assertEquals(1, imported.liveEpgUrls.size)
 
         val spiderLine = imported.lines.first { it.baseUrl.startsWith(SpiderSource.SCHEME) }
-        val source = SpiderSourceCodec.decode(spiderLine.baseUrl)
+        val source = SpiderSourceCodec.decodeWith(spiderLine.baseUrl, JvmBase64::decode)
         assertNotNull(spiderLine.baseUrl, source)
         assertEquals("csp_AppDrama", source!!.api)
         assertEquals("juzhi", source.siteKey)
@@ -77,9 +84,9 @@ class WebTvConfigTest {
             searchable = true,
             quickSearch = true,
         )
-        val url = SpiderSourceCodec.encode(source)
+        val url = SpiderSourceCodec.encodeWith(source, JvmBase64::encode)
         assertTrue(SpiderSourceCodec.isSpiderUrl(url))
-        val decoded = SpiderSourceCodec.decode(url)
+        val decoded = SpiderSourceCodec.decodeWith(url, JvmBase64::decode)
         assertNotNull(decoded)
         assertEquals(source, decoded)
     }

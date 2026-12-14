@@ -5788,7 +5788,9 @@ class TvBoxViewModel(
                             SourceConfigCodec.parseImport(decodedBody).imported?.let { nested -> entry to nested }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (_: Exception) {
+                        } catch (_: Throwable) {
+                            // 兜 Throwable 而不只是 Exception：NoClassDefFoundError 这类 Error
+                            // 也要算单条失败跳过，否则整次导入卡在 importing=true 无法恢复。
                             null
                         }
                     }
