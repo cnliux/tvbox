@@ -85,3 +85,11 @@
 
 # 本项目的 spider 适配层同样走反射/scheme 构造，保留类名与构造。
 -keep class com.tvbox.app.spider.** { *; }
+
+# spider.jar 与宿主共享的库：jar 按原始类名引用 okhttp3/okio/gson，
+# R8 改名会导致 jar 运行时 NoClassDefFoundError（webtv_ref 同规则）。
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-keep class com.google.gson.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
