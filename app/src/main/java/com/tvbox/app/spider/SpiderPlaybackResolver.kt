@@ -1,5 +1,7 @@
 package com.tvbox.app.spider
 
+import com.github.catvod.crawler.Spider
+import com.tvbox.app.util.TLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

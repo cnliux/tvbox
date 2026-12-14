@@ -19,7 +19,6 @@ class SpiderPlaybackResolverTest {
         assertTrue(isDirectPlayableUrl("https://cdn.example.com/e1.m3u8"))
         assertTrue(isDirectPlayableUrl("HTTP://cdn.example.com/e1.mp4"))
         assertTrue(isDirectPlayableUrl("rtsp://media.example.com/stream"))
-        assertTrue(isDirectPlayableUrl("magnet:?xt=urn:btih:xxxx"))
     }
 
     @Test
@@ -29,6 +28,8 @@ class SpiderPlaybackResolverTest {
         assertFalse(isDirectPlayableUrl("www.example.com/e1.m3u8"))
         assertFalse(isDirectPlayableUrl(""))
         assertFalse(isDirectPlayableUrl("push://xxx"))
+        // magnet 无 // 且 ExoPlayer 不能直播，保持"占位符"语义（交给 playerContent 处理）。
+        assertFalse(isDirectPlayableUrl("magnet:?xt=urn:btih:xxxx"))
     }
 
     // ── parsePlayerContentJson ─────────────────────────────────────────────

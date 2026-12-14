@@ -51,8 +51,8 @@ class WebTvConfigTest {
         val result = SourceConfigCodec.parseImport(sample)
         val imported = result.imported
         assertNotNull("解析失败: ${result.error}", imported)
-        // 1 个 csp_ 站点 + 1 个普通 type:1 站点（无 jar 的 csp_Xxx 跳过）
-        assertEquals(2, imported!!.lines.size)
+        // 2 个 csp_ 站点（bad 无站点级 jar，但全局 spider 存在 → 带全局 jar 纳入）+ 1 个普通 type:1 站点
+        assertEquals(3, imported!!.lines.size)
         assertTrue(imported.webTvConfigRaw.isNotBlank())
         assertEquals(1, imported.liveUrls.size)
         assertEquals(1, imported.liveEpgUrls.size)

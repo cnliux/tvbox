@@ -64,7 +64,7 @@ object SpiderRuntime {
     fun isInitialized(): Boolean = loader != null
 
     /** 供 MacCmsNetwork 构造 SpiderApi；未初始化返回 null（安全降级）。 */
-    fun apiFor(url: String): SpiderApi? {
+    internal fun apiFor(url: String): SpiderApi? {
         val source = SpiderSourceCodec.decode(url) ?: return null
         val current = loader ?: return null
         return SpiderApi(source, current, json)
@@ -81,7 +81,8 @@ object SpiderRuntime {
                 if (site.jar.isNotBlank()) add(site.jar)
             }
         }
-        jars.forEach { raw ->
+        // forEach 的 lambda 里不能用 continue，改显式 for 循环。
+        for (raw in jars) {
             val (type, sep) = if (raw.contains(";sha256;")) "sha256" to ";sha256;"
             else if (raw.contains(";md5;")) "md5" to ";md5;"
             else continue
