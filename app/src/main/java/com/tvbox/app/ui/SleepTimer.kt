@@ -17,6 +17,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 睡眠定时器（定时关闭）：设定分钟后，到时暂停当前所有在册播放器，
@@ -46,11 +48,13 @@ internal object SleepTimer {
 
     private var store: SleepTimerStore? = null
 
-    private val players = mutableSetOf<Player>()
+    // attach/detach 在主线程（Compose DisposableEffect），pauseAll/resumeAll 由远程管理
+    // 在 IO 线程触发：集合用并发容器，避免主线程增删与 IO 线程遍历并发导致 CME。
+    private val players = Collections.newSetFromMap(ConcurrentHashMap<Player, Boolean>())
     private var deadlineMs = 0L
     private var ticker: Job? = null
 
-    /** 主线程作用域：ExoPlayer 要求在创建线程（主线程）调用 pause。 */
+    /** 主线程作用域：ExoPlayer 要求在创建线程（主线程）调用 pause/play。 */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     fun attach(player: Player) {
@@ -61,13 +65,17 @@ internal object SleepTimer {
         players.remove(player)
     }
 
-    /** 远程遥控用：暂停/恢复所有在册播放器，不触碰定时器本身。 */
+    /** 远程遥控用：暂停/恢复所有在册播放器，不触碰定时器本身。切回主线程执行（ExoPlayer 线程约束）。 */
     fun pauseAll() {
-        players.forEach { player -> runCatching { player.pause() } }
+        scope.launch {
+            players.forEach { player -> runCatching { player.pause() } }
+        }
     }
 
     fun resumeAll() {
-        players.forEach { player -> runCatching { player.play() } }
+        scope.launch {
+            players.forEach { player -> runCatching { player.play() } }
+        }
     }
 
     /** MainActivity 在 onCreate 注入持久化实现；必须在 [restore] 之前调用。 */

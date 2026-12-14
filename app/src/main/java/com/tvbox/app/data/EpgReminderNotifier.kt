@@ -70,7 +70,9 @@ object EpgReminderNotifier {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .build()
         NotificationManagerCompat.from(context).notify(
-            NOTIFICATION_ID_BASE + (reminder.id.hashCode() and 0x0FFF),
+            // 取哈希正整数段（2.68 亿空间）：多条同时到期时各占一条通知栏条目，
+            // 低 12 位掩码会让不同预约碰撞覆盖（清单 P3-1）。
+            NOTIFICATION_ID_BASE + (reminder.id.hashCode() and 0x0FFFFFFF),
             notification,
         )
         true

@@ -73,7 +73,8 @@
 ## 八、机器可读索引（S8-44 `pending-lint` 消费）
 
 > 每条一行，格式固定：`<!-- id:#N state:open|done|wontfix owner:@x since:x.y.z verify:grep:<token> -->`。
-> `open` + `verify` 已在源码命中 → CI 红（提示移到已闭环）；`open` 超过 2 个 minor → 周报 @owner；
+> `open` + `verify` 已在源码命中 → CI 红（提示移到已闭环）；`open` 超过 2 个 minor → 周报 @owner
+> （「当前版本」取源码 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME`，`update.json` 仅作兜底）；
 > `wontfix` 必须带 `reason:`。校验脚本：`python3 tools/pending_todo_lint.py --root .`
 
 <!-- 补充清单已闭环项：代码核对确认，state=done -->

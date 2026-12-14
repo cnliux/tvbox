@@ -105,4 +105,8 @@ object EpgReminderPolicy {
     /** 取当前最该提醒的一条（多个同时到期时优先最早开播）。 */
     fun nextDue(current: List<EpgReminder>, nowMs: Long): EpgReminder? =
         current.filter { shouldFire(it, nowMs) }.minByOrNull { it.startMs }
+
+    /** 取当前全部到期项（最早开播优先）：启动补触发一轮处理完，不必按 N×30s 逐条等。 */
+    fun dueList(current: List<EpgReminder>, nowMs: Long): List<EpgReminder> =
+        current.filter { shouldFire(it, nowMs) }.sortedBy { it.startMs }
 }

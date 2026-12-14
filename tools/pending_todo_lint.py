@@ -7,7 +7,8 @@ PENDING_ITEMS.md 每条可带一行机器可读头（放在条目附近任意行
 
 规则：
   1. state:open 且 verify:grep:<token> 在源码/仓库中已命中 → PR 红，提示把条目移到「已闭环」；
-  2. state:open 且 since 距当前 update.json 版本超过 2 个 minor → 输出 ::warning 供周报 issue @owner；
+  2. state:open 且 since 距当前源码版本（app/build.gradle.kts 的 TVBOX_VERSION_NAME，
+     update.json 仅作兜底）超过 2 个 minor → 输出 ::warning 供周报 issue @owner；
   3. state:wontfix 必须带 reason，否则 PR 红；
   4. 源码中的 TODO 必须是 TODO(域-序号@责任人)，域 ∈ REMOTE/OTA/LIVE/HISTORY/A11Y/PERF/SEC，
      否则 PR 红（无主 TODO 会躺过三个版本）。
@@ -37,6 +38,7 @@ TODO_VALID_RE = re.compile(
     r"TODO\((?:REMOTE|OTA|LIVE|HISTORY|A11Y|PERF|SEC)-\d+@[A-Za-z0-9_\-]+\)"
 )
 VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+GRADLE_VERSION_RE = re.compile(r'TVBOX_VERSION_NAME\s*=\s*"(\d+)\.(\d+)\.(\d+)"')
 SOURCE_SUFFIXES = {".kt", ".java", ".go", ".xml", ".kts"}
 
 
@@ -51,6 +53,19 @@ def parse_headers(text: str) -> list[dict[str, str]]:
 
 
 def current_version(root: Path) -> tuple[int, int, int] | None:
+    """当前版本：优先源码（app/build.gradle.kts 的 TVBOX_VERSION_NAME），update.json 兜底。
+
+    发版窗口内 update.json 会滞后于源码（直到 Release 工作流回写），aging 口径
+    跟着「已发布版本」漂移会失真，因此以源码版本为准。
+    """
+    gradle = root / "app" / "build.gradle.kts"
+    if gradle.exists():
+        try:
+            match = GRADLE_VERSION_RE.search(gradle.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            match = None
+        if match:
+            return tuple(int(x) for x in match.groups())
     path = root / "update.json"
     if not path.exists():
         return None

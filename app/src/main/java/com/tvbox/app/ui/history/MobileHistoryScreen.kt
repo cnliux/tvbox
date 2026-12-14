@@ -124,10 +124,20 @@ internal fun MobileHistoryScreen(
     val favoritedMediaKeys = remember(state.followEntries) {
         state.followEntries.map { it.mediaKey }.toSet()
     }
+    // 收藏条目按搜索词过滤（片名快照，大小写不敏感）：★收藏档与「全部」置顶收藏节共用，
+    // 修复收藏较多时搜索框无法定位收藏条目的缺口（清单 P2-2）。
+    val filteredFollowEntries = remember(state.followEntries, normalizedHistoryQuery) {
+        if (normalizedHistoryQuery.isBlank()) {
+            state.followEntries
+        } else {
+            val needle = normalizedHistoryQuery
+            state.followEntries.filter { it.title.contains(needle, ignoreCase = true) }
+        }
+    }
     // 「全部」视图置顶收藏节：只放没有观看记录的收藏（有记录的已在历史列表带标识），避免同片两条。
-    val favoritedOnlyEntries = remember(state.followEntries, state.historyItems) {
+    val favoritedOnlyEntries = remember(filteredFollowEntries, state.historyItems) {
         val watchedKeys = state.historyItems.map { "${it.apiLineId}:${it.movieId}" }.toSet()
-        state.followEntries.filter { it.mediaKey !in watchedKeys }
+        filteredFollowEntries.filter { it.mediaKey !in watchedKeys }
     }
     val filteredHistoryItems = remember(state.historyItems, normalizedHistoryQuery, onlyUpdates) {
         val queried = if (normalizedHistoryQuery.isBlank()) {
@@ -457,7 +467,7 @@ internal fun MobileHistoryScreen(
                         }
 
                         when {
-                            // ★收藏筛选：只渲染收藏条目（金色标识 + 移除），不含观看记录。
+                            // ★收藏筛选：只渲染收藏条目（金色标识 + 移除），不含观看记录；搜索词同步收窄。
                             contentFilter == HistoryContentFilter.FAVORITES -> {
                                 if (state.followEntries.isEmpty()) {
                                     item(key = "fav_empty") {
@@ -474,15 +484,30 @@ internal fun MobileHistoryScreen(
                                             )
                                         }
                                     }
+                                } else if (filteredFollowEntries.isEmpty()) {
+                                    item(key = "fav_no_match") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 64.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "没有匹配「$normalizedHistoryQuery」",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = TvColors.TextPrimary,
+                                            )
+                                        }
+                                    }
                                 } else {
                                     item(key = "header_fav_all") {
                                         SectionHeader(
                                             label = "★ 我的收藏",
-                                            count = state.followEntries.size,
+                                            count = filteredFollowEntries.size,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
-                                    items(items = state.followEntries, key = { "fav_${it.mediaKey}" }) { entry ->
+                                    items(items = filteredFollowEntries, key = { "fav_${it.mediaKey}" }) { entry ->
                                         FavoriteRowCompact(
                                             entry = entry,
                                             onClick = { openFavoriteEntry(actions, entry) },

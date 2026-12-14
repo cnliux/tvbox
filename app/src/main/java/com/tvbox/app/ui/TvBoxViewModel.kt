@@ -2354,7 +2354,7 @@ class TvBoxViewModel(
 
     // ---- 节目预约（EPG 到点提醒）----
 
-    /** 启动加载：清理过期项后写回，避免开机就对几天前的节目弹提醒。 */
+    /** 启动加载：清理过期项后写回，并立即补触发宽限窗口内漏掉的提醒（不等首个 30s tick）。 */
     private fun loadEpgReminders() {
         viewModelScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()
@@ -2362,13 +2362,16 @@ class TvBoxViewModel(
             val lead = EpgReminderPolicy.normalizeLead(epgReminderStore.loadLeadMinutes())
             epgReminderStore.save(pruned)
             _state.update { it.copy(epgReminders = pruned, epgReminderLeadMinutes = lead) }
+            // 重启补触发：进程被杀期间错过、但仍在宽限窗口内的提醒此刻逐条处理；
+            // 每轮都把 fired 落盘，循环必然收敛（最多条数 = 预约总数）。
+            while (checkEpgReminders()) { /* 继续处理剩余到期项 */ }
         }
     }
 
     /**
      * 应用内轮询触发提醒：进程存活期间按 30 秒检查一次。
      * 进程被杀后不保证准时（不引入 AlarmManager/前台服务，避免新增权限与后台唤醒开销）；
-     * 下次启动时会清理过期项、对宽限窗口内的漏提醒补触发一次。
+     * 下次启动时 [loadEpgReminders] 会清理过期项并对宽限窗口内的漏提醒逐条补触发。
      */
     private fun startEpgReminderTicker() {
         viewModelScope.launch {
@@ -2379,20 +2382,26 @@ class TvBoxViewModel(
         }
     }
 
-    /** 单轮检查：只处理最该提醒的一条，先落盘 fired 再弹通知，避免重复提醒。 */
-    private fun checkEpgReminders() {
+    /** 单轮检查：处理本轮全部到期项（最早开播优先），先落盘 fired 再弹通知，避免重复提醒。返回是否处理了至少一条。 */
+    private fun checkEpgReminders(): Boolean {
         val now = System.currentTimeMillis()
         val current = _state.value.epgReminders
-        if (current.isEmpty()) return
+        if (current.isEmpty()) return false
         val pruned = EpgReminderPolicy.prune(current, now)
-        val due = EpgReminderPolicy.nextDue(pruned, now)
-        if (due == null) {
+        val dueList = EpgReminderPolicy.dueList(pruned, now)
+        if (dueList.isEmpty()) {
             if (pruned.size != current.size) persistEpgReminders(pruned)
-            return
+            return false
         }
-        persistEpgReminders(EpgReminderPolicy.markFired(pruned, due.id))
-        com.tvbox.app.data.EpgReminderNotifier.notifyIfAllowed(appContext, due)
-        _state.update { it.copy(pendingEpgReminder = due) }
+        var updated = pruned
+        dueList.forEach { due ->
+            updated = EpgReminderPolicy.markFired(updated, due.id)
+            com.tvbox.app.data.EpgReminderNotifier.notifyIfAllowed(appContext, due)
+        }
+        persistEpgReminders(updated)
+        // 应用内弹窗一次展示一条：多条同发时保留最早开播的一条，其余由通知栏逐条展示（ID 按条目区分）。
+        _state.update { it.copy(pendingEpgReminder = dueList.first()) }
+        return true
     }
 
     /** 该节目是否已预约；UI 据此在「预约/取消预约」之间切换。 */

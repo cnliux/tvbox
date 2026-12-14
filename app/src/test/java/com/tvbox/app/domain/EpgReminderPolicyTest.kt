@@ -108,4 +108,20 @@ class EpgReminderPolicyTest {
         assertEquals(early.id, due?.id)
         assertNull(EpgReminderPolicy.nextDue(listOf(early.copy(fired = true)), base))
     }
+
+    @Test
+    fun `dueList 返回全部到期项且最早开播优先，fired 不再触发`() {
+        val late = reminder(startMs = base + 3_600_000L, title = "晚")
+        val early = reminder(startMs = base, title = "早")
+        // 启动补触发场景：两条同时落在宽限窗口内，一轮全部返回，按最早开播排序。
+        val dueList = EpgReminderPolicy.dueList(listOf(late, early), base - 5 * 60_000L)
+        assertEquals(listOf(early.id, late.id), dueList.map { it.id })
+        // 已触发的不再出现在补触发列表里。
+        assertTrue(EpgReminderPolicy.dueList(listOf(early.copy(fired = true)), base).isEmpty())
+        // 宽限窗口外（开播结束 + 宽限之后）不再触发。
+        val done = reminder(startMs = base)
+        assertTrue(
+            EpgReminderPolicy.dueList(listOf(done), done.stopMs + EPG_REMINDER_FIRE_GRACE_MS).isEmpty(),
+        )
+    }
 }
