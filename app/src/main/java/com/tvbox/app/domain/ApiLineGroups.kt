@@ -2,6 +2,9 @@ package com.tvbox.app.domain
 
 import androidx.compose.runtime.Immutable
 
+/** 默认组（内置源 + 手动添加的自定义接口）的组标题。 */
+const val BUILTIN_GROUP_LABEL = "内置与自定义"
+
 /**
  * 首页源切换列表的「来源分组」：
  * 内置源与手动添加的自定义接口合为一组（[isSubscription] = false），
