@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.106/20106",
-  "versionCode": 20106,
-  "versionName": "1.0.106",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.106/juhe-video-v1.0.106.apk",
-  "apkSha256": "a355cab527796c9321cd8c35ca53e003764bbead402b4ac8e4c2861e4a37af61",
-  "apkSize": 27311793,
+   "createdBy": "1.0.107/20107",
+  "versionCode": 20107,
+  "versionName": "1.0.107",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.107/juhe-video-v1.0.107.apk",
+  "apkSha256": "51cce47f729594f8c2bad034f5893bf358a631c8b04b5fb5b2406e770a2c840c",
+  "apkSize": 27426541,
   "force": false,
   "changelog": [],
-  "release_highlights": ["首页直播 Tab 顶部的「斗鱼·一起看」常用分类直达卡片不再莫名消失；弱网下偶发的空分类响应不会再把入口永久挤掉。", "之前一旦丢失，只能重启应用找回；现在每次进入直播页都会自动自愈，最多缺一次、下次进来就恢复。"],
+  "release_highlights": ["支持导入 webtv/TVBox 爬虫配置（config.json 的 csp_ 站点）：jar 爬虫自动下载、hash 校验后加载，站点能浏览、搜索、看详情；集数是占位符的\"不确定站点\"会在打开详情时自动换成真实播放地址（结果有缓存，二次打开秒开）。", "支持多线路仓库源导入：`urls` 与 `storeHouse` 两种仓库格式都能识别，导入时自动展开子配置合并成站点列表，单条子配置失败不影响整体。", "播放进度条现在能看到已缓冲区间（进度前方浅白延伸段），\"还能往后播多少\"一目了然；TV 与手机端一致。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.106/juhe-video-v1.0.106.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.106/juhe-video-v1.0.106.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.107/juhe-video-v1.0.107.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.107/juhe-video-v1.0.107.apk"
   ]
 }
