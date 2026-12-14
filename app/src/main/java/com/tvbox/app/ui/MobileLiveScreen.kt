@@ -109,9 +109,6 @@ import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.probeLiveLineMimeType
 import com.tvbox.app.util.logSafeUrl
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 手机模式「电视直播」两层页面：
@@ -1826,9 +1823,7 @@ private fun MobileLivePlayerSurface(
     }
 }
 
-private val MOBILE_LIVE_CLOCK_FORMAT = SimpleDateFormat("HH:mm", Locale.getDefault())
-
-private fun formatMobileLiveClock(ms: Long): String = MOBILE_LIVE_CLOCK_FORMAT.format(Date(ms))
+private fun formatMobileLiveClock(ms: Long): String = com.tvbox.app.util.formatClock(ms)
 
 /** 手机端调试浮层：竖屏播放区高度有限，正文限高且可滚动，不遮挡整块画面。 */
 @Composable

@@ -1365,10 +1365,10 @@ private fun MovieGrid(
     // 首屏按设置条数展示；一旦用户触发「加载更多」（page > 1）就解除该上限。
     // 之前这里直接 take(设置值) 并把 hotCapReached 作为加载更多的开关，滑到底
     // 既不出「加载更多」也不触发自动加载，正是「下滑无法加载更多」的残留根因。
-    // 现在：跟随用户配置的 doubanHotPageSize 决定首屏容量，而不是写死的 HomeHotContentCount.default。
+    // 现在：跟随用户配置的 doubanHotPageSize 决定首屏容量，不再有写死档位。
     val hotItems = if (state.isShowingDoubanHot) {
         if (state.page > 1) state.doubanHotMovies
-        else state.doubanHotMovies.take(QuantitySettings.HomeHotContentCount.default)
+        else state.doubanHotMovies.take(state.appSettings.doubanHotPageSize)
     } else {
         emptyList()
     }
@@ -1557,7 +1557,7 @@ private fun MobileHomeFeed(
     // 同上：首屏按设置条数展示，加载更多后解除上限，保证自动加载能持续推进。
     val hotItems = if (state.isShowingDoubanHot) {
         if (state.page > 1) state.doubanHotMovies
-        else state.doubanHotMovies.take(QuantitySettings.HomeHotContentCount.default)
+        else state.doubanHotMovies.take(state.appSettings.doubanHotPageSize)
     } else {
         emptyList()
     }

@@ -554,10 +554,7 @@ private fun LiveEpgSidePanel(
     }
 }
 
-private fun formatGuideTime(ms: Long): String {
-    val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-    return fmt.format(java.util.Date(ms))
-}
+private fun formatGuideTime(ms: Long): String = com.tvbox.app.util.formatClock(ms)
 
 /**
  * 浮层频道行（44dp）：操作焦点行左侧 3dp 红竖条 + 红 0.12 底 + 亮边；

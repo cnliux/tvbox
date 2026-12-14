@@ -293,6 +293,8 @@ fun PlayerScreen(
         }
     }
     var playbackIssue by remember { mutableStateOf<PlaybackIssueNotice?>(null) }
+    // 提示横幅到时自动消失的计时种子：每次设置 playbackIssue 递增，清零时归零。
+    var playbackIssueNonce by remember { mutableIntStateOf(0) }
     // 跨源救援每部影片最多触发一次：线路再次耗尽时不再重复发起全网找片，避免搜索风暴。
     var crossSourceRescueTried by remember(movie.apiLineId, movie.id) { mutableStateOf(false) }
     var seekGesturePrompt by remember { mutableStateOf<String?>(null) }
@@ -519,6 +521,7 @@ fun PlayerScreen(
         if (decision.switched) {
             bufferingPlaybackKey = null
             playbackIssue = null
+            playbackIssueNonce = 0
             playbackNotice = decision.toPlaybackNotice(switchPrefix)
             playbackNoticeNonce++
         } else {
@@ -548,6 +551,7 @@ fun PlayerScreen(
                     } else if (persistent) {
                         playbackNotice = null
                         playbackIssue = PlaybackIssueNotice(issueType, errorMessage)
+                        playbackIssueNonce++
                     } else {
                         // 轻提示路径：失败卡已常驻提供重试/换线操作，底部文字到时自动消失。
                         playbackNotice = errorMessage
@@ -556,6 +560,7 @@ fun PlayerScreen(
                 }
             } else if (persistent) {
                 playbackIssue = PlaybackIssueNotice(issueType, errorMessage)
+                playbackIssueNonce++
             } else {
                 playbackNotice = errorMessage
                 playbackNoticeNonce++
@@ -670,6 +675,7 @@ fun PlayerScreen(
                     autoNextCountdownUntilMs = 0L
                     autoNextCountdownRemaining = 0
                     playbackIssue = null
+                    playbackIssueNonce = 0
                     playbackNotice = null
                     playbackNoticeNonce = 0
                     bufferingPlaybackKey = null
@@ -721,6 +727,7 @@ fun PlayerScreen(
                         }
                         resumeAnchor.update(player.currentPosition)
                         playbackIssue = playbackIssue?.afterReady()
+                        if (playbackIssue == null) playbackIssueNonce = 0
                         playbackNotice = null
                         playbackNoticeNonce = 0
                         failedSourceIndexes = emptySet()
@@ -813,6 +820,7 @@ fun PlayerScreen(
             "movie=${movie.id} line=${movie.apiLineId} ep=$startIndex pos=$startPositionMs",
         )
         playbackIssue = null
+        playbackIssueNonce = 0
         bufferingPlaybackKey = null
         bufferMonitor.onMediaChanged()
         // 建源即开始首帧计时；READY 只代表解码器就绪，真正出画面由 onRenderedFirstFrame 收尾。
@@ -900,6 +908,9 @@ fun PlayerScreen(
     }
 
     PromptTimer(nonce = playbackNoticeNonce, hideDelayMs = 4_000L) { playbackNotice = null; playbackNoticeNonce = 0 }
+    // 播放管家提示横幅 6 秒后自动消失：可操作的「重试/换线路/找同名」出口由失败卡承载，
+    // 缓冲/错误类横幅本身不应在画面常驻遮挡（此前仅 READY/换源才清除，卡缓冲时永不消失）。
+    PromptTimer(nonce = playbackIssueNonce, hideDelayMs = 6_000L) { playbackIssue = null; playbackIssueNonce = 0 }
     LaunchedEffect(bufferingCheckNonce, bufferingPlaybackKey) {
         val watchedPlaybackKey = bufferingPlaybackKey ?: return@LaunchedEffect
         delay(PlaybackBufferMonitor.DEFAULT_CONTINUOUS_BUFFER_THRESHOLD_MS)
@@ -1017,7 +1028,7 @@ fun PlayerScreen(
         val nextSpeed = nextPlaybackSpeed(currentSpeed, PLAYER_SPEED_STEPS)
         player.setPlaybackSpeed(nextSpeed)
         actions.updatePlaybackSpeed(nextSpeed)
-        seekGesturePrompt = "当前倍速 ${formatPlaybackSpeed(nextSpeed)}"
+        seekGesturePrompt = "当前倍速 ${formatSpeedLabel(nextSpeed)}x"
         seekGesturePromptNonce++
     }
 
@@ -1705,10 +1716,6 @@ private const val LONG_PRESS_PLAYBACK_SPEED = 3f
 // #262/#50：切集遮罩淡入/淡出时长与完全遮盖的保持时长（毫秒）。
 private const val EPISODE_FADE_DURATION_MS = 180
 private const val EPISODE_FADE_HOLD_MS = 220L
-
-private fun formatPlaybackSpeed(speed: Float): String {
-    return "${speed.toString().trimEnd('0').trimEnd('.')}x"
-}
 
 private fun PlaybackAgentDecision.toPlaybackNotice(prefix: String): String {
     val sourceName = nextSourceName

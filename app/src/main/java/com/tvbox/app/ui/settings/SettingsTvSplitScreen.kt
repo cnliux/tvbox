@@ -1298,6 +1298,23 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
         )
         SettingsGroupDivider()
         TvSettingsRow(
+            icon = Icons.Default.PlayArrow,
+            title = "继续观看条数",
+            subtitle = quantitySummary(
+                state.appSettings.continueWatchingMaxItems,
+                QuantitySettings.ContinueWatchingCount,
+                unit = " 条",
+            ),
+            trailing = {
+                TvQuantityChips(
+                    setting = QuantitySettings.ContinueWatchingCount,
+                    selected = state.appSettings.continueWatchingMaxItems,
+                    onSelect = actions::updateContinueWatchingMaxItems,
+                )
+            },
+        )
+        SettingsGroupDivider()
+        TvSettingsRow(
             icon = Icons.Default.Delete,
             title = "历史保留条数",
             subtitle = quantitySummary(

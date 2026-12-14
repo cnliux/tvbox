@@ -36,9 +36,6 @@ import com.tvbox.app.domain.DiagnosticSection
 import com.tvbox.app.domain.PlaybackHealthSnapshot
 import com.tvbox.app.domain.toJson
 import com.tvbox.app.ui.theme.TvColors
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** T2-18：源健康「体检卡」的遥控器焦点停留进入时长（毫秒）。
  *  触摸/遥控按键长按路径走系统长按时长（combinedClickable 的 onLongClick），不共用该常量。 */
@@ -100,7 +97,7 @@ data class SourceHealthCardModel(
     val lastFailureLabel: String
         get() = if (lastFailureAtMs <= 0L) "暂无失败记录"
         else {
-            val time = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(lastFailureAtMs))
+            val time = com.tvbox.app.util.formatMonthDayClock(lastFailureAtMs)
             "最近失败 $time" + if (inCooldown) " · 冷却中" else " · 冷却已解除"
         }
 

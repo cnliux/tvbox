@@ -2418,7 +2418,6 @@ private fun MobileSkipOptionRow(
     }
 }
 
-private fun formatSpeedLabel(speed: Float): String = speed.toString().trimEnd('0').trimEnd('.')
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

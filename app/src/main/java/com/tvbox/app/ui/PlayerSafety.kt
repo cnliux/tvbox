@@ -83,7 +83,7 @@ internal fun safePrepare(
 internal fun buildManagedExoPlayer(
     context: Context,
     decoderStrategy: DecoderStrategy,
-    /** 缓冲目标（毫秒）：流畅 8s / 均衡 15s / 省流 25s。 */
+    /** 缓冲目标（毫秒）：省流 8s / 均衡 15s / 流畅 25s。 */
     bufferTargetMs: Long = DEFAULT_BUFFER_TARGET_MS,
     /** 音频输出：auto / stereo / passthrough。 */
     audioOutputMode: String = "auto",
@@ -138,6 +138,9 @@ private fun buildBufferLoadControl(bufferTargetMs: Long): DefaultLoadControl {
     val rebufferMs = minOf(5_000, (target * 0.4).toInt()).coerceIn(1_000, minBufferMs)
     return DefaultLoadControl.Builder()
         .setBufferDurationsMs(minBufferMs, target, playbackStartMs, rebufferMs)
+        // 默认按字节阈值（max 64MB）与时间阈值先到先停：高码率流未到缓冲目标秒数就先撞
+        // 64MB 上限，「缓冲目标」形同虚设。改为时间优先，缓冲真正灌满到设定档位。
+        .setPrioritizeTimeOverSizeThresholds(true)
         .build()
 }
 

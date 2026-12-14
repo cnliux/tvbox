@@ -27,6 +27,9 @@ internal fun formatPlayerTime(ms: Long): String {
     }
 }
 
+/** 统一倍速标签：3.0 → "3"、1.5 → "1.5"；「x」后缀由调用方按需拼接。 */
+internal fun formatSpeedLabel(speed: Float): String = speed.toString().trimEnd('0').trimEnd('.')
+
 /**
  * 提示消息自动消失定时器。
  * 调用方只需追踪一个 nonce，nonce 归零时隐藏提示，达到指定毫秒后自动重置为 null。

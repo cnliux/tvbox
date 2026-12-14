@@ -190,12 +190,6 @@ fun settingsEntriesFrom(settings: AppSettings): List<SettingEntry> = listOf(
         valueSummary = if (settings.uaScopeMode == "scoped") "按用途分工" else "统一自定义",
     ),
     SettingEntry(
-        id = "playback_manager",
-        group = SettingGroup.Advanced,
-        label = "播放前择优",
-        valueSummary = if (settings.playbackManagerPreferHealthy) "开启" else "关闭",
-    ),
-    SettingEntry(
         id = "ai_search",
         group = SettingGroup.Advanced,
         label = "AI 找片",

@@ -1,11 +1,10 @@
 package com.tvbox.app.ui.history
 
 import com.tvbox.app.domain.WatchHistoryItem
-import java.text.SimpleDateFormat
+import com.tvbox.app.util.formatMonthDay
+import com.tvbox.app.util.formatYearMonthDay
 import java.util.Calendar
-import java.util.Date
 import java.util.LinkedHashMap
-import java.util.Locale
 
 /** 按日分组生成历史分组列表，保持仓库倒序（最近在前），跨天零点准确归属。 */
 internal fun buildHistorySections(
@@ -20,9 +19,9 @@ internal fun buildHistorySections(
         epochMs >= todayStart -> "今天"
         epochMs >= yesterdayStart -> "昨天"
         else -> if (yearOf(epochMs) == currentYear) {
-            SimpleDateFormat("M月d日", Locale.getDefault()).format(Date(epochMs))
+            formatMonthDay(epochMs)
         } else {
-            SimpleDateFormat("yyyy年M月d日", Locale.getDefault()).format(Date(epochMs))
+            formatYearMonthDay(epochMs)
         }
     }
 

@@ -28,14 +28,10 @@ import com.tvbox.app.domain.EpgProgram
 import com.tvbox.app.domain.EpgReminder
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.ui.theme.TvColors
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.tvbox.app.util.formatMonthDayClock
 
 /** 节目单/提醒统一时间格式：`MM-dd HH:mm`，避免依赖 java.time（minSdk 24）。 */
-private fun formatEpgReminderTime(epochMs: Long): String =
-    // SimpleDateFormat 非线程安全，每次新建（调用频率低，只在弹窗/设置列表渲染时）。
-    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(epochMs))
+private fun formatEpgReminderTime(epochMs: Long): String = formatMonthDayClock(epochMs)
 
 /**
  * 顶层到点提醒弹窗：渲染在 TvBoxApp 根层，任何页面（含播放页）都能看到。

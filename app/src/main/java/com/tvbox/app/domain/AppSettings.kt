@@ -133,7 +133,7 @@ data class AppSettings(
     val firstPacketTimeoutMs: Long = 8_000L,
     /** 断线重连尝试次数：0=关闭，1/3=有限重试，-1=持续重试。 */
     val reconnectAttempts: Int = 3,
-    /** 缓冲目标（毫秒）：流畅 8s / 均衡 15s / 省流 25s。 */
+    /** 缓冲目标（毫秒）：省流 8s / 均衡 15s / 流畅 25s。 */
     val bufferTargetMs: Long = 15_000L,
     /** 退后台行为：pause / audio / pip。画中画需要设备与系统版本支持。 */
     val backgroundPlaybackMode: String = "pause",
@@ -174,12 +174,8 @@ data class AppSettings(
     val uaForWebView: String = "",
     /** 导出设置时 UA 默认脱敏。 */
     val uaExportRedacted: Boolean = true,
-    val playbackManagerPreferHealthy: Boolean = true,
-    val playbackManagerManualButton: Boolean = true,
     /** 手动拖动后的卡顿统计冷却窗口。 */
     val seekCoolingMs: Long = 2_500L,
-    /** 用户手动选线后不自动抢线的时长（分钟）。 */
-    val manualSourceLockMinutes: Int = 20,
     val epgCacheHours: Int = 12,
     // 默认空串 = 使用系统时区（见设置行文案"留空使用系统时区"，审查 SET-1）
     val epgTimezone: String = "",
@@ -197,11 +193,6 @@ data class AppSettings(
     /** 局域网解析服务默认关闭；首次开启必须先确认安全提示。 */
     val lanResolverEnabled: Boolean = false,
     val lanResolverConfirmed: Boolean = false,
-    /**
-     * S1-01：远程管理服务默认只听 127.0.0.1。显式打开后才会监听 0.0.0.0，
-     * 打开前必须向用户说明「同一 Wi-Fi 里的其他设备可以控制这台盒子」。
-     */
-    val remoteManageLanEnabled: Boolean = false,
     val aiSearchEnabled: Boolean = false,
     val voiceSearchEnabled: Boolean = false,
     val aiTextRedactionEnabled: Boolean = true,
@@ -212,10 +203,8 @@ data class AppSettings(
     val updateExportBeforeInstall: Boolean = true,
     val updateRollbackHours: Int = 24,
     val updateStrongReminderOnly: Boolean = true,
-    val continueWatchingMaxItems: Int = 8,
-    val historyAutoCleanupEnabled: Boolean = true,
-    /** 断点冲突：ask / resume / restart。 */
-    val resumeConflictPolicy: String = "ask",
+    /** 首页「继续观看」条数上限；运行时唯一真源是设置字段，QuantitySettings 只提供默认值与区间。 */
+    val continueWatchingMaxItems: Int = QuantitySettings.ContinueWatchingCount.default,
     /** 崩溃日志只落本地，不上报远端。 */
     val crashLogLocalOnly: Boolean = true,
     /** 直播遥控方向键语义：上下换台（默认）或左右换台。见 [LiveRemoteDirectionMapping]。 */
@@ -533,9 +522,7 @@ object QuantitySettings {
     val HotWordCount = QuantitySetting(24, 6, 30, listOf(12, 15, 18, 21, 24, 30))
     /** 搜索联想：6 条正好铺满下拉区，再多会盖住键盘上方的结果。 */
     val SearchSuggestionCount = QuantitySetting(6, 1, 8, listOf(1, 2, 3, 4, 5, 6, 8))
-    /** 首页热播首屏：30 条（约 1.5 个豆瓣分页），滑到底会继续自动加载，不再是硬上限。 */
-    val HomeHotContentCount = QuantitySetting(30, 4, 40, listOf(4, 6, 8, 10, 12, 16, 20, 30, 40))
-    /** 豆瓣热播分页：30 条/页，兼顾首屏速度与加载更多的颗粒度。 */
+    /** 豆瓣热播分页：30 条/页，兼顾首屏速度与加载更多的颗粒度；同时决定首页热播首屏容量。 */
     val DoubanHotPageSize = QuantitySetting(30, 5, 40, listOf(10, 15, 20, 25, 30, 40))
     /** 豆瓣不可用时的回退线路数：多试两条，提升首屏出片率。 */
     val DoubanHotFallbackLines = QuantitySetting(8, 1, 12, listOf(3, 4, 5, 6, 8, 10, 12))

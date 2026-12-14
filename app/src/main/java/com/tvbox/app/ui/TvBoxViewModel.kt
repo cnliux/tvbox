@@ -422,7 +422,7 @@ data class TvBoxUiState(
     /** 首页「继续观看」：开关、条数上限与排序/去重/进度过滤统一由 domain 处理。 */
     val continueWatchingItems: List<WatchHistoryItem>
         get() = if (appSettings.homeContinueWatchingEnabled) {
-            historyItems.continueWatching(QuantitySettings.ContinueWatchingCount.default)
+            historyItems.continueWatching(QuantitySettings.ContinueWatchingCount.clamp(appSettings.continueWatchingMaxItems))
         } else {
             emptyList()
         }
@@ -433,7 +433,7 @@ data class TvBoxUiState(
 
     val homeItemCount: Int
         get() = if (isShowingDoubanHot) {
-            doubanHotMovies.size.coerceAtMost(QuantitySettings.HomeHotContentCount.default)
+            doubanHotMovies.size.coerceAtMost(appSettings.doubanHotPageSize)
         } else {
             movies.size
         }
@@ -3161,6 +3161,14 @@ class TvBoxViewModel(
         commitSettings(settings)
     }
 
+    /** 更新首页「继续观看」条数上限。 */
+    fun updateContinueWatchingMaxItems(count: Int) {
+        val settings = _state.value.appSettings.copy(
+            continueWatchingMaxItems = QuantitySettings.ContinueWatchingCount.clamp(count),
+        )
+        commitSettings(settings)
+    }
+
     /** 更新本地观看历史保留条数，并立即收敛已加载列表。 */
     fun updateHistoryMaxItems(count: Int) {
         val settings = _state.value.appSettings.copy(
@@ -5059,7 +5067,7 @@ class TvBoxViewModel(
         val sorted = orderLinesByLatency(lines, results)
         val sortedIds = sorted.map { it.id }
         val okCount = results.count { it.value != null }
-        val summary = "上次后台体检 ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}：" +
+        val summary = "上次后台体检 ${com.tvbox.app.util.formatClock(System.currentTimeMillis())}：" +
             "正常 $okCount / 共 ${lines.size}" +
             if (sortedIds != lines.map { it.id }) "，已自动排序" else "，顺序无变化"
         if (sortedIds != lines.map { it.id }) {

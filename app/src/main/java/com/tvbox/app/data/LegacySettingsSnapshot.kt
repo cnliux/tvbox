@@ -138,10 +138,7 @@ internal object SettingsStorageKeys {
     const val UA_FOR_PLAYBACK = "ua_for_playback"
     const val UA_FOR_WEBVIEW = "ua_for_webview"
     const val UA_EXPORT_REDACTED = "ua_export_redacted"
-    const val PLAYBACK_MANAGER_PREFER_HEALTHY = "playback_manager_prefer_healthy"
-    const val PLAYBACK_MANAGER_MANUAL_BUTTON = "playback_manager_manual_button"
     const val SEEK_COOLING_MS = "seek_cooling_ms"
-    const val MANUAL_SOURCE_LOCK_MINUTES = "manual_source_lock_minutes"
     const val EPG_CACHE_HOURS = "epg_cache_hours"
     const val EPG_TIMEZONE = "epg_timezone"
     const val EPG_OUT_OF_RANGE_POLICY = "epg_out_of_range_policy"
@@ -151,7 +148,6 @@ internal object SettingsStorageKeys {
     const val PLATFORM_THIRD_PARTY_PROXY_TEMPLATES = "platform_third_party_proxy_templates"
     const val LAN_RESOLVER_ENABLED = "lan_resolver_enabled"
     const val LAN_RESOLVER_CONFIRMED = "lan_resolver_confirmed"
-    const val REMOTE_MANAGE_LAN_ENABLED = "remote_manage_lan_enabled"
     const val AI_SEARCH_ENABLED = "ai_search_enabled"
     const val VOICE_SEARCH_ENABLED = "voice_search_enabled"
     const val AI_TEXT_REDACTION = "ai_text_redaction"
@@ -163,8 +159,6 @@ internal object SettingsStorageKeys {
     const val UPDATE_ROLLBACK_HOURS = "update_rollback_hours"
     const val UPDATE_STRONG_REMINDER_ONLY = "update_strong_reminder_only"
     const val CONTINUE_WATCHING_MAX_ITEMS = "continue_watching_max_items"
-    const val HISTORY_AUTO_CLEANUP = "history_auto_cleanup"
-    const val RESUME_CONFLICT_POLICY = "resume_conflict_policy"
 }
 
 /** 设置文档的 schema 版本。旧 SharedPreferences 无版本，视为 [LEGACY]；迁移后统一写入 [CURRENT]。 */
@@ -319,10 +313,7 @@ internal fun readLegacySettings(
         uaForPlayback = UserAgentSetting.sanitize(string(SettingsStorageKeys.UA_FOR_PLAYBACK, "")),
         uaForWebView = UserAgentSetting.sanitize(string(SettingsStorageKeys.UA_FOR_WEBVIEW, "")),
         uaExportRedacted = boolean(SettingsStorageKeys.UA_EXPORT_REDACTED, true),
-        playbackManagerPreferHealthy = boolean(SettingsStorageKeys.PLAYBACK_MANAGER_PREFER_HEALTHY, true),
-        playbackManagerManualButton = boolean(SettingsStorageKeys.PLAYBACK_MANAGER_MANUAL_BUTTON, true),
         seekCoolingMs = long(SettingsStorageKeys.SEEK_COOLING_MS, 2_500L),
-        manualSourceLockMinutes = int(SettingsStorageKeys.MANUAL_SOURCE_LOCK_MINUTES, 20),
         epgCacheHours = int(SettingsStorageKeys.EPG_CACHE_HOURS, 12).coerceIn(1, 168),
         epgTimezone = string(SettingsStorageKeys.EPG_TIMEZONE, ""),
         epgOutOfRangePolicy = string(SettingsStorageKeys.EPG_OUT_OF_RANGE_POLICY, "clip"),
@@ -332,7 +323,6 @@ internal fun readLegacySettings(
         platformThirdPartyProxyTemplates = string(SettingsStorageKeys.PLATFORM_THIRD_PARTY_PROXY_TEMPLATES, ""),
         lanResolverEnabled = boolean(SettingsStorageKeys.LAN_RESOLVER_ENABLED, false),
         lanResolverConfirmed = boolean(SettingsStorageKeys.LAN_RESOLVER_CONFIRMED, false),
-        remoteManageLanEnabled = boolean(SettingsStorageKeys.REMOTE_MANAGE_LAN_ENABLED, false),
         aiSearchEnabled = boolean(SettingsStorageKeys.AI_SEARCH_ENABLED, false),
         voiceSearchEnabled = boolean(SettingsStorageKeys.VOICE_SEARCH_ENABLED, false),
         aiTextRedactionEnabled = boolean(SettingsStorageKeys.AI_TEXT_REDACTION, true),
@@ -342,9 +332,7 @@ internal fun readLegacySettings(
         updateExportBeforeInstall = boolean(SettingsStorageKeys.UPDATE_EXPORT_BEFORE_INSTALL, true),
         updateRollbackHours = int(SettingsStorageKeys.UPDATE_ROLLBACK_HOURS, 24).coerceIn(0, 168),
         updateStrongReminderOnly = boolean(SettingsStorageKeys.UPDATE_STRONG_REMINDER_ONLY, true),
-        continueWatchingMaxItems = int(SettingsStorageKeys.CONTINUE_WATCHING_MAX_ITEMS, 8).coerceIn(1, 30),
-        historyAutoCleanupEnabled = boolean(SettingsStorageKeys.HISTORY_AUTO_CLEANUP, true),
-        resumeConflictPolicy = string(SettingsStorageKeys.RESUME_CONFLICT_POLICY, "ask"),
+        continueWatchingMaxItems = quantity(SettingsStorageKeys.CONTINUE_WATCHING_MAX_ITEMS, QuantitySettings.ContinueWatchingCount),
         crashLogLocalOnly = boolean(SettingsStorageKeys.CRASH_LOG_LOCAL_ONLY, true),
         historyPolicy = HistoryPolicy.fromStorageKey(string(SettingsStorageKeys.HISTORY_POLICY, HistoryPolicy.FULL.storageKey)),
         searchHistoryTtlDays = int(SettingsStorageKeys.SEARCH_HISTORY_TTL_DAYS, 30).coerceIn(0, 365),

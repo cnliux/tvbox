@@ -13,7 +13,6 @@ class QuantitySettingsTest {
         QuantitySettings.RelatedChannelCount,
         QuantitySettings.HotWordCount,
         QuantitySettings.SearchSuggestionCount,
-        QuantitySettings.HomeHotContentCount,
         QuantitySettings.DoubanHotPageSize,
         QuantitySettings.DoubanHotFallbackLines,
         QuantitySettings.HistoryMaxItems,
@@ -29,8 +28,6 @@ class QuantitySettingsTest {
         assertEquals(16, QuantitySettings.RelatedChannelCount.default)
         assertEquals(24, QuantitySettings.HotWordCount.default)
         assertEquals(6, QuantitySettings.SearchSuggestionCount.default)
-        // 首页热播首屏 30 条；滑到底会继续自动加载，该值不再充当硬上限。
-        assertEquals(30, QuantitySettings.HomeHotContentCount.default)
         assertEquals(30, QuantitySettings.DoubanHotPageSize.default)
         assertEquals(8, QuantitySettings.DoubanHotFallbackLines.default)
         assertEquals(200, QuantitySettings.HistoryMaxItems.default)
@@ -43,6 +40,7 @@ class QuantitySettingsTest {
     @Test
     fun `AppSettings 默认值与数量设置一致`() {
         val defaults = AppSettings()
+        assertEquals(QuantitySettings.ContinueWatchingCount.default, defaults.continueWatchingMaxItems)
         assertEquals(QuantitySettings.EpgCardRows.default, defaults.epgCardRows)
         assertEquals(QuantitySettings.LiveNumberMatchRows.default, defaults.liveNumberMatchRows)
         assertEquals(QuantitySettings.LiveNumberSearchLimit.default, defaults.liveNumberSearchLimit)
