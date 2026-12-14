@@ -2537,6 +2537,37 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                         showImportButton = !isMobile,
                     )
                 }
+                // 订阅源管理：已导入订阅的登记列表，支持重新同步与按记录删除。
+                item(key = "video-subscription-title", span = { GridItemSpan(maxLineSpan) }) {
+                    SettingsSectionTitle(
+                        title = "订阅源",
+                        subtitle = "已导入的订阅记录（含明文 JSON / Base64 壳 / 2423 AES-CBC），同步会重新拉取并合并源",
+                    )
+                }
+                val subscriptions = state.appSettings.subscriptionSources
+                if (subscriptions.isEmpty()) {
+                    item(key = "video-subscription-empty", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = "暂无订阅记录：导入订阅地址或配置后自动登记。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    items(
+                        count = subscriptions.size,
+                        key = { index -> "video-subscription-${subscriptions[index].id}" },
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) { index ->
+                        val entry = subscriptions[index]
+                        SourceSubscriptionRow(
+                            entry = entry,
+                            busy = state.sourceImporting,
+                            onSync = { actions.syncSubscriptionSource(entry.id) },
+                            onDelete = { actions.deleteSubscriptionSource(entry.id) },
+                        )
+                    }
+                }
                 when {
                     state.allSourceLines.isEmpty() -> {
                         item(key = "video-manage-empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -2729,6 +2760,14 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    if (state.sourceImporting) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "正在导入（下载/解密/解析中，大订阅可能需要十几秒）…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (importMessage != null) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
@@ -2749,9 +2788,10 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                     text = "导入",
                     enabled = importDraft.isNotBlank() && !state.sourceImporting,
                     onClick = {
+                        // 不再点击即关窗：导入中在窗内显示进度，完成后显示成败消息，
+                        // 由用户确认后关闭（此前的「点了没反应、不知道成没成功」反馈缺口）。
                         actions.importSourceConfig(importDraft)
                         actions.dismissSourceImportPreview()
-                        importDialogVisible = false
                     },
                 )
             },
@@ -2767,6 +2807,65 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
 }
 
 @Composable
+/**
+ * 订阅源管理行：展示订阅名称/地址/最近导入的源数量，提供同步与删除操作。
+ * 粘贴导入的记录没有地址，同步按钮隐藏。
+ */
+@Composable
+private fun SourceSubscriptionRow(
+    entry: com.tvbox.app.domain.SubscriptionSource,
+    busy: Boolean,
+    onSync: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            val address = entry.url.ifBlank { "粘贴配置导入（无地址）" }
+            Text(
+                text = address,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "视频源 ${entry.videoCount} 个 · 直播源 ${entry.liveCount} 个" +
+                    if (entry.importedAtMs > 0) " · " + java.text.DateFormat.getDateTimeInstance(
+                        java.text.DateFormat.SHORT,
+                        java.text.DateFormat.SHORT,
+                    ).format(java.util.Date(entry.importedAtMs)) else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (entry.url.isNotBlank()) {
+                    SettingsActionButton(text = "同步", enabled = !busy, onClick = onSync)
+                }
+                SettingsActionButton(text = "删除", enabled = !busy, onClick = onDelete)
+                if (busy) {
+                    Text(
+                        text = "导入进行中…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     // IPTV 直播源管理页：保存后若键盘/遮罩未退，系统返回键仍必须能回到设置页。
     BackHandler { actions.goBack() }

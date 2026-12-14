@@ -2,6 +2,7 @@ package com.tvbox.app.data
 
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.CustomVideoApiLine
+import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.domain.DecoderStrategy
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.FastSeekSetting
@@ -46,6 +47,7 @@ internal object SettingsStorageKeys {
     const val LIVE_SOURCE_URLS = "live_source_urls"
     const val BLOCKED_PLATFORM_SITE_IDS = "blocked_platform_site_ids"
     const val BLOCKED_VIDEO_CATEGORIES = "blocked_video_categories"
+    const val SUBSCRIPTION_SOURCES = "subscription_sources"
     const val INTRO_SKIP_SECONDS = "intro_skip_seconds"
     const val OUTRO_SKIP_SECONDS = "outro_skip_seconds"
     const val HOME_CONTINUE_WATCHING = "home_continue_watching_enabled"
@@ -200,6 +202,11 @@ internal fun readLegacySettings(
         homeApiLineId = string(SettingsStorageKeys.HOME_API_LINE_ID, AppSettings().homeApiLineId),
         customVideoApiLines = decodeLegacyCustomVideoApiLines(
             string(SettingsStorageKeys.CUSTOM_VIDEO_API_LINES, ""),
+            json,
+            onWarning,
+        ),
+        subscriptionSources = decodeLegacySubscriptionSources(
+            string(SettingsStorageKeys.SUBSCRIPTION_SOURCES, ""),
             json,
             onWarning,
         ),
@@ -372,6 +379,18 @@ internal fun decodeLegacyCustomVideoApiLines(
     if (raw.isBlank()) return emptyList()
     return runCatching { json.decodeFromString<List<CustomVideoApiLine>>(raw) }
         .onFailure { error -> onWarning("自定义视频源配置解码失败，已回退为空列表", error) }
+        .getOrDefault(emptyList())
+}
+
+/** 订阅源记录解码：损坏/未知版本一律回退空列表，不阻塞其它设置项。 */
+internal fun decodeLegacySubscriptionSources(
+    raw: String,
+    json: Json = legacySettingsJson,
+    onWarning: (String, Throwable) -> Unit = { _, _ -> },
+): List<SubscriptionSource> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching { json.decodeFromString<List<SubscriptionSource>>(raw) }
+        .onFailure { error -> onWarning("订阅源记录解码失败，已回退为空列表", error) }
         .getOrDefault(emptyList())
 }
 

@@ -128,63 +128,73 @@ public class JarLoader {
     }
 
     /**
-     * 解析并加载 jar 声明。支持：
-     * - url;md5;xxx / url;sha256;xxx（hash 必填才允许远程/本地）
-     * - assets/... 形式由调用方先转成真实 URL 再传入（本项目不使用 webtv 本地代理）。
+     * 解析并加载 jar 声明（支持多段：`url1;md5;h1;url2;sha256;h2`，参考 FongMi BaseLoader）。
+     * 每段独立下载/校验/加载，loader 以 md5(jarUrl) 为键；失败段不缓存（允许重试）。
+     * 远程/本地段仍要求 `;sha256;`/`;md5;` hash 必填，信任由 [TrustDecider] 决定。
      */
     public void parseJar(String key, String jar) {
-        if (loaders.containsKey(key)) return;
-        Object lock = locks.computeIfAbsent(key, k -> new Object());
-        synchronized (lock) {
-            if (loaders.containsKey(key)) return;
-            String[] texts = splitHash(jar);
-            String url = texts[0];
-            String hashType = texts[1];
-            String hash = texts[2];
-            if (url.startsWith("http://") || url.startsWith("https://")) {
-                if (hash.isEmpty()) {
-                    SpiderDebug.log("jar", "rejected remote jar without ;sha256;/;md5; key=%s url=%s", key, url);
-                    return;
-                }
-                if (!"sha256".equalsIgnoreCase(hashType) && !"md5".equalsIgnoreCase(hashType)) {
-                    SpiderDebug.log("jar", "unsupported hash type key=%s type=%s", key, hashType);
-                    return;
-                }
-                File file = jarFile(key, url);
-                try {
-                    download(url, file);
-                } catch (Exception e) {
-                    SpiderDebug.log("jar", "download failed key=%s err=%s", key, e.getMessage());
-                    return;
-                }
-                if (!verify(file, hashType, hash)) {
-                    Path.clear(file);
-                    SpiderDebug.log("jar", "hash mismatch key=%s type=%s", key, hashType);
-                    return;
-                }
-                if (trustDecider == null || !trustDecider.confirm(url, hashType, hash, file)) {
-                    SpiderDebug.log("jar", "remote jar not trusted key=%s", key);
-                    return;
-                }
-                load(key, file);
-            } else if (url.startsWith("file://")) {
-                if (hash.isEmpty()) {
-                    SpiderDebug.log("jar", "rejected file jar without hash key=%s", key);
-                    return;
-                }
-                File file = new File(url.substring("file://".length()));
-                if (!verify(file, hashType, hash)) {
-                    SpiderDebug.log("jar", "file jar hash mismatch key=%s", key);
-                    return;
-                }
-                if (trustDecider == null || !trustDecider.confirm(url, hashType, hash, file)) {
-                    SpiderDebug.log("jar", "file jar not trusted key=%s", key);
-                    return;
-                }
-                load(key, file);
-            } else {
-                SpiderDebug.log("jar", "skipped unrecognized jar key=%s url=%s", key, url);
+        java.util.List<JarSegment> segments = JarSegments.INSTANCE.parse(jar);
+        if (segments.isEmpty()) {
+            SpiderDebug.log("jar", "empty jar declaration key=%s", key);
+            return;
+        }
+        for (JarSegment segment : segments) {
+            String loaderKey = Util.md5(segment.getUrl());
+            Object lock = locks.computeIfAbsent(loaderKey, k -> new Object());
+            synchronized (lock) {
+                if (loaders.containsKey(loaderKey)) continue;
+                loadSegment(loaderKey, segment);
             }
+        }
+    }
+
+    private void loadSegment(String loaderKey, JarSegment segment) {
+        String url = segment.getUrl();
+        String hashType = segment.getHashType();
+        String hash = segment.getHash();
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            if (hash.isEmpty()) {
+                SpiderDebug.log("jar", "rejected remote jar without ;sha256;/;md5; key=%s url=%s", loaderKey, url);
+                return;
+            }
+            if (!"sha256".equalsIgnoreCase(hashType) && !"md5".equalsIgnoreCase(hashType)) {
+                SpiderDebug.log("jar", "unsupported hash type key=%s type=%s", loaderKey, hashType);
+                return;
+            }
+            File file = jarFile(loaderKey, url);
+            try {
+                download(url, file);
+            } catch (Exception e) {
+                SpiderDebug.log("jar", "download failed key=%s err=%s", loaderKey, e.getMessage());
+                return;
+            }
+            if (!verify(file, hashType, hash)) {
+                Path.clear(file);
+                SpiderDebug.log("jar", "hash mismatch key=%s type=%s", loaderKey, hashType);
+                return;
+            }
+            if (trustDecider == null || !trustDecider.confirm(url, hashType, hash, file)) {
+                SpiderDebug.log("jar", "remote jar not trusted key=%s", loaderKey);
+                return;
+            }
+            load(loaderKey, file);
+        } else if (url.startsWith("file://")) {
+            if (hash.isEmpty()) {
+                SpiderDebug.log("jar", "rejected file jar without hash key=%s", loaderKey);
+                return;
+            }
+            File file = new File(url.substring("file://".length()));
+            if (!verify(file, hashType, hash)) {
+                SpiderDebug.log("jar", "file jar hash mismatch key=%s", loaderKey);
+                return;
+            }
+            if (trustDecider == null || !trustDecider.confirm(url, hashType, hash, file)) {
+                SpiderDebug.log("jar", "file jar not trusted key=%s", loaderKey);
+                return;
+            }
+            load(loaderKey, file);
+        } else {
+            SpiderDebug.log("jar", "skipped unrecognized jar key=%s url=%s", loaderKey, url);
         }
     }
 
@@ -216,14 +226,6 @@ public class JarLoader {
         }
     }
 
-    private String[] splitHash(String jar) {
-        String[] sha = jar.split(";sha256;", 2);
-        if (sha.length > 1) return new String[]{sha[0], "sha256", sha[1].trim()};
-        String[] md5 = jar.split(";md5;", 2);
-        if (md5.length > 1) return new String[]{md5[0], "md5", md5[1].trim()};
-        return new String[]{jar, "", ""};
-    }
-
     private boolean verify(File file, String type, String hash) {
         if (file == null || !file.isFile() || hash == null || hash.startsWith("http")) return false;
         try {
@@ -247,34 +249,42 @@ public class JarLoader {
     }
 
     public DexClassLoader dex(String jar) {
-        String jaKey = Util.md5(jar);
-        parseJar(jaKey, jar);
-        return loaders.get(jaKey);
+        parseJar(null, jar);
+        return firstLoadedLoader(jar);
+    }
+
+    /** jar 声明里第一个已成功加载的 loader（多段时按声明顺序）。 */
+    private DexClassLoader firstLoadedLoader(String jar) {
+        for (JarSegment segment : JarSegments.INSTANCE.parse(jar)) {
+            DexClassLoader loader = loaders.get(Util.md5(segment.getUrl()));
+            if (loader != null) return loader;
+        }
+        return null;
     }
 
     /** 反射实例化站点对应的 spider 类，并注入 siteKey + ext。失败返回 SpiderNull（不缓存，允许重试）。 */
     public Spider getSpider(String key, String api, String ext, String jar) {
-        String jaKey = Util.md5(jar);
-        String spKey = jaKey + key;
+        String spKey = Util.md5(jar) + key;
         Spider cached = spiders.get(spKey);
         if (cached != null) return cached;
         Object lock = locks.computeIfAbsent(spKey, k -> new Object());
         synchronized (lock) {
             cached = spiders.get(spKey);
             if (cached != null) return cached;
-            Spider spider = createSpider(key, api, ext, jar, jaKey);
+            Spider spider = createSpider(key, api, ext, jar);
             if (spider instanceof SpiderNull) return spider;
             spiders.put(spKey, spider);
             return spider;
         }
     }
 
-    private Spider createSpider(String key, String api, String ext, String jar, String jaKey) {
+    private Spider createSpider(String key, String api, String ext, String jar) {
         try {
-            parseJar(jaKey, jar);
-            DexClassLoader loader = loaders.get(jaKey);
+            parseJar(null, jar);
+            // 多段 jar 时类可能落在任意一段：先按声明顺序找，再全局兜底（对齐 FongMi selectLoader）。
+            DexClassLoader loader = loaderFor(jar, spiderClassName(api));
             if (loader == null) return new SpiderNull();
-            String className = api.startsWith("csp_") ? api.substring(4) : api;
+            String className = spiderClassName(api);
             Class<?> clz = loader.loadClass("com.github.catvod.spider." + className);
             Spider spider = (Spider) clz.newInstance();
             spider.siteKey = key;
@@ -294,6 +304,36 @@ public class JarLoader {
     /** 关联最近一次使用的 loader，供 jsonExt/jsonExtMix/proxy 使用。 */
     public void setRecent(String key) {
         recent = key;
+    }
+
+    static String spiderClassName(String api) {
+        return api != null && api.startsWith("csp_") ? api.substring(4) : api;
+    }
+
+    /**
+     * 在 jar 声明的各段 loader 里查找能加载站点类的 loader：
+     * 先按声明顺序找（站点级 jar 常在全局 spider 同名类冲突时显式指定），再跨全部已加载 loader 兜底。
+     */
+    private DexClassLoader loaderFor(String jar, String className) {
+        if (className == null || className.isEmpty()) return firstLoadedLoader(jar);
+        String target = "com.github.catvod.spider." + className;
+        for (JarSegment segment : JarSegments.INSTANCE.parse(jar)) {
+            DexClassLoader loader = loaders.get(Util.md5(segment.getUrl()));
+            if (loader != null && hasClass(loader, target)) return loader;
+        }
+        for (DexClassLoader loader : loaders.values()) {
+            if (hasClass(loader, target)) return loader;
+        }
+        return null;
+    }
+
+    private static boolean hasClass(ClassLoader loader, String className) {
+        try {
+            loader.loadClass(className);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private DexClassLoader requireRecentLoader() {

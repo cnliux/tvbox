@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,6 +99,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -344,6 +347,68 @@ fun PlayerScreen(
     val finishedBackFocus = remember { FocusRequester() }
     var bufferingPlaybackKey by remember { mutableStateOf<String?>(null) }
     var bufferingCheckNonce by remember { mutableIntStateOf(0) }
+
+    // ---- parse=1 嗅探（tvbox-play 包装集，参考 webtv ParseJob 的按需解析口径）----
+    // 解析结果按线路缓存（index → 目标），切影片/线路重建；嗅探互斥，低内存盒子不开并发 WebView。
+    val vodSniffedTargets = remember(movie.apiLineId, movie.id, state.playerSourceIndex) {
+        mutableStateMapOf<Int, PlaybackTarget>()
+    }
+    val vodSniffFailedIndexes = remember(movie.apiLineId, movie.id, state.playerSourceIndex) {
+        mutableStateOf(emptySet<Int>())
+    }
+    val vodSniffMutex = remember { Mutex() }
+    // 嗅探占位集播放报错时 +1：触发嗅探兜底（错误被识别为「待嗅探」而非线路故障）。
+    var vodSniffRequestNonce by remember { mutableIntStateOf(0) }
+    // 嗅探进行中的 playbackKey：非空时首帧看门狗挂起，避免把嗅探耗时误判为源故障触发换线。
+    var vodSniffingKey by remember { mutableStateOf<String?>(null) }
+
+    /**
+     * 把集地址解析为可播放目标：
+     * - 普通直链 / tvbox-play 直链包装：同步返回（带 header）；
+     * - 嗅探包装（parse=1）：缓存优先，未缓存时互斥嗅探（失败记入失败表，不再重试）。
+     */
+    suspend fun resolveVodTarget(index: Int, rawUrl: String): PlaybackTarget? {
+        val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
+        if (decoded == null) return PlaybackTarget(url = rawUrl, headers = emptyMap())
+        if (!decoded.needsSniff) return PlaybackTarget(url = decoded.url, headers = decoded.headers)
+        vodSniffedTargets[index]?.let { return it }
+        if (index in vodSniffFailedIndexes.value) return null
+        val key = state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()
+        vodSniffingKey = key
+        try {
+            return vodSniffMutex.withLock {
+                vodSniffedTargets[index]?.let { return@withLock it }
+                if (index in vodSniffFailedIndexes.value) return@withLock null
+                val target = resolvePlaybackTarget(context, rawUrl, allowSniff = true)
+                if (target != null) {
+                    vodSniffedTargets[index] = target
+                } else {
+                    vodSniffFailedIndexes.value = vodSniffFailedIndexes.value + index
+                }
+                target
+            }
+        } finally {
+            if (vodSniffingKey == key) vodSniffingKey = null
+        }
+    }
+
+    /** 构建集 MediaItem：有解析目标用直链+requestMetadata headers，否则保留原始包装地址（嗅探占位）。 */
+    fun buildVodMediaItem(index: Int, rawUrl: String, target: PlaybackTarget?): MediaItem {
+        val builder = MediaItem.Builder()
+            .setMediaId(state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty())
+        if (target != null) {
+            builder.setUri(target.url)
+            if (target.headers.isNotEmpty()) {
+                builder.setRequestMetadata(
+                    MediaItem.RequestMetadata.Builder().setHttpRequestHeaders(target.headers).build(),
+                )
+            }
+        } else {
+            builder.setUri(rawUrl)
+        }
+        return builder.build()
+    }
+
     var failedSourceIndexes by remember(movie.apiLineId, movie.id) {
         mutableStateOf(emptySet<Int>())
     }
@@ -458,7 +523,10 @@ fun PlayerScreen(
     val startCasting: (DlnaDevice) -> Unit = { device ->
         castScope.launch {
             castError = null
-            dlnaCaster.play(device, episode.url, "${movie.name} · ${episode.title}")
+            // 投屏地址必须直链：解包 tvbox-play 包装（嗅探占位集现场解析，失败保留原地址由 DLNA 侧报错）。
+            val castTarget = runCatching { resolveVodTarget(state.playerEpisodeIndex, episode.url) }.getOrNull()
+            val castUrl = castTarget?.url ?: episode.url
+            dlnaCaster.play(device, castUrl, "${movie.name} · ${episode.title}")
                 .onSuccess {
                     castingDevice = device
                     session.pause(player)
@@ -585,6 +653,18 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (player.playerError != error) return
+                // 嗅探占位集（tvbox-play 包装的 parse=1 目标）直接喂给播放器必然报错：
+                // 这不是线路故障，不计入换线统计，改为触发按需嗅探兜底。
+                val pendingUri = runCatching {
+                    player.currentMediaItem?.localConfiguration?.uri?.toString()
+                }.getOrNull()
+                val pendingSniff = com.tvbox.app.spider.PlaybackPlayUrl.decode(pendingUri.orEmpty())
+                    ?.takeIf { it.needsSniff }
+                if (pendingSniff != null) {
+                    CrashHandler.recordOperation("player.onPlayerError", "sniff-pending uriLen=${pendingUri?.length}")
+                    vodSniffRequestNonce++
+                    return
+                }
                 CrashHandler.recordOperation("player.onPlayerError", "code=${error.errorCode} msg=${error.message}")
                 bufferMonitor.onPlaybackFailed()
                 // 不展示 ExoPlayer 原始异常文本，按错误码映射为可读提示；
@@ -835,10 +915,24 @@ fun PlayerScreen(
         // 从头播放时应用“开始跳过”；恢复进度时保持原位置。
         introSkipPending = startPositionMs <= 0L
         skipCreditsState = resetSkipCreditsRuntime()
+        // 起播前解析当前集：嗅探占位集（parse=1）先出直链再建队列；其余集保持原始地址，
+        // 播放到达时由嗅探兜底 effect 按需解析。普通直链零开销直通。
+        val startRawUrl = source.episodes.getOrNull(startIndex)?.url.orEmpty()
+        val startTarget = resolveVodTarget(startIndex, startRawUrl)
+        if (startTarget == null && startRawUrl.isNotBlank()) {
+            val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(startRawUrl)
+            if (decoded != null && decoded.needsSniff) {
+                playbackNotice = "解析视频地址失败，可稍后重试或切换线路"
+                playbackNoticeNonce++
+            }
+        }
         player.setMediaItems(
             source.episodes.mapIndexed { index, item ->
-                MediaItem.Builder().setUri(item.url)
-                    .setMediaId(state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()).build()
+                buildVodMediaItem(
+                    index = index,
+                    rawUrl = item.url,
+                    target = if (index == startIndex) startTarget else vodSniffedTargets[index],
+                )
             },
             startIndex,
             startPositionMs,
@@ -852,12 +946,34 @@ fun PlayerScreen(
         )
     }
 
+    // 嗅探兜底：跳集/自动续播/错误兜底到达嗅探占位集时按需解析并替换当前 MediaItem。
+    // 主起播路径已在 setMediaItems 前解析过 startIndex，这里通过缓存/互斥去重，不会重复嗅探。
+    LaunchedEffect(player, source, state.playerEpisodeIndex, vodSniffRequestNonce) {
+        val index = state.playerEpisodeIndex
+        val raw = source.episodes.getOrNull(index)?.url ?: return@LaunchedEffect
+        val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw)
+        if (decoded == null || !decoded.needsSniff) return@LaunchedEffect
+        if (!isCurrentPlayback()) return@LaunchedEffect
+        val target = resolveVodTarget(index, raw) ?: return@LaunchedEffect
+        // 已在播解析结果（初始起播直接带了目标）则不重复换源。
+        val currentUri = runCatching {
+            player.currentMediaItem?.localConfiguration?.uri?.toString()
+        }.getOrNull()
+        if (currentUri == target.url) return@LaunchedEffect
+        player.setMediaItem(buildVodMediaItem(index, raw, target), 0L)
+        player.prepare()
+        session.preparePlayback(player)
+    }
+
     // 首帧看门狗 + 出帧后的卡死采样：可见时才计时，暂停/退后台不计入；超时后进入明确的"重试/下一线路"出口。
     LaunchedEffect(player, lifecycleOwner, movie.apiLineId, movie.id) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(1_000L)
                 if (!isCurrentPlayback() || firstFrameFailure != null) continue
+                // 嗅探（parse=1 占位集解析）进行中挂起首帧判定：嗅探耗时不是源故障，
+                // 解析完成/失败后恢复采样，失败走既有错误出口。
+                if (vodSniffingKey != null) continue
                 val now = System.currentTimeMillis()
                 val playIntent = player.playWhenReady && !session.interrupted
                 val failure = playbackWatchdog.checkFirstFrame(nowMs = now, playWhenReady = playIntent)
@@ -1401,11 +1517,15 @@ fun PlayerScreen(
                 correspondingEpisodeIndex(candidate, currentEpisodeTitle, currentEpisodeIndex) != null
             }
         }
-        val chromePlaybackUrls = remember(source, currentEpisodeIndex) {
+        val chromePlaybackUrls = remember(source, currentEpisodeIndex, vodSniffedTargets.size) {
             listOf(
                 PlayerChromeUrl(
                     label = "实际播放地址（点播线路）",
-                    url = source.episodes[currentEpisodeIndex].url,
+                    url = vodSniffedTargets[currentEpisodeIndex]?.url
+                        // tvbox-play 包装地址解码为真实目标（嗅探占位显示嗅探页地址）。
+                        ?: com.tvbox.app.spider.PlaybackPlayUrl.unwrap(
+                            source.episodes[currentEpisodeIndex].url,
+                        ),
                 ),
             )
         }

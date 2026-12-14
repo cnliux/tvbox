@@ -141,4 +141,98 @@ class SpiderPlaybackResolverTest {
         ) ?: error("应发生改写")
         assertEquals("https://one.example.com/e1.m3u8\$\$\$https://two.example.com/e1.m3u8", rebuilt)
     }
+
+    // ── header / playUrl / 缓存条目（tvbox-play 包装）──────────────────────
+
+    @org.junit.Before
+    fun injectJvmBase64() {
+        SpiderSourceCodec.base64Encode = JvmBase64::encode
+        SpiderSourceCodec.base64Decode = JvmBase64::decode
+    }
+
+    @Test
+    fun `header 解析 - 对象形式只保留 UA Referer Cookie`() {
+        val raw = """{"url":"https://c.example/e.m3u8","parse":0,"header":{"User-Agent":"ua1","Referer":"r1","Cookie":"c1","Host":"h.example","X-Junk":"j"}}"""
+        val result = parsePlayerContentJson(raw)!!
+        assertEquals(mapOf("User-Agent" to "ua1", "Referer" to "r1", "Cookie" to "c1"), result.headers)
+    }
+
+    @Test
+    fun `header 解析 - 字符串内嵌 JSON 且 ua 键规范化`() {
+        val raw = """{"url":"https://c.example/e.m3u8","header":"{\"ua\":\"UA-X\"}"}"""
+        val result = parsePlayerContentJson(raw)!!
+        assertEquals("UA-X", result.headers["User-Agent"])
+    }
+
+    @Test
+    fun `header 解析 - 缺失时为空表`() {
+        val result = parsePlayerContentJson("""{"url":"https://c.example/e.m3u8"}""")!!
+        assertTrue(result.headers.isEmpty())
+    }
+
+    @Test
+    fun `parse1 网页 url 允许返回 - 交给嗅探`() {
+        val raw = """{"url":"https://jx.example/play?id=1","parse":1}"""
+        val result = parsePlayerContentJson(raw)!!
+        assertTrue(result.needsParse)
+        assertEquals("https://jx.example/play?id=1", result.url)
+    }
+
+    @Test
+    fun `parse0 且无 playUrl 的非直链拒绝`() {
+        assertNull(parsePlayerContentJson("""{"url":"8ab12c","parse":0}"""))
+    }
+
+    @Test
+    fun `playUrl 前缀字段透传`() {
+        val raw = """{"url":"https://jx.example/play?id=1","parse":1,"playUrl":"https://parse.example/jx/"}"""
+        val result = parsePlayerContentJson(raw)!!
+        assertEquals("https://parse.example/jx/", result.playUrl)
+        assertTrue(result.needsParse)
+    }
+
+    @Test
+    fun `缓存条目 - 直链无 header 原样返回`() = kotlinx.coroutines.runBlocking {
+        val entry = cacheEntryFor(SpiderPlayerContent(url = "https://c.example/e.m3u8", needsParse = false))
+        assertEquals("https://c.example/e.m3u8", entry)
+    }
+
+    @Test
+    fun `缓存条目 - 直链带 header 包装为 tvbox-play`() = kotlinx.coroutines.runBlocking {
+        val entry = cacheEntryFor(
+            SpiderPlayerContent(
+                url = "https://c.example/e.m3u8",
+                needsParse = false,
+                headers = mapOf("Referer" to "https://page.example/"),
+            ),
+        )!!
+        assertTrue(entry.startsWith(PlaybackPlayUrl.SCHEME))
+        val decoded = PlaybackPlayUrl.decode(entry)!!
+        assertEquals("https://c.example/e.m3u8", decoded.url)
+        assertEquals(mapOf("Referer" to "https://page.example/"), decoded.headers)
+    }
+
+    @Test
+    fun `缓存条目 - parse1 包装为嗅探目标`() = kotlinx.coroutines.runBlocking {
+        val entry = cacheEntryFor(
+            SpiderPlayerContent(url = "https://jx.example/play?id=1", needsParse = true),
+        )!!
+        val decoded = PlaybackPlayUrl.decode(entry)!!
+        assertTrue(decoded.needsSniff)
+        assertEquals("https://jx.example/play?id=1", decoded.url)
+    }
+
+    @Test
+    fun `缓存条目 - 非前缀 playUrl 拼接嗅探地址`() = kotlinx.coroutines.runBlocking {
+        val entry = cacheEntryFor(
+            SpiderPlayerContent(
+                url = "https://jx.example/play?id=1",
+                needsParse = true,
+                playUrl = "https://parse.example/jx/",
+            ),
+        )!!
+        val decoded = PlaybackPlayUrl.decode(entry)!!
+        assertTrue(decoded.needsSniff)
+        assertEquals("https://parse.example/jx/https://jx.example/play?id=1", decoded.url)
+    }
 }

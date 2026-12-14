@@ -35,17 +35,49 @@ private val DIRECT_URL_REGEX = Regex("^(https?|rtmps?|rtsps?|udp|concat|magnet):
 internal data class SpiderPlayerContent(
     val url: String,
     val needsParse: Boolean,
+    /** 自定义请求头（playerContent 的 `header` 字段），播放与嗅探时需随请求下发。 */
+    val headers: Map<String, String> = emptyMap(),
+    /** parse 代理前缀（playerContent 的 `playUrl` 字段）：`json:` 开头走 JSON 解析接口，否则作为嗅探页前缀。 */
+    val playUrl: String = "",
 )
+
+private val HEADER_ALLOWED_KEYS = setOf("user-agent", "ua", "referer", "cookie")
+
+/**
+ * 解析 playerContent 的 `header` 字段。生态里有两种形态：JSON 对象，或内嵌 JSON 的字符串。
+ * 只保留 UA/Referer/Cookie 三类（对齐 FongMi ParseJob.getHeader——其余头交给系统协议栈，
+ * 例如 Host 这类头透传会直接破坏请求），`ua` 统一规范成 `User-Agent`。
+ */
+internal fun parseHeaderField(element: kotlinx.serialization.json.JsonElement?): Map<String, String> {
+    if (element == null) return emptyMap()
+    val obj: kotlinx.serialization.json.JsonObject? = when (element) {
+        is kotlinx.serialization.json.JsonObject -> element
+        is JsonPrimitive -> runCatching { Json.parseToJsonElement(element.content).jsonObject }.getOrNull()
+        else -> null
+    } ?: return emptyMap()
+    val result = LinkedHashMap<String, String>()
+    obj.forEach { (key, value) ->
+        val text = (value as? JsonPrimitive)?.content ?: return@forEach
+        if (text.isBlank()) return@forEach
+        val lower = key.trim().lowercase()
+        if (lower !in HEADER_ALLOWED_KEYS) return@forEach
+        val normalized = if (lower == "ua") "User-Agent" else key.trim()
+        result[normalized] = text
+    }
+    return result
+}
 
 /**
  * 解析 playerContent 的返回。
  *
  * 生态里的返回形态不止一种：
  * - 直接返回裸 URL 字符串（不走 JSON）；
- * - `{"url":"https://...","parse":0}`（parse=1 表示需要网页嗅探，宿主没有嗅探器，视为失败）；
- * - `"url"` 是数组（如 `["名称","https://..."]` 或多清晰度嵌套），取最后一个像直链的元素。
+ * - `{"url":"https://...","parse":0}`（parse=1 表示需要解析/嗅探，宿主用 WebView 嗅探兜底）；
+ * - `"url"` 是数组（如 `["名称","https://..."]` 或多清晰度嵌套），取最后一个像直链的元素；
+ * - `playUrl`：`json:` 开头是 JSON 解析接口（GET playUrl+url，返回 `{"url":...}`），
+ *   否则是嗅探页前缀（嗅探地址 = playUrl + url，对齐 FongMi ParseJob startWeb）。
  *
- * 无法得到直链时返回 null，调用方保留原占位符（不比不解析差）。
+ * 无法得到任何可播目标时返回 null，调用方保留原占位符（不比不解析差）。
  */
 internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     if (raw.isNullOrBlank()) return null
@@ -53,21 +85,70 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     // 形态 1：裸 URL。
     if (isDirectPlayableUrl(trimmed)) return SpiderPlayerContent(url = trimmed, needsParse = false)
     val root = runCatching { Json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+    val headers = parseHeaderField(root["header"])
+    val playUrl = (root["playUrl"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val url = when (val urlEl = root["url"]) {
         is JsonPrimitive -> urlEl.content.trim()
         is JsonArray -> urlEl
             .mapNotNull { el -> (el as? JsonPrimitive)?.content?.trim() }
-            .lastOrNull { isDirectPlayableUrl(it) }
+            .lastOrNull { isDirectPlayableUrl(it) || playUrl.isNotBlank() }
             .orEmpty()
         else -> ""
     }
-    if (url.isBlank() || !isDirectPlayableUrl(url)) return null
+    // parse=1 但有 playUrl 代理时 url 允许是网页地址（交给嗅探/json 解析）。
     val needsParse = when (val parseEl = root["parse"]) {
         null -> false
         is JsonPrimitive -> parseEl.booleanOrNull ?: (parseEl.intOrNull != 0)
         else -> false
     }
-    return SpiderPlayerContent(url = url, needsParse = needsParse)
+    if (url.isBlank()) return null
+    if (!needsParse && playUrl.isBlank() && !isDirectPlayableUrl(url)) return null
+    return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl)
+}
+
+/**
+ * playerContent 结果 → 详情缓存条目（包装 URL）：
+ * - parse=0 且无 playUrl：直链（有 header 则 tvbox-play 包装）；
+ * - playUrl 以 `json:` 开头：请求 JSON 解析接口换直链（失败返回 null，保留占位符）；
+ * - 其余 parse=1 / 带 playUrl：包装为嗅探目标（WebView 嗅探在播放时按需触发）。
+ */
+internal suspend fun cacheEntryFor(content: SpiderPlayerContent): String? {
+    if (!content.needsParse && content.playUrl.isBlank()) {
+        return PlaybackPlayUrl.encode(content.url, content.headers, needsSniff = false)
+    }
+    if (content.playUrl.startsWith("json:", ignoreCase = true)) {
+        val apiUrl = content.playUrl.substring(5).trim() + content.url
+        val resolved = runCatching { fetchJsonParseUrl(apiUrl, content.headers) }
+            .onFailure { TLog.w("SpiderApi") { "json 解析接口失败: ${it.message}" } }
+            .getOrNull()
+        // 解析接口可能额外返回 header（如防盗链 Referer），与 playerContent 的 header 合并。
+        val merged = resolved?.headers ?: content.headers
+        return resolved?.url
+            ?.takeIf { it.length > 40 && isDirectPlayableUrl(it) }
+            ?.let { PlaybackPlayUrl.encode(it, merged, needsSniff = false) }
+    }
+    val sniffTarget = if (content.playUrl.isNotBlank()) content.playUrl + content.url else content.url
+    return PlaybackPlayUrl.encode(sniffTarget, content.headers, needsSniff = true)
+}
+
+/** JSON 解析代理（FongMi ParseJob.jsonParse 口径）：GET apiUrl，返回 JSON 里的 `url`（或 `data.url`）+ 可选 header。 */
+private data class JsonParseResult(val url: String, val headers: Map<String, String>)
+
+private fun fetchJsonParseUrl(apiUrl: String, headers: Map<String, String>): JsonParseResult {
+    val client = com.tvbox.app.data.network.HttpClients.content
+    val builder = okhttp3.Request.Builder().url(apiUrl).get()
+    headers.forEach { (key, value) -> builder.header(key, value) }
+    client.newCall(builder.build()).execute().use { response ->
+        if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
+        val body = response.body?.string().orEmpty()
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: throw java.io.IOException("响应不是 JSON")
+        val data = root["data"] as? kotlinx.serialization.json.JsonObject
+        val url = (root["url"] as? JsonPrimitive)?.content?.trim()
+            ?: (data?.get("url") as? JsonPrimitive)?.content?.trim().orEmpty()
+        if (url.isBlank()) throw java.io.IOException("响应缺少 url 字段")
+        JsonParseResult(url = url, headers = parseHeaderField(root["header"]))
+    }
 }
 
 internal object SpiderPlaybackResolver {
@@ -127,9 +208,12 @@ internal object SpiderPlaybackResolver {
                                     .getOrNull()
                                 val content = parsePlayerContentJson(raw)
                                     ?: return@withPermit
-                                // parse=1 需要网页嗅探，宿主暂无嗅探器：不缓存，保留占位符。
-                                if (content.needsParse || !isDirectPlayableUrl(content.url)) return@withPermit
-                                cache["${ph.flag}|${ph.id}"] = content.url
+                                val entry = runCatching { cacheEntryFor(content) }
+                                    .onFailure { TLog.w("SpiderApi") { "播放条目构建失败 ${ph.flag}/${ph.id}: ${it.message}" } }
+                                    .getOrNull()
+                                if (!entry.isNullOrBlank()) {
+                                    cache["${ph.flag}|${ph.id}"] = entry
+                                }
                             }
                         }
                     }

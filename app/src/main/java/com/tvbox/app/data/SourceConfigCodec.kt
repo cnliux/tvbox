@@ -74,7 +74,10 @@ object SourceConfigCodec {
                 }
                 else -> Result(imported = null, error = "配置格式不合法，请提供 TVBox JSON 或 sources.json")
             }
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            // 兜 Throwable 而不只是 Exception：解析链路抛出 Error（如低版本缺少
+            // java.util.Base64 的 NoClassDefFoundError）时同样要给出失败文案，
+            // 不能让调用方的 importing 状态卡死（p230 真机踩过的坑）。
             Result(imported = null, error = "配置解析失败：${error.message ?: "格式不合法"}")
         }
     }

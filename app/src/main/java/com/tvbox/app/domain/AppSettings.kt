@@ -238,7 +238,72 @@ data class AppSettings(
      * 落盘清理由 [migrateLegacyParentalLockPin] 完成。
      */
     val parentalLockPin: String = "",
+    /**
+     * 订阅源管理：导入成功的订阅记录（地址或粘贴内容），支持在视频源管理页
+     * 重新同步与删除。删除时会按记录撤下该订阅导入的视频源与直播源。
+     */
+    val subscriptionSources: List<SubscriptionSource> = emptyList(),
 )
+
+/**
+ * 一条已导入的订阅源记录。[videoLineIds] / [liveUrls] 记录最近一次导入实际新增的
+ * 视频源 id 与直播源地址，删除订阅时按此撤下对应源（其它订阅导入的同 id 源不受影响：
+ * 源 id 稳定可复现，重复导入按 id 去重）。
+ */
+@Serializable
+data class SubscriptionSource(
+    val id: String,
+    val name: String,
+    /** 订阅地址；粘贴内容导入的记录为空串（同步不可用，仅可删除）。 */
+    val url: String = "",
+    /** 最近一次导入新增的视频源 id（customVideoApiLines.id）。 */
+    val videoLineIds: List<String> = emptyList(),
+    /** 最近一次导入新增的直播源地址。 */
+    val liveUrls: List<String> = emptyList(),
+    val videoCount: Int = 0,
+    val liveCount: Int = 0,
+    val importedAtMs: Long = 0,
+)
+
+/**
+ * 订阅源记录的纯函数操作（便于 JVM 单测）。导入成功后按 url/内容 id upsert；
+ * 删除时同时返回应撤下的视频源 id 与直播源地址。
+ */
+object SubscriptionSourceStore {
+
+    /** URL 订阅条目 id：按地址稳定复现，重复导入同一地址即更新同一条记录。 */
+    fun entryIdForUrl(url: String): String = "sub_" + Integer.toUnsignedString(url.trim().lowercase().hashCode(), 36)
+
+    /** 粘贴内容条目 id：按解码后的配置内容 hash（同内容重复导入合并为一条记录）。 */
+    fun entryIdForContent(content: String): String = "sub_c" + Integer.toUnsignedString(content.trim().hashCode(), 36)
+
+    fun upsert(existing: List<SubscriptionSource>, entry: SubscriptionSource): List<SubscriptionSource> {
+        val index = existing.indexOfFirst { it.id == entry.id }
+        return if (index < 0) existing + entry else existing.toMutableList().also { it[index] = entry }
+    }
+
+    data class Removal(
+        val remaining: List<SubscriptionSource>,
+        /** 需要从 customVideoApiLines 移除的视频源 id。 */
+        val videoLineIds: Set<String>,
+        /** 需要从 liveSourceUrls 移除的直播源地址。 */
+        val liveUrls: Set<String>,
+    )
+
+    /** 删除订阅记录并计算应撤下的源集合。 */
+    fun remove(existing: List<SubscriptionSource>, id: String): Removal {
+        val entry = existing.firstOrNull { it.id == id } ?: return Removal(
+            remaining = existing,
+            videoLineIds = emptySet(),
+            liveUrls = emptySet(),
+        )
+        return Removal(
+            remaining = existing.filterNot { it.id == id },
+            videoLineIds = entry.videoLineIds.toSet(),
+            liveUrls = entry.liveUrls.toSet(),
+        )
+    }
+}
 
 /**
  * PF-5 统一读取：少儿锁 PIN 摘要的唯一来源。

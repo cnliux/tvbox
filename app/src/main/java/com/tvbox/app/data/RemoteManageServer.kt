@@ -55,6 +55,8 @@ data class RemoteManageSite(
 /** 远程管理网页一次渲染所需的全部数据快照。 */
 data class RemoteManageSnapshot(
     val videoSources: List<RemoteManageVideoSource> = emptyList(),
+    /** 订阅源记录：远程页可重新同步与删除。 */
+    val subscriptions: List<RemoteManageSubscription> = emptyList(),
     val customLiveUrls: List<String> = emptyList(),
     /** 电视直播默认源下标（-1 表示未设置），与设置页同一份配置。 */
     val liveDefaultIndex: Int = -1,
@@ -82,6 +84,15 @@ data class RemoteManageRequest(
     val url: String = "",
     val value: String = "",
     val content: String = "",
+)
+
+/** 远程页展示的订阅源记录（不含导入明细，仅计数）。 */
+data class RemoteManageSubscription(
+    val id: String,
+    val name: String,
+    val url: String,
+    val videoCount: Int,
+    val liveCount: Int,
 )
 
 /**
@@ -267,7 +278,8 @@ class RemoteManageServer(
                         val anchor = if (
                             request.action.startsWith("source-") ||
                             request.action.startsWith("category-") ||
-                            request.action.startsWith("video-")
+                            request.action.startsWith("video-") ||
+                            request.action.startsWith("subscription-")
                         ) {
                             "#video"
                         } else {
@@ -576,6 +588,7 @@ class RemoteManageServer(
                   <div class="form-row">
                     ${toggleForm("source-test", "", "全部测速并排序")}
                   </div>
+                  ${subscriptionBlock(data)}
                   // 已屏蔽分类汇总放在接口列表（源1）上方，一眼可见当前屏蔽了哪些分类。
                   ${blockedCategoryBlock(data)}
                   <p class="sub">视频源接口（${data.videoSources.size} 个）</p>
@@ -781,6 +794,25 @@ class RemoteManageServer(
     }
 
     /** 视频源分区底部的已屏蔽分类汇总：跨源可见，支持手动添加与恢复。 */
+    /** 订阅源管理块：列出已登记订阅，支持重新同步与删除。 */
+    private fun subscriptionBlock(data: RemoteManageSnapshot): String {
+        if (data.subscriptions.isEmpty()) return ""
+        val rows = data.subscriptions.joinToString("") { entry ->
+            itemRow(
+                title = entry.name,
+                subtitle = entry.url.ifBlank { "粘贴配置导入（无地址）" },
+                tag = "视频 ${entry.videoCount} · 直播 ${entry.liveCount}",
+                actions = buildString {
+                    if (entry.url.isNotBlank()) append(hiddenForm("subscription-sync", entry.id, "同步"))
+                    append(hiddenForm("subscription-delete", entry.id, "删除"))
+                },
+            )
+        }
+        return "<div class=\"divider\"></div>" +
+            "<p class=\"sub\">订阅源（${data.subscriptions.size} 条，同步=重新拉取合并；删除会撤下该订阅导入的源）</p>" +
+            rows
+    }
+
     private fun blockedCategoryBlock(data: RemoteManageSnapshot): String {
         val blockedList = if (data.blockedVideoCategories.isEmpty()) {
             "<p class=\"empty\">尚未屏蔽任何分类。</p>"

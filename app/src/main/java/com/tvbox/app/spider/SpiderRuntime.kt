@@ -81,16 +81,14 @@ object SpiderRuntime {
                 if (site.jar.isNotBlank()) add(site.jar)
             }
         }
-        // forEach 的 lambda 里不能用 continue，改显式 for 循环。
+        // 多段 jar（url1;md5;h1;url2;sha256;h2）：逐段解析注册信任锚点。
+        // 旧实现只按第一个 ";md5;"/";sha256;" 切一刀，多段时会把后续段拼进 hash 导致永不匹配。
         for (raw in jars) {
-            val (type, sep) = if (raw.contains(";sha256;")) "sha256" to ";sha256;"
-            else if (raw.contains(";md5;")) "md5" to ";md5;"
-            else continue
-            val at = raw.indexOf(sep)
-            if (at <= 0) continue
-            val url = raw.substring(0, at).trim()
-            val hash = raw.substring(at + sep.length).trim().lowercase()
-            if (url.isNotBlank() && hash.isNotBlank()) trustedJars[url] = "$type:$hash"
+            for (segment in JarSegments.parse(raw)) {
+                val url = segment.url
+                val hash = segment.hash.lowercase()
+                if (url.isNotBlank() && hash.isNotBlank()) trustedJars[url] = "${segment.hashType}:$hash"
+            }
         }
         // 把 config 的 doh/proxy 段注入 catvod 自己的 OkHttp/spider 网络栈。
         applyNetworkConfig(config)

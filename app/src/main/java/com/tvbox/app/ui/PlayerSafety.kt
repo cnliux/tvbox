@@ -20,12 +20,16 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.domain.DecoderStrategy
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
@@ -112,7 +116,11 @@ internal fun buildManagedExoPlayer(
     }
     return configure(
         ExoPlayer.Builder(context, renderersFactory)
-            .setLoadControl(buildBufferLoadControl(bufferTargetMs)),
+            .setLoadControl(buildBufferLoadControl(bufferTargetMs))
+            // 默认数据源工厂支持 MediaItem.requestMetadata.httpRequestHeaders（spider 站点的
+            // UA/Referer/Cookie 经 PlaybackPlayUrl 包装传入）。直播三屏各自 setMediaSourceFactory
+            // 覆盖（逐线路下发 header），不受此默认工厂影响。
+            .setMediaSourceFactory(headerAwareMediaSourceFactory(context)),
     )
         .build()
         .apply { playWhenReady = true }
@@ -125,6 +133,43 @@ internal fun buildManagedExoPlayer(
 }
 
 internal const val DEFAULT_BUFFER_TARGET_MS = 15_000L
+
+/**
+ * Header 感知的默认 MediaSourceFactory（参考 FongMi MediaSourceFactory.createMediaSource）。
+ * MediaItem.requestMetadata.httpRequestHeaders 逐项提取：User-Agent 是受限请求头必须走
+ * setUserAgent 单独下发，其余走 setDefaultRequestProperties——工厂级默认头对 HLS 分段请求
+ * 同样生效（走 DataSpec.httpRequestHeaders 只有 manifest 能带上，分段会丢）。
+ */
+@OptIn(UnstableApi::class)
+internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factory {
+    val httpFactory = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+    val delegate = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+    return object : MediaSource.Factory {
+        override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+            val headers = mediaItem.requestMetadata.httpRequestHeaders
+            if (headers.isNotEmpty()) {
+                val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+                if (!userAgent.isNullOrBlank()) httpFactory.setUserAgent(userAgent)
+                val others = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                if (others.isNotEmpty()) httpFactory.setDefaultRequestProperties(others)
+            }
+            return delegate.createMediaSource(mediaItem)
+        }
+
+        override fun setDrmSessionManagerProvider(provider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider): MediaSource.Factory {
+            delegate.setDrmSessionManagerProvider(provider)
+            return this
+        }
+
+        override fun setLoadErrorHandlingPolicy(policy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy): MediaSource.Factory {
+            delegate.setLoadErrorHandlingPolicy(policy)
+            return this
+        }
+
+        override fun getSupportedTypes(): IntArray = delegate.supportedTypes
+    }
+}
 
 /**
  * 按缓冲目标生成 LoadControl。只调时长阈值，不引入自定义 LoadControl 子类；

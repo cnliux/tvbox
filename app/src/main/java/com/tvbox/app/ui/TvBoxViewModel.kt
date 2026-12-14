@@ -1756,6 +1756,15 @@ class TvBoxViewModel(
         }
         return RemoteManageSnapshot(
             videoSources = videoSources,
+            subscriptions = settings.subscriptionSources.map { entry ->
+                com.tvbox.app.data.RemoteManageSubscription(
+                    id = entry.id,
+                    name = entry.name,
+                    url = entry.url,
+                    videoCount = entry.videoCount,
+                    liveCount = entry.liveCount,
+                )
+            },
             customLiveUrls = settings.liveSourceUrls,
             liveDefaultIndex = settings.liveSourceDefaultIndex,
             sites = sites,
@@ -1824,6 +1833,17 @@ class TvBoxViewModel(
             "source-test" -> {
                 testAllSourcesAndSort()
                 "已开始测速，完成后刷新本页可按延迟排序查看。"
+            }
+            "subscription-sync" -> {
+                syncSubscriptionSource(request.id.trim())
+                // syncSubscriptionSource 内部异步执行并更新 managerMessage；此处先给即时反馈。
+                val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == request.id.trim() }
+                if (entry == null) "订阅记录不存在，请刷新后重试。"
+                else "正在同步订阅：${entry.name}，完成后刷新本页查看结果。"
+            }
+            "subscription-delete" -> {
+                deleteSubscriptionSource(request.id.trim())
+                "已提交删除订阅请求，完成后刷新本页查看结果。"
             }
             "source-categories" -> {
                 val id = request.id.trim()
@@ -5618,7 +5638,12 @@ class TvBoxViewModel(
                 val payload = if (isUrl) configFetcher.fetch(text) else text
                 val decoded = try {
                     SubscriptionDecoder.decode(url = if (isUrl) text else "", payload)
-                } catch (error: IllegalArgumentException) {
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    // 兜 Throwable 而不只是 IllegalArgumentException：解密链路若抛出
+                    // Error（如 NoClassDefFoundError），必须走统一失败文案并复位 importing，
+                    // 否则异常冒泡后 importing=true 永久卡死（p230 真机踩过的坑）。
                     val message = "订阅解码失败：${error.message ?: "格式不合法"}"
                     _state.update { it.copy(source = it.source.copy(importing = false, importMessage = message)) }
                     return@withContext message
@@ -5682,10 +5707,41 @@ class TvBoxViewModel(
                 }
                 // 订阅 lives[].epg 声明的节目单：用户没配过 EPG 时自动启用第一个。
                 val adoptImportedEpg = current.appSettings.epgUrl.isBlank() && imported.liveEpgUrls.isNotEmpty()
+                // 订阅源管理：导入成功即登记订阅记录（url 或粘贴内容），支持重新同步与删除。
+                // 重复导入合并到同一条记录；视频源 id 取「历史记录 ∪ 本次新增」，保证后续
+                // 删除订阅能撤下此前同步导入的全部源。
+                val subscriptionEntryId = if (isUrl) {
+                    com.tvbox.app.domain.SubscriptionSourceStore.entryIdForUrl(text)
+                } else {
+                    com.tvbox.app.domain.SubscriptionSourceStore.entryIdForContent(decoded)
+                }
+                val previousEntry = current.appSettings.subscriptionSources.firstOrNull { it.id == subscriptionEntryId }
+                val subscriptionVideoIds = (previousEntry?.videoLineIds.orEmpty() + newLines.map { it.id }).distinct()
+                val subscriptionLiveUrls = (previousEntry?.liveUrls.orEmpty() + newLiveUrls).distinct()
+                val subscriptionEntry = com.tvbox.app.domain.SubscriptionSource(
+                    id = subscriptionEntryId,
+                    name = if (isUrl) {
+                        runCatching { java.net.URI(text.trim()).host }
+                            .getOrNull()?.takeIf { it.isNotBlank() }
+                            ?: text.trim().substringAfter("//").substringBefore('/').ifBlank { "订阅" }
+                    } else {
+                        "粘贴配置"
+                    },
+                    url = if (isUrl) text.trim() else "",
+                    videoLineIds = subscriptionVideoIds,
+                    liveUrls = subscriptionLiveUrls,
+                    videoCount = subscriptionVideoIds.size,
+                    liveCount = subscriptionLiveUrls.size,
+                    importedAtMs = System.currentTimeMillis(),
+                )
                 val settings = current.appSettings.copy(
                     customVideoApiLines = mergedCustom,
                     liveSourceUrls = current.appSettings.liveSourceUrls + newLiveUrls,
                     epgUrl = if (adoptImportedEpg) imported.liveEpgUrls.first() else current.appSettings.epgUrl,
+                    subscriptionSources = com.tvbox.app.domain.SubscriptionSourceStore.upsert(
+                        current.appSettings.subscriptionSources,
+                        subscriptionEntry,
+                    ),
                 )
                 applySourceSettings(settings)
                 applyLiveSourceConfig(settings)
@@ -5716,6 +5772,7 @@ class TvBoxViewModel(
                         append(addedParts.joinToString("，"))
                     }
                     if (adoptImportedEpg) append("，已启用订阅节目单地址")
+                    if (previousEntry == null) append("，已登记订阅记录（可在源管理中同步或删除）")
                     if (imported.skipped > 0) append("，跳过 ${imported.skipped} 个无效条目")
                     if (warehouseSummary.isNotEmpty()) append("，$warehouseSummary")
                     // 直播源校验摘要：每个源一行，失败的源给出具体原因。
@@ -5751,8 +5808,10 @@ class TvBoxViewModel(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
-            val message = "导入失败：${logSafeText(error.message)}"
+        } catch (error: Throwable) {
+            // 兜 Throwable：解密/解析链路抛出 Error 时也要复位 importing 并给出失败文案，
+            // 防止异常冒泡导致 UI 卡在「正在导入」且后续导入被拒。
+            val message = "导入失败：${logSafeText(error.message ?: error.javaClass.simpleName)}"
             _state.update { it.copy(source = it.source.copy(importing = false, importMessage = message)) }
             message
         }
@@ -5760,6 +5819,81 @@ class TvBoxViewModel(
 
     fun dismissSourceImportMessage() {
         _state.update { it.copy(source = it.source.copy(importMessage = null)) }
+    }
+
+    /**
+     * 重新同步订阅源：按记录里的地址重走导入链路（解码/解析/合并），导入内部会
+     * 更新该订阅的源清单与计数。粘贴导入的记录没有地址，提示不可同步。
+     */
+    fun syncSubscriptionSource(id: String) {
+        viewModelScope.launch {
+            val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
+            val message = when {
+                entry == null -> "订阅记录不存在，请刷新后重试。"
+                entry.url.isBlank() -> "该订阅来自粘贴导入，没有地址可供同步。"
+                else -> importSourceConfigInternal(entry.url)
+            }
+            _state.update { it.copy(source = it.source.copy(managerMessage = message)) }
+        }
+    }
+
+    /**
+     * 删除订阅源记录，并按记录撤下该订阅导入的视频源与直播源
+     * （清理逻辑与 [deleteApiLine] / 直播源删除保持同一口径：屏蔽表、默认源下标、
+     * 首页源选择都同步修正）。
+     */
+    fun deleteSubscriptionSource(id: String) {
+        viewModelScope.launch {
+            val current = _state.value.appSettings
+            val removal = com.tvbox.app.domain.SubscriptionSourceStore.remove(current.subscriptionSources, id)
+            if (removal.remaining.size == current.subscriptionSources.size) {
+                _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
+                return@launch
+            }
+            val removedLineCount = current.customVideoApiLines.count { it.id in removal.videoLineIds }
+            val removedLiveCount = current.liveSourceUrls.count { it in removal.liveUrls }
+            val settings = current.copy(
+                customVideoApiLines = current.customVideoApiLines.filterNot { it.id in removal.videoLineIds },
+                blockedSourceIds = current.blockedSourceIds.filterNot { it in removal.videoLineIds },
+                sourceOrder = current.sourceOrder.filterNot { it in removal.videoLineIds },
+            )
+            // 撤直播源：与远程 live-delete 相同的默认源下标重算逻辑。
+            val liveSettings = run {
+                val removedLive = removal.liveUrls
+                if (removedLive.isEmpty()) settings else {
+                    val defaultUrl = settings.liveSourceUrls.getOrNull(settings.liveSourceDefaultIndex)
+                    val remaining = settings.liveSourceUrls - removedLive
+                    val nextDefaultIndex = defaultUrl
+                        ?.takeIf { it !in removedLive }
+                        ?.let { target -> remaining.indexOf(target).takeIf { idx -> idx >= 0 } }
+                        ?: -1
+                    settings.copy(liveSourceUrls = remaining, liveSourceDefaultIndex = nextDefaultIndex)
+                }
+            }
+            applySourceSettings(liveSettings)
+            applyLiveSourceConfig(liveSettings)
+            val available = availableApiLinesFor(liveSettings)
+            val allLines = allApiLinesFor(liveSettings)
+            val (finalSettings, selectionMissing) = resolveHomeSelection(liveSettings, available)
+            saveSettings(finalSettings)
+            _state.update {
+                it.copy(
+                    apiLines = available,
+                    allSourceLines = allLines,
+                    selectedApiLineId = finalSettings.homeApiLineId,
+                    appSettings = finalSettings,
+                    source = it.source.copy(
+                        latencies = it.source.latencies.filterKeys { key -> key !in removal.videoLineIds },
+                        managerMessage = "已删除订阅记录，撤下 $removedLineCount 个视频源、" +
+                            "$removedLiveCount 个直播源",
+                    ),
+                )
+            }
+            persistSourceLatencies()
+            if (selectionMissing) {
+                switchHomeApiLine(finalSettings.homeApiLineId)
+            }
+        }
     }
 
     /** 仓库展开结果：合并后的导入数据 + 给用户看的摘要。 */

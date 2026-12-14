@@ -2,6 +2,7 @@ package com.tvbox.app.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
@@ -57,5 +58,67 @@ class SubscriptionDecoderTest {
             decoder(jvmBase64)("https://x.example", "   ")
         }
         assertEquals("订阅内容为空", error.message)
+    }
+
+    // ---- 2423 Hex-AES-CBC 壳：往返 + 错误路径 ----
+
+    /** 构造与解码器格式互逆的密文：hex("$#" + key + "#$") + hex(cipher) + hex(iv13)。 */
+    private fun encryptForTest(key: String, iv13: String, plain: String): String {
+        val keyBytes = key.take(16).padEnd(16, '0').toByteArray(Charsets.UTF_8)
+        val ivBytes = iv13.take(16).padEnd(16, '0').toByteArray(Charsets.UTF_8)
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+            javax.crypto.spec.IvParameterSpec(ivBytes),
+        )
+        val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+        return hex("\$#$key#\$".toByteArray(Charsets.UTF_8)) + hex(encrypted) + hex(iv13.toByteArray(Charsets.UTF_8))
+    }
+
+    @Test
+    fun cbcShellRoundTrips() {
+        val json = """{"sites":[{"key":"A","name":"源A","type":1,"api":"https://api.example/vod"}]}"""
+        val payload = encryptForTest(key = "2423test", iv13 = "0123456789012", plain = json)
+        // 往返：解码器应还原出原始 JSON 明文。
+        assertEquals(json, decoder(jvmBase64)("https://x.example", payload))
+    }
+
+    @Test
+    fun cbcShellWithWhitespaceStillDecodes() {
+        val json = """{"sites":[{"name":"源B"}]}"""
+        val payload = encryptForTest(key = "k2", iv13 = "iv-12345678901", plain = json)
+        // 部分发布者会在 hex 中夹空白/换行：解码前统一剔除。按字节对插入换行。
+        assertEquals(json, decoder(jvmBase64)("https://x.example", payload.windowed(2, 2).joinToString("\n")))
+    }
+
+    @Test
+    fun cbcShellBadHexThrowsFixedError() {
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            decoder(jvmBase64)("https://x.example", "2423zz-not-hex-at-all!")
+        }
+        assertEquals("订阅 Hex 解码失败", error.message)
+    }
+
+    @Test
+    fun cbcShellMissingKeyMarkersThrowsFixedError() {
+        // hex 解码成功但没有完整的 $#/#$ 密钥标记 → 格式错误文案。
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            decoder(jvmBase64)("https://x.example", "242341424344")
+        }
+        assertEquals("订阅密文格式不合法", error.message)
+    }
+
+    @Test
+    fun cbcShellWrongKeyThrowsFixedError() {
+        val json = """{"sites":[{"name":"源C"}]}"""
+        val payload = encryptForTest(key = "2423test", iv13 = "0123456789012", plain = json)
+        // 把密文段破坏（截断 payload 尾部 13 字节 iv 区域的一半），PKCS5 校验必然失败。
+        val corrupted = payload.dropLast(14)
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            decoder(jvmBase64)("https://x.example", corrupted)
+        }
+        assertTrue(error.message!!.contains("解密失败"))
     }
 }
