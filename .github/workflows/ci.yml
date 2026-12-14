@@ -68,10 +68,19 @@ jobs:
           key: platformlive-aar-${{ hashFiles('platform_live_go/**', 'tools/bind-platform-live.sh') }}
 
       - name: Compile Kotlin
-        run: ./gradlew --no-daemon :app:compileDebugKotlin
+        # tee 落一份日志：失败时 Diagnose 步骤把具体编译错误转成 ::error 注解
+        # （Actions 日志需登录，annotations 无需登录即可通过 API 读取）。
+        run: |
+          mkdir -p build
+          set -o pipefail
+          ./gradlew --no-daemon :app:compileDebugKotlin 2>&1 | tee build/compile-debug.log
+
+      - name: Diagnose compile errors
+        if: failure()
+        run: python3 tools/diagnose_compile_errors.py --log build/compile-debug.log
 
       - name: Unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee build/test-debug.log
 
       # Linux 单测失败时，Windows 本地往往全绿（平台/时序相关 flaky）。
       # 这里把失败测试的类名+方法+断言摘要用 ::error:: annotation 输出，
