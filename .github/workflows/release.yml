@@ -108,6 +108,23 @@ jobs:
             echo "TVBOX_RELEASE_STORE_FILE=$GITHUB_WORKSPACE/tvbox-release.jks" >> "$GITHUB_ENV"
           fi
 
+      # 密钥前置自检：任一发布密钥缺失时立即给出明确报错，而不是在 Gradle
+      # 签名校验处秒败后无从定位。只检查非空，绝不打印密钥内容。
+      - name: Pre-build secret guard
+        run: |
+          set -euo pipefail
+          for v in TVBOX_RELEASE_STORE_FILE TVBOX_RELEASE_STORE_PASSWORD TVBOX_RELEASE_KEY_ALIAS TVBOX_RELEASE_KEY_PASSWORD; do
+            if [ -z "${!v:-}" ]; then
+              echo "::error::发布密钥环境变量 $v 为空，请检查仓库 Secrets（TVBOX_RELEASE_STORE_FILE_B64 / TVBOX_RELEASE_STORE_PASSWORD / TVBOX_RELEASE_KEY_ALIAS / TVBOX_RELEASE_KEY_PASSWORD）"
+              exit 1
+            fi
+          done
+          if [ ! -f "$TVBOX_RELEASE_STORE_FILE" ]; then
+            echo "::error::keystore 文件不存在，TVBOX_RELEASE_STORE_FILE_B64 可能为空或解码失败"
+            exit 1
+          fi
+          echo "发布密钥自检通过（4 项非空 + keystore 文件存在，内容不打印）"
+
       # platformlive.aar 不入库，作为 Go 源码的构建产物内置到 APK：
       # ① 按 Go 源码内容哈希走 actions/cache，同 ref 内重跑（re-run）可直接命中；
       # ② 未命中则由 Build 的 bindPlatformLive 现场生成（gomobile bind，需 Go+NDK）。
@@ -135,7 +152,18 @@ jobs:
           else
             echo "platformlive.aar missing, gomobile bind will generate it"
           fi
-          ./gradlew --no-daemon assembleRelease
+          # pipefail 保证 tee 不吞掉 Gradle 失败退出码；--stacktrace 便于定位秒败任务。
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee build-output.log
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-build-logs
+          path: build-output.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Stage release artifacts
         run: |
