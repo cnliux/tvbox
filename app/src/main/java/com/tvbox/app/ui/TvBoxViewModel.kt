@@ -5505,7 +5505,22 @@ class TvBoxViewModel(
                     val result = SourceConfigCodec.parseImport(decoded)
                     val imported = result.imported
                     if (imported == null) {
-                        result.error ?: "配置解析失败"
+                        // m3u/TXT 直播订阅兜底预览：JSON 解析失败时内容若能解析出频道，给出直播订阅摘要。
+                        val dryRun = dryRunLiveSource(decoded)
+                        if (dryRun.ok) {
+                            buildString {
+                                append(
+                                    "识别为 ${dryRun.format} 直播订阅：共 ${dryRun.channelCount} 个频道 / " +
+                                        "${dryRun.lineCount} 条线路 / ${dryRun.groupCount} 个分组。",
+                                )
+                                append(
+                                    if (isUrl) "导入后将追加到直播源列表。"
+                                    else "粘贴的直播源文本无法直接导入，请改用其网络地址（直播源管理支持粘贴地址）。",
+                                )
+                            }
+                        } else {
+                            result.error ?: "配置解析失败"
+                        }
                     } else {
                         val current = _state.value.appSettings
                         val diff = SubscriptionImportPlanner.diff(
@@ -5571,6 +5586,16 @@ class TvBoxViewModel(
                 val result = SourceConfigCodec.parseImport(decoded)
                 val imported = result.imported
                 if (result.error != null || imported == null) {
+                    // JSON 解析失败后兜底：内容若是可解析的 m3u/TXT 直播订阅，按直播订阅导入。
+                    val liveMessage = importLiveSubscriptionIfPresent(input = text, isUrl = isUrl, decoded = decoded)
+                    if (liveMessage != null) {
+                        _state.update {
+                            it.copy(
+                                source = it.source.copy(importing = false, importMessage = liveMessage, managerMessage = liveMessage),
+                            )
+                        }
+                        return@withContext liveMessage
+                    }
                     val message = result.error ?: "配置解析失败"
                     _state.update { it.copy(source = it.source.copy(importing = false, importMessage = message)) }
                     return@withContext message
@@ -5669,6 +5694,45 @@ class TvBoxViewModel(
 
     fun dismissSourceImportMessage() {
         _state.update { it.copy(source = it.source.copy(importMessage = null)) }
+    }
+
+    /**
+     * m3u/TXT 直播订阅兜底导入：订阅导入链路（本地设置页 / 远程网页端）此前只认 JSON
+     * （TVBox / storeHouse / sources.json），填 m3u 订阅地址会直接报「JSON 解析失败」。
+     * 这里在 JSON 解析失败后用直播源解析器兜底校验：内容确实能解析出频道且输入是
+     * URL 时，把该地址追加进直播源列表并返回导入摘要；返回 null 表示不是直播订阅，
+     * 调用方保留原 JSON 错误信息。粘贴的直播源文本无法持久化为订阅地址，仅提示改用地址。
+     */
+    private fun importLiveSubscriptionIfPresent(input: String, isUrl: Boolean, decoded: String): String? {
+        // 复用导入 dry-run：只做本地结构校验不发网络请求；能解析出频道才认定是直播订阅，
+        // 避免 HTML 错误页或损坏 JSON 被误判后掩盖原错误信息。
+        val dryRun = dryRunLiveSource(decoded)
+        if (!dryRun.ok) return null
+        if (!isUrl) {
+            return "识别为 ${dryRun.format} 直播源文本（${dryRun.channelCount} 个频道），" +
+                "请改用其网络地址导入（直播源管理支持粘贴地址）"
+        }
+        val url = input.trim()
+        val current = _state.value
+        val alreadyPresent = url in current.appSettings.liveSourceUrls
+        val settings = if (alreadyPresent) {
+            current.appSettings
+        } else {
+            current.appSettings.copy(liveSourceUrls = current.appSettings.liveSourceUrls + url)
+        }
+        _state.update { it.copy(appSettings = settings) }
+        saveSettings(settings)
+        applyLiveSourceConfig(settings)
+        if (_state.value.screen == TvScreen.Live) refreshLive()
+        return buildString {
+            append(
+                if (alreadyPresent) "该直播订阅地址已存在" else "已识别为 ${dryRun.format} 直播订阅并追加到直播源列表",
+            )
+            append("：共 ${dryRun.channelCount} 个频道 / ${dryRun.lineCount} 条线路 / ${dryRun.groupCount} 个分组")
+            val warnings = dryRun.warnings()
+            if (warnings.isNotEmpty()) append("；${warnings.joinToString("，")}")
+            append("。")
+        }
     }
 
     fun updateLiveSourceUrls(urls: List<String>, defaultGroup: String = "", defaultIndex: Int = -1) {

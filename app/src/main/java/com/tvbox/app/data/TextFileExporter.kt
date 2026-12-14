@@ -131,8 +131,12 @@ internal class SourceConfigFetcher {
                     bufferOut.write(buffer, 0, read)
                 }
                 var data = bufferOut.toByteArray()
+                // BOM 按无符号比较（Kotlin Byte 有符号，data[0].toInt() == 0xEF 恒为 false，
+                // 与 PB-8 在 decodeTextCompat 修复的同款问题）：否则 UTF-8 BOM 永远剥不掉。
                 if (data.size >= 3 &&
-                    data[0].toInt() == 0xEF && data[1].toInt() == 0xBB && data[2].toInt() == 0xBF
+                    (data[0].toInt() and 0xFF) == 0xEF &&
+                    (data[1].toInt() and 0xFF) == 0xBB &&
+                    (data[2].toInt() and 0xFF) == 0xBF
                 ) {
                     val stripped = ByteArray(data.size - 3)
                     System.arraycopy(data, 3, stripped, 0, stripped.size)
