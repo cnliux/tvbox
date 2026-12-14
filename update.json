@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.104/20104",
-  "versionCode": 20104,
-  "versionName": "1.0.104",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.104/juhe-video-v1.0.104.apk",
-  "apkSha256": "e8057a2f3bf0e7e4c6589d70eb1cfadd8030c3ddfe06b83efb96c54685fb4c51",
+   "createdBy": "1.0.106/20106",
+  "versionCode": 20106,
+  "versionName": "1.0.106",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.106/juhe-video-v1.0.106.apk",
+  "apkSha256": "a355cab527796c9321cd8c35ca53e003764bbead402b4ac8e4c2861e4a37af61",
   "apkSize": 27311793,
   "force": false,
   "changelog": [],
-  "release_highlights": ["播放卡缓冲时弹出的橙色提示条 6 秒后自动消失，不再一直挡在画面上；重试、换线路、找同名仍可通过居中的失败卡操作。", "点播缓冲更扎实：高码率片源以前缓冲区没灌满就被 64MB 上限截断，现在会按你设置的缓冲目标（8/15/25 秒）真正灌满，卡顿更少。", "设置里新增「继续观看条数」，且它与「热播每页条数」现在真正生效：改档位后首页内容立即跟随，不再是个摆设。"],
+  "release_highlights": ["首页直播 Tab 顶部的「斗鱼·一起看」常用分类直达卡片不再莫名消失；弱网下偶发的空分类响应不会再把入口永久挤掉。", "之前一旦丢失，只能重启应用找回；现在每次进入直播页都会自动自愈，最多缺一次、下次进来就恢复。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.104/juhe-video-v1.0.104.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.104/juhe-video-v1.0.104.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.106/juhe-video-v1.0.106.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.106/juhe-video-v1.0.106.apk"
   ]
 }
