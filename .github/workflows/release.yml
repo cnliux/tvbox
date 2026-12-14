@@ -110,7 +110,13 @@ jobs:
 
       # 密钥前置自检：任一发布密钥缺失时立即给出明确报错，而不是在 Gradle
       # 签名校验处秒败后无从定位。只检查非空，绝不打印密钥内容。
+      # 注意：Guard 步骤必须自己映射 secrets 环境（TVBOX_RELEASE_STORE_FILE
+      # 由上一步 keystore 解码写入 GITHUB_ENV，自动可用）。
       - name: Pre-build secret guard
+        env:
+          TVBOX_RELEASE_STORE_PASSWORD: ${{ secrets.TVBOX_RELEASE_STORE_PASSWORD }}
+          TVBOX_RELEASE_KEY_ALIAS: ${{ secrets.TVBOX_RELEASE_KEY_ALIAS }}
+          TVBOX_RELEASE_KEY_PASSWORD: ${{ secrets.TVBOX_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           for v in TVBOX_RELEASE_STORE_FILE TVBOX_RELEASE_STORE_PASSWORD TVBOX_RELEASE_KEY_ALIAS TVBOX_RELEASE_KEY_PASSWORD; do
