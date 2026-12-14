@@ -54,6 +54,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -110,6 +111,7 @@ import com.tvbox.app.crash.AnrWatchdog
 import com.tvbox.app.data.TextFileExporter
 import com.tvbox.app.domain.AnrConservativePolicy
 import com.tvbox.app.domain.ApiLine
+import com.tvbox.app.domain.ApiLineFilter
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DeviceMode
@@ -118,6 +120,8 @@ import com.tvbox.app.domain.ParentalLock
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.dangerousActionConfirmation
 import com.tvbox.app.domain.effectiveKidsLockPinHash
+import com.tvbox.app.domain.filterApiLineGroups
+import com.tvbox.app.domain.groupApiLinesBySubscription
 import com.tvbox.app.ui.components.AppHeader
 import com.tvbox.app.ui.components.CategoryPill
 import com.tvbox.app.ui.components.DoubanHotPosterCard
@@ -1125,23 +1129,28 @@ private fun HomeSourceDropdownTitle(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
+    // 来源筛选：默认全部合并；可只看内置/自定义或某个订阅带来的源。
+    var filter by remember { mutableStateOf<ApiLineFilter>(ApiLineFilter.All) }
     val currentLine = state.selectedApiLine
-    val lines = state.apiLines
+    val groups = remember(state.apiLines, state.appSettings.subscriptionSources) {
+        groupApiLinesBySubscription(state.apiLines, state.appSettings.subscriptionSources)
+    }
+    val visibleGroups = remember(groups, filter) { filterApiLineGroups(groups, filter) }
     val shape = RoundedCornerShape(12.dp)
     Box {
         Surface(
             modifier = Modifier
                 .clip(shape)
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .clickable(enabled = lines.isNotEmpty(), role = Role.Button) { expanded = true }
+                .clickable(enabled = state.apiLines.isNotEmpty(), role = Role.Button) { expanded = true }
                 .semantics(mergeDescendants = true) {
-                    contentDescription = if (lines.isNotEmpty()) {
+                    contentDescription = if (state.apiLines.isNotEmpty()) {
                         "视频源：${currentLine?.name ?: "未选择"}"
                     } else {
                         "暂无可用视频源"
                     }
                 }
-                .focusable(enabled = lines.isNotEmpty()),
+                .focusable(enabled = state.apiLines.isNotEmpty()),
             shape = shape,
             color = if (focused) TvColors.Accent.copy(alpha = 0.16f) else Color.Transparent,
             contentColor = if (focused) TvColors.Accent else TvColors.TextSecondary,
@@ -1166,36 +1175,94 @@ private fun HomeSourceDropdownTitle(
             }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            if (lines.isEmpty()) {
+            if (state.apiLines.isEmpty()) {
                 DropdownMenuItem(
                     text = { Text("暂无可切换的视频源") },
                     onClick = { expanded = false },
                 )
             } else {
-                lines.forEach { line ->
-                    val selected = line.id == currentLine?.id
+                // 来源筛选行：全部（默认）/ 内置与自定义 / 各订阅。
+                if (groups.any { it.isSubscription }) {
                     DropdownMenuItem(
-                        text = { Text(if (selected) "已选 · ${line.name}" else line.name) },
-                        onClick = {
-                            expanded = false
-                            actions.updateHomeApiLine(line.id)
-                        },
+                        text = { Text(if (filter == ApiLineFilter.All) "✓ 全部源（默认）" else "全部源（默认）") },
+                        onClick = { filter = ApiLineFilter.All },
                     )
+                    DropdownMenuItem(
+                        text = { Text(if (filter == ApiLineFilter.Builtin) "✓ 内置与自定义" else "内置与自定义") },
+                        onClick = { filter = ApiLineFilter.Builtin },
+                    )
+                    groups.filter { it.isSubscription }.forEach { group ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    when {
+                                        filter == filterOfSubscription(group.subscriptionId) -> "✓ ${group.label}"
+                                        else -> group.label
+                                    },
+                                )
+                            },
+                            onClick = { filter = filterOfSubscription(group.subscriptionId) },
+                        )
+                    }
+                    HorizontalDivider()
+                }
+                if (visibleGroups.isEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("该来源暂无视频源") },
+                        onClick = { expanded = false },
+                    )
+                }
+                visibleGroups.forEach { group ->
+                    // 组标题行：不可点，仅标识来源；当前筛选下只有一个组时省略标题。
+                    if (visibleGroups.size > 1 || filter == ApiLineFilter.All) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "── ${group.label}（${group.lines.size}）──",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TvColors.TextSecondary,
+                                )
+                            },
+                            onClick = {},
+                            enabled = false,
+                        )
+                    }
+                    group.lines.forEach { line ->
+                        val selected = line.id == currentLine?.id
+                        DropdownMenuItem(
+                            text = { Text(if (selected) "已选 · ${line.name}" else line.name) },
+                            onClick = {
+                                expanded = false
+                                actions.updateHomeApiLine(line.id)
+                            },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/** 订阅筛选取值；subscriptionId 由分组函数保证非空。 */
+private fun filterOfSubscription(subscriptionId: String?): ApiLineFilter =
+    subscriptionId?.let { ApiLineFilter.Subscription(it) } ?: ApiLineFilter.All
+
 @Composable
 private fun HomeApiLineSetting(
     apiLines: List<ApiLine>,
     selectedApiLine: ApiLine?,
     customLineCount: Int,
+    subscriptionSources: List<com.tvbox.app.domain.SubscriptionSource>,
     onSelect: (String) -> Unit,
     onOpenConfig: (() -> Unit)?,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    // 来源筛选：默认全部合并；可只看内置/自定义或某个订阅带来的源。
+    var filter by remember { mutableStateOf<ApiLineFilter>(ApiLineFilter.All) }
+    val groups = remember(apiLines, subscriptionSources) {
+        groupApiLinesBySubscription(apiLines, subscriptionSources)
+    }
+    val visibleGroups = remember(groups, filter) { filterApiLineGroups(groups, filter) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1231,17 +1298,63 @@ private fun HomeApiLineSetting(
                     expanded = expanded,
                     onDismissRequest = { expanded = false },
                 ) {
-                    apiLines.forEach { line ->
-                        val selected = line.id == selectedApiLine?.id
+                    // 来源筛选行：全部（默认）/ 内置与自定义 / 各订阅。
+                    if (groups.any { it.isSubscription }) {
                         DropdownMenuItem(
-                            text = {
-                                Text(if (selected) "已选 · ${line.name}" else line.name)
-                            },
-                            onClick = {
-                                expanded = false
-                                onSelect(line.id)
-                            },
+                            text = { Text(if (filter == ApiLineFilter.All) "✓ 全部源（默认）" else "全部源（默认）") },
+                            onClick = { filter = ApiLineFilter.All },
                         )
+                        DropdownMenuItem(
+                            text = { Text(if (filter == ApiLineFilter.Builtin) "✓ 内置与自定义" else "内置与自定义") },
+                            onClick = { filter = ApiLineFilter.Builtin },
+                        )
+                        groups.filter { it.isSubscription }.forEach { group ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        when {
+                                            filter == filterOfSubscription(group.subscriptionId) -> "✓ ${group.label}"
+                                            else -> group.label
+                                        },
+                                    )
+                                },
+                                onClick = { filter = filterOfSubscription(group.subscriptionId) },
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                    if (visibleGroups.isEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("该来源暂无视频源") },
+                            onClick = { expanded = false },
+                        )
+                    }
+                    visibleGroups.forEach { group ->
+                        if (visibleGroups.size > 1 || filter == ApiLineFilter.All) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "── ${group.label}（${group.lines.size}）──",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TvColors.TextSecondary,
+                                    )
+                                },
+                                onClick = {},
+                                enabled = false,
+                            )
+                        }
+                        group.lines.forEach { line ->
+                            val selected = line.id == selectedApiLine?.id
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (selected) "已选 · ${line.name}" else line.name)
+                                },
+                                onClick = {
+                                    expanded = false
+                                    onSelect(line.id)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -2507,6 +2620,7 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                         apiLines = state.apiLines,
                         selectedApiLine = state.selectedApiLine,
                         customLineCount = state.appSettings.customVideoApiLines.size,
+                        subscriptionSources = state.appSettings.subscriptionSources,
                         onSelect = actions::updateHomeApiLine,
                         onOpenConfig = if (isMobile) null else actions::openRemoteManageDialog,
                     )
