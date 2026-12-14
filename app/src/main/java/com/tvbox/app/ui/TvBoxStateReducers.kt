@@ -36,17 +36,24 @@ internal fun TvBoxUiState.applyEpgResult(
     fetchedAtMs: Long,
     /** 实际拉取成功的地址；源自带/用户配置失效回退到内置默认时与 [requestedUrl] 不同。 */
     usedUrl: String = requestedUrl,
+    /** 全部候选失败时的原因摘要；仅在 [programs] 为空时写入，成功时置 null 清除旧错误。 */
+    failureHint: String? = null,
 ): TvBoxUiState {
     val currentUrl = resolveEffectiveEpgUrl(appSettings.epgUrl, live.epgBundledUrl)
     // requestedUrl 仍是发起时的地址：拉取期间地址被改掉时照旧丢弃过期响应。
     if (currentUrl != requestedUrl) return this
-    if (programs.isEmpty() && live.epgByChannel.isNotEmpty()) return this
+    val failure = failureHint?.takeIf { programs.isEmpty() }
+    if (programs.isEmpty() && live.epgByChannel.isNotEmpty()) {
+        // S3-19：旧缓存仍在时保留数据与「~」角标语义，但记录本次重拉失败原因供 UI 提示。
+        return copy(live = live.copy(epgLastError = failure))
+    }
     return copy(
         live = live.copy(
             epgByChannel = programs,
             epgLoaded = true,
             epgFetchedAtMs = if (programs.isEmpty()) 0L else fetchedAtMs,
             epgUsedUrl = if (programs.isEmpty()) "" else usedUrl,
+            epgLastError = failure,
         ),
     )
 }

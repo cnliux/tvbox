@@ -56,7 +56,7 @@ internal suspend fun resolvePlaybackTarget(
  *
  * 仅在播放当前集且地址是 tvbox-sniff 包装时按需触发（低内存盒子上不并发开多个 WebView）。
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "NewApi")
 internal object PlaybackSniffer {
 
     private const val TAG = "PlaybackSniffer"

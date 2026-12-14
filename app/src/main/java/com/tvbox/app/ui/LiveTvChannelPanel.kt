@@ -352,6 +352,9 @@ internal fun LiveChannelOverlayPanel(
                 programs = epgPrograms,
                 nowMs = nowMs,
                 stale = epgStale,
+                epgLoaded = state.liveEpgLoaded,
+                // 仅当整份节目单为空时才把失败原因带到右栏：节目单成功但该频道没命中仍显示「暂无节目单」。
+                epgError = state.liveEpgLastError.takeIf { state.liveEpgByChannel.isEmpty() },
             )
         }
     }
@@ -422,6 +425,10 @@ private fun LiveEpgSidePanel(
     programs: List<EpgProgram>,
     nowMs: Long,
     stale: Boolean,
+    /** 节目单是否已完成一次拉取；配合 [epgError] 区分「无节目单」与「加载失败」。 */
+    epgLoaded: Boolean = false,
+    /** 最近一次拉取失败的原因摘要；非空且无数据时替代「暂无节目单」展示失败原因。 */
+    epgError: String? = null,
 ) {
     Column(
         modifier = Modifier
@@ -461,7 +468,11 @@ private fun LiveEpgSidePanel(
                 Text("🕒", style = MaterialTheme.typography.headlineSmall, color = Color.White.copy(alpha = 0.25f))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (channel == null) "请选择频道查看节目单" else "该频道暂无节目单",
+                    when {
+                        channel == null -> "请选择频道查看节目单"
+                        epgError != null && epgLoaded -> "节目单加载失败：$epgError"
+                        else -> "该频道暂无节目单"
+                    },
                     color = Color.White.copy(alpha = 0.6f),
                     style = MaterialTheme.typography.labelSmall,
                 )

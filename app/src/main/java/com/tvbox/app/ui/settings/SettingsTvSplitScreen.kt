@@ -893,12 +893,18 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         SettingsGroupDivider()
         // EPG 地址：用户显式配置优先，未配置时用内置默认节目单，内置不可用时再尝试订阅自带（M3U url-tvg）。
         // 复用 TvSourcesDetail 的 TextValueEditor 文本编辑模式，沿用 TvSettingsRow 焦点结构，不新增自定义焦点逻辑。
+        // 副标题追加最近一次加载结果：成功展示实际生效地址，失败展示失败原因，不再让用户无从判断。
+        val epgStatusText = when {
+            state.live.epgUsedUrl.isNotEmpty() -> "节目单已加载，实际地址 ${state.live.epgUsedUrl}"
+            state.live.epgLoaded && state.live.epgLastError != null -> "节目单加载失败：${state.live.epgLastError}"
+            else -> null
+        }
         TvSettingsRow(
             icon = Icons.Default.PlayArrow,
             title = "EPG 地址",
             subtitle = state.appSettings.epgUrl.ifBlank {
                 "未配置 · 使用内置节目单，内置不可用时再尝试订阅自带（兼容 DIYP/百川/TVBox）；可在此填写自定义地址"
-            },
+            } + epgStatusText?.let { "；$it" }.orEmpty(),
             trailing = {
                 TextValueEditor(
                     value = state.appSettings.epgUrl,

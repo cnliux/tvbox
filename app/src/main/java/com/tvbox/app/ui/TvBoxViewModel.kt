@@ -400,6 +400,8 @@ data class TvBoxUiState(
     val liveReconnectNonce: Int get() = live.reconnectNonce
     val liveFavoriteKeys: Set<String> get() = live.favoriteKeys
     val liveEpgByChannel: Map<String, List<EpgProgram>> get() = live.epgByChannel
+    val liveEpgLoaded: Boolean get() = live.epgLoaded
+    val liveEpgLastError: String? get() = live.epgLastError
     val liveLineLatencies: Map<String, Long?> get() = live.lineLatencies
     val liveLineTesting: Boolean get() = live.lineTesting
 
@@ -4291,7 +4293,7 @@ class TvBoxViewModel(
             it.copy(
                 appSettings = settings,
                 // S3-19：EPG 地址变了，旧缓存的时间戳一并失效。
-                live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = ""),
+                live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = "", epgLastError = null),
             )
         }
         saveSettings(settings)
@@ -5799,7 +5801,7 @@ class TvBoxViewModel(
                 if (adoptImportedEpg) {
                     _state.update {
                         it.copy(
-                            live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = ""),
+                            live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = "", epgLastError = null),
                         )
                     }
                     loadLiveEpg(force = true)
@@ -6888,6 +6890,7 @@ class TvBoxViewModel(
                     // S3-19：换源即旧 EPG 时间戳失效。
                     epgFetchedAtMs = 0L,
                     epgUsedUrl = "",
+                    epgLastError = null,
                 ),
             )
         }
@@ -6961,6 +6964,7 @@ class TvBoxViewModel(
                                 epgLoaded = true,
                                 epgFetchedAtMs = snapshot.fetchedAtMs,
                                 epgUsedUrl = snapshot.usedUrl,
+                                epgLastError = null,
                             ),
                         )
                     }
@@ -6975,15 +6979,18 @@ class TvBoxViewModel(
             val epgSettings = stateSnapshot.appSettings
             val ua = com.tvbox.app.domain.UaScope.resolve("epg", epgSettings)
             // 源自带 x-tvg-url 可能已失效（如 302 到被污染的域名），逐个候选尝试，
-            // 首个解析出节目的地址即为实际使用地址；全部失败才保持「暂无节目单」。
+            // 首个解析出节目的地址即为实际使用地址；全部失败才保持「暂无节目单」，
+            // 并把最后一路的具体错误写进状态供 UI 展示（此前全程静默，用户无从判断失败位置）。
             var programs = emptyMap<String, List<EpgProgram>>()
             var usedUrl = url
+            var lastFailureDetail: String? = null
             for (candidate in candidates) {
                 programs = try {
                     epgRepository.fetch(candidate, ua, epgSettings.epgTimezone)
                 } catch (error: CancellationException) {
                     throw error
-                } catch (_: Throwable) {
+                } catch (error: Throwable) {
+                    lastFailureDetail = "${epgCandidateLabel(candidate)}：${error.message ?: error::class.java.simpleName}"
                     emptyMap()
                 }
                 if (programs.isNotEmpty()) {
@@ -6991,13 +6998,30 @@ class TvBoxViewModel(
                     break
                 }
             }
+            val failureHint = if (programs.isEmpty()) {
+                val detail = lastFailureDetail ?: "所有候选地址均未解析出节目单"
+                if (candidates.size > 1) {
+                    "已尝试 ${candidates.size} 个地址均失败，最后错误 $detail"
+                } else {
+                    detail
+                }
+            } else {
+                null
+            }
             val bounded = trimEpgToBudget(programs, epgHours, now)
             // ANR 修复：在后台协程里预建 EPG 查找索引（findEpgPrograms 旧实现对全表键做
             // 正则规范化且发生在 Compose 组帧主线程，低端设备直接输入超时 ANR）。
             // 此处先建好缓存，后续主线程查找全是 HashMap 命中。
             epgLookupIndex(bounded)
-            _state.update { state -> state.applyEpgResult(url, bounded, now, usedUrl = usedUrl) }
+            _state.update { state -> state.applyEpgResult(url, bounded, now, usedUrl = usedUrl, failureHint = failureHint) }
         }
+    }
+
+    /** EPG 失败提示用候选地址标签：只取主机名，超长兜底截断，避免整条 URL 撑爆提示行。 */
+    private fun epgCandidateLabel(candidate: String): String {
+        val host = runCatching { java.net.URI(candidate).host }.getOrNull()
+        val label = host ?: candidate
+        return if (label.length > 60) label.take(60) + "…" else label
     }
 
     private fun loadPlatformLiveCategories(site: PlatformLiveSite) {

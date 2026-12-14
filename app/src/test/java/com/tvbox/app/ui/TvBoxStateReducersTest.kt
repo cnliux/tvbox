@@ -88,6 +88,70 @@ class TvBoxStateReducersTest {
         assertEquals(1_000L, result.live.epgFetchedAtMs)
     }
 
+    /** 失败原因透传：全部候选失败时把原因摘要写入状态，供 UI 展示失败位置。 */
+    @Test
+    fun failedEpgFetchRecordsFailureHint() {
+        val state = TvBoxUiState(appSettings = AppSettings(epgUrl = "https://epg.example/list.xml"))
+        val result = state.applyEpgResult(
+            "https://epg.example/list.xml",
+            emptyMap(),
+            9_999L,
+            failureHint = "已尝试 2 个地址均失败，最后错误 epg.example：timeout",
+        )
+        assertNull(result.live.epgUsedUrl)
+        assertEquals(
+            "已尝试 2 个地址均失败，最后错误 epg.example：timeout",
+            result.live.epgLastError,
+        )
+    }
+
+    /** 旧缓存仍在时重拉失败：数据与角标语义保留，但失败原因仍要记录。 */
+    @Test
+    fun failedEpgRefetchKeepsCacheAndRecordsHint() {
+        val oldCache = mapOf("cctv1" to listOf(EpgProgram("旧节目", 0L, 60_000L)))
+        val state = TvBoxUiState(
+            appSettings = AppSettings(epgUrl = "https://epg.example/list.xml"),
+            live = LiveUiState(epgByChannel = oldCache, epgLoaded = true, epgFetchedAtMs = 1_000L),
+        )
+        val result = state.applyEpgResult(
+            "https://epg.example/list.xml",
+            emptyMap(),
+            9_999L,
+            failureHint = "epg.example：connect refused",
+        )
+        assertEquals(oldCache, result.live.epgByChannel)
+        assertEquals(1_000L, result.live.epgFetchedAtMs)
+        assertEquals("epg.example：connect refused", result.live.epgLastError)
+    }
+
+    /** 成功拉取清除上一次的失败原因：UI 不得残留过期错误提示。 */
+    @Test
+    fun successfulEpgFetchClearsLastError() {
+        val programs = mapOf("cctv1" to listOf(EpgProgram("节目", 0L, 60_000L)))
+        val state = TvBoxUiState(
+            appSettings = AppSettings(epgUrl = "https://epg.example/list.xml"),
+            live = LiveUiState(epgLastError = "上一次失败原因"),
+        )
+        val result = state.applyEpgResult("https://epg.example/list.xml", programs, 9_999L)
+        assertEquals(programs, result.live.epgByChannel)
+        assertNull(result.live.epgLastError)
+    }
+
+    /** 失败提示与成功数据互斥：programs 非空时即使传了 failureHint 也不得写入错误。 */
+    @Test
+    fun failureHintIgnoredWhenProgramsPresent() {
+        val programs = mapOf("cctv1" to listOf(EpgProgram("节目", 0L, 60_000L)))
+        val state = TvBoxUiState(appSettings = AppSettings(epgUrl = "https://epg.example/list.xml"))
+        val result = state.applyEpgResult(
+            "https://epg.example/list.xml",
+            programs,
+            9_999L,
+            failureHint = "不应生效的原因",
+        )
+        assertNull(result.live.epgLastError)
+        assertEquals(programs, result.live.epgByChannel)
+    }
+
     /** 回归：取消必须被识别为“非失败”，不能生成错误提示。 */
     @Test
     fun cancellationIsNotTreatedAsFailure() {

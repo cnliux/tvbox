@@ -1483,7 +1483,15 @@ private fun MobileLivePlayerScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("暂无节目单", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
+                // 整份节目单拉取失败时给出原因（含最后尝试的地址），而非只说「暂无」。
+                val epgLoadError = state.live.epgLastError.takeIf {
+                    state.live.epgLoaded && state.live.epgByChannel.isEmpty()
+                }
+                Text(
+                    if (epgLoadError != null) "节目单加载失败：$epgLoadError" else "暂无节目单",
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
         } else {
             LazyColumn(

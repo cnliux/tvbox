@@ -50,6 +50,11 @@ data class LiveUiState(
      * 与解析链首个地址不同。空串表示尚无成功拉取（展示时回落到解析链地址）。
      */
     val epgUsedUrl: String = "",
+    /**
+     * 最近一次节目单拉取失败的原因摘要（含最后尝试的地址）；
+     * null 表示上次拉取成功或尚未发起。仅作 UI 提示，不影响 FRESH/STALE/LOADING 判定。
+     */
+    val epgLastError: String? = null,
     /** 当前频道各线路的首包延迟（url → 毫秒）；null 值表示测速超时/不可达。 */
     val lineLatencies: Map<String, Long?> = emptyMap(),
     /** 线路测速是否进行中，供线路浮层展示"测速中"。 */

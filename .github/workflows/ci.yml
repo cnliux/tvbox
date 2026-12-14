@@ -110,6 +110,10 @@ jobs:
       - name: Android lint
         run: ./gradlew --no-daemon :app:lintDebug
 
+      - name: Diagnose lint errors
+        if: failure()
+        run: python3 tools/diagnose_lint_errors.py --xml app/build/reports/lint-results-debug.xml
+
       - name: Upload reports on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

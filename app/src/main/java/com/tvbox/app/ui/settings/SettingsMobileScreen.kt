@@ -1249,9 +1249,16 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         )
         TextSettingRow("EPG 时区", "留空使用系统时区", state.appSettings.epgTimezone) { actions.updateAppSettings { s -> s.copy(epgTimezone = it) } }
         // EPG 地址：用户显式配置优先，未配置时用内置默认节目单，内置不可用时再尝试订阅自带（M3U url-tvg）。
+        // 副标题追加最近一次加载结果：成功展示实际生效地址，失败展示失败原因。
+        val epgStatusText = when {
+            state.live.epgUsedUrl.isNotEmpty() -> "节目单已加载，实际地址 ${state.live.epgUsedUrl}"
+            state.live.epgLoaded && state.live.epgLastError != null -> "节目单加载失败：${state.live.epgLastError}"
+            else -> null
+        }
         TextSettingRow(
             "EPG 地址",
-            "优先使用此地址；留空则使用内置节目单，内置不可用时再尝试订阅自带（兼容 DIYP/百川/TVBox）",
+            "优先使用此地址；留空则使用内置节目单，内置不可用时再尝试订阅自带（兼容 DIYP/百川/TVBox）" +
+                (epgStatusText?.let { "；$it" } ?: ""),
             state.appSettings.epgUrl,
         ) { actions.updateEpgUrl(it) }
         ChoiceSettingRow(
@@ -1294,6 +1301,8 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             trailing = {
                 val current = state.appSettings.platformThirdPartyProxyTemplates
                 val draft = remember(current) { mutableStateOf(current) }
+                // 保存反馈：保存后按钮行下方短暂显示「模板已保存」。
+                var tplSaved by remember { mutableStateOf(false) }
                 TextField(
                     value = draft.value,
                     onValueChange = { draft.value = it },
@@ -1305,6 +1314,7 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (draft.value != current) {
                         TextButton(onClick = { draft.value = current }) { Text("还原") }
@@ -1312,7 +1322,18 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
                     }
                     Button(onClick = {
                         actions.updateAppSettings { it.copy(platformThirdPartyProxyTemplates = draft.value) }
+                        tplSaved = true
                     }) { Text("保存") }
+                    if (tplSaved) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("模板已保存", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                LaunchedEffect(tplSaved) {
+                    if (tplSaved) {
+                        kotlinx.coroutines.delay(2_000L)
+                        tplSaved = false
+                    }
                 }
                 if (current.isBlank()) {
                     Text(
@@ -1855,7 +1876,9 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                 error?.let {
                     Text(it, color = TvColors.Danger, style = MaterialTheme.typography.labelSmall)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 保存反馈：此前保存 PIN 无任何可见结果，成功后短暂显示提示。
+                var pinSaved by remember { mutableStateOf(false) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
@@ -1867,6 +1890,7 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                             actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "") }
                             draft = ""
                             error = null
+                            pinSaved = true
                         }
                     },
                     ) { Text("保存 PIN", color = TvColors.Accent) }
@@ -1877,8 +1901,18 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                         actions.updateAppSettings { s -> s.copy(kidsLockPinHash = "", parentalLockPin = "") }
                         draft = ""
                         error = null
+                        pinSaved = false
                     },
                     ) { Text("关闭锁", color = TvColors.TextSecondary) }
+                }
+                if (pinSaved) {
+                    Text("PIN 已保存", color = TvColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
+                }
+                LaunchedEffect(pinSaved) {
+                    if (pinSaved) {
+                        kotlinx.coroutines.delay(2_000L)
+                        pinSaved = false
+                    }
                 }
             }
         },

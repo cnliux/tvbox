@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.QuantitySetting
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
+import kotlinx.coroutines.delay
 
 /**
  * 设置页公共小件（原手机/TV 两份 private 实现的去重收敛）。
@@ -245,6 +247,9 @@ fun TextValueEditor(
     },
 ) {
     var draft by remember(value) { mutableStateOf(value) }
+    // 保存反馈：点保存后行内短暂显示「已保存」，此前保存动作无任何可见结果。
+    // 计数器方案：连续快速点击两次也能重新触发 2 秒倒计时（布尔值重复 true 不生效）。
+    var savedTick by remember { mutableStateOf(0) }
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextField(
             value = draft,
@@ -253,6 +258,23 @@ fun TextValueEditor(
             modifier = fieldModifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        saveButton { onSave(draft) }
+        saveButton {
+            onSave(draft)
+            savedTick++
+        }
+        if (savedTick > 0) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "已保存",
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+    LaunchedEffect(savedTick) {
+        if (savedTick > 0) {
+            delay(2_000L)
+            savedTick = 0
+        }
     }
 }
