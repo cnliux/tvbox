@@ -117,7 +117,7 @@ internal fun buildManagedExoPlayer(
     return configure(
         ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(buildBufferLoadControl(bufferTargetMs))
-            // 默认数据源工厂支持 MediaItem.requestMetadata.httpRequestHeaders（spider 站点的
+            // 默认数据源工厂支持 MediaItem.requestMetadata.extras 携带的请求头（spider 站点的
             // UA/Referer/Cookie 经 PlaybackPlayUrl 包装传入）。直播三屏各自 setMediaSourceFactory
             // 覆盖（逐线路下发 header），不受此默认工厂影响。
             .setMediaSourceFactory(headerAwareMediaSourceFactory(context)),
@@ -136,9 +136,9 @@ internal const val DEFAULT_BUFFER_TARGET_MS = 15_000L
 
 /**
  * Header 感知的默认 MediaSourceFactory（参考 FongMi MediaSourceFactory.createMediaSource）。
- * MediaItem.requestMetadata.httpRequestHeaders 逐项提取：User-Agent 是受限请求头必须走
- * setUserAgent 单独下发，其余走 setDefaultRequestProperties——工厂级默认头对 HLS 分段请求
- * 同样生效（走 DataSpec.httpRequestHeaders 只有 manifest 能带上，分段会丢）。
+ * MediaItem.requestMetadata.extras 逐项提取（FongMi ExoUtil.extractHeaders 同法）：
+ * User-Agent 是受限请求头必须走 setUserAgent 单独下发，其余走 setDefaultRequestProperties——
+ * 工厂级默认头对 HLS 分段请求同样生效（走 DataSpec.httpRequestHeaders 只有 manifest 能带上，分段会丢）。
  */
 @OptIn(UnstableApi::class)
 internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factory {
@@ -147,7 +147,13 @@ internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factor
     val delegate = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
     return object : MediaSource.Factory {
         override fun createMediaSource(mediaItem: MediaItem): MediaSource {
-            val headers = mediaItem.requestMetadata.httpRequestHeaders
+            // header 从 requestMetadata.extras 取（FongMi ExoUtil.extractHeaders 同法：
+            // RequestMetadata 没有 httpRequestHeaders 字段，extras 里 key→value 即请求头）。
+            val headers = mediaItem.requestMetadata.extras?.let { extras ->
+                extras.keySet().mapNotNull { key ->
+                    extras.getString(key)?.let { value -> key to value }
+                }.toMap()
+            }.orEmpty()
             if (headers.isNotEmpty()) {
                 val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
                 if (!userAgent.isNullOrBlank()) httpFactory.setUserAgent(userAgent)

@@ -399,8 +399,13 @@ fun PlayerScreen(
         if (target != null) {
             builder.setUri(target.url)
             if (target.headers.isNotEmpty()) {
+                // FongMi 口径：header 放 requestMetadata.extras Bundle（RequestMetadata.Builder
+                // 没有 setHttpRequestHeaders），由 headerAwareMediaSourceFactory 在 createMediaSource
+                // 时取出并落到 DataSource 工厂默认头（HLS 分段也能带上）。
+                val extras = android.os.Bundle()
+                target.headers.forEach { (key, value) -> extras.putString(key, value) }
                 builder.setRequestMetadata(
-                    MediaItem.RequestMetadata.Builder().setHttpRequestHeaders(target.headers).build(),
+                    MediaItem.RequestMetadata.Builder().setExtras(extras).build(),
                 )
             }
         } else {

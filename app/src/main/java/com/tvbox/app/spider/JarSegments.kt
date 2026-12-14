@@ -19,6 +19,11 @@ internal object JarSegments {
     private const val TYPE_MD5 = "md5"
     private const val TYPE_SHA256 = "sha256"
 
+    /**
+     * @JvmName 显式指定 JVM 名称：internal 函数默认会被 Kotlin 按模块名重整字节码名，
+     * Java 侧（JarLoader.java）将无法按 `parse` 调用。
+     */
+    @JvmName("parse")
     fun parse(raw: String): List<JarSegment> {
         val text = raw.trim()
         if (text.isEmpty()) return emptyList()
