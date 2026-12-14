@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.103/20103",
-  "versionCode": 20103,
-  "versionName": "1.0.103",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.103/juhe-video-v1.0.103.apk",
-  "apkSha256": "3e708689170e6f06023b9ad51b1485d23c6f322a818e97aa2fd835a688c82a96",
+   "createdBy": "1.0.104/20104",
+  "versionCode": 20104,
+  "versionName": "1.0.104",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.104/juhe-video-v1.0.104.apk",
+  "apkSha256": "e8057a2f3bf0e7e4c6589d70eb1cfadd8030c3ddfe06b83efb96c54685fb4c51",
   "apkSize": 27311793,
   "force": false,
   "changelog": [],
-  "release_highlights": ["手机顶栏的收藏 ★ 图标移除了，收藏改从底部「历史」进入，不用再找两个入口。", "历史页顶部新增「全部 / ★收藏 / 观看历史」筛选，收藏和观看记录集中在一页管理。", "看过且收藏的影片带金色 ★ 标识，只收藏没看过的排在「我的收藏」分组里，一眼区分。"],
+  "release_highlights": ["播放卡缓冲时弹出的橙色提示条 6 秒后自动消失，不再一直挡在画面上；重试、换线路、找同名仍可通过居中的失败卡操作。", "点播缓冲更扎实：高码率片源以前缓冲区没灌满就被 64MB 上限截断，现在会按你设置的缓冲目标（8/15/25 秒）真正灌满，卡顿更少。", "设置里新增「继续观看条数」，且它与「热播每页条数」现在真正生效：改档位后首页内容立即跟随，不再是个摆设。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.103/juhe-video-v1.0.103.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.103/juhe-video-v1.0.103.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.104/juhe-video-v1.0.104.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.104/juhe-video-v1.0.104.apk"
   ]
 }
