@@ -111,8 +111,9 @@ class EpgReminderPolicyTest {
 
     @Test
     fun `dueList 返回全部到期项且最早开播优先，fired 不再触发`() {
-        val late = reminder(startMs = base + 3_600_000L, title = "晚")
-        val early = reminder(startMs = base, title = "早")
+        // 两条同时到期：晚开播的节目配更大的提前量，使二者 triggerAtMs 相同（base-5min）。
+        val early = reminder(startMs = base, leadMinutes = 5, title = "早")
+        val late = reminder(startMs = base + 300_000L, leadMinutes = 10, title = "晚")
         // 启动补触发场景：两条同时落在宽限窗口内，一轮全部返回，按最早开播排序。
         val dueList = EpgReminderPolicy.dueList(listOf(late, early), base - 5 * 60_000L)
         assertEquals(listOf(early.id, late.id), dueList.map { it.id })
