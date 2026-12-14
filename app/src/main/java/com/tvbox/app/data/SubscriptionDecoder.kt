@@ -50,7 +50,36 @@ object SubscriptionDecoder {
         if (text.contains("**")) text = base64Shell(text, base64Decoder)
         if (text.startsWith("2423")) text = cbcShell(text.filterNot { it.isWhitespace() })
         if (text.isBlank()) throw IllegalArgumentException(EMPTY_ERROR)
-        return fix(url, text)
+        return fix(url, extractJsonPayload(text))
+    }
+
+    /**
+     * 提取 JSON 包络：线上常见配置在明文/解密结果的前后带有 `//` 免责声明注释行
+     * （如 XC.json 的「//本人无公众号…[所有内容仅供学习使用…]」），不剥离会让
+     * JSON 解析直接失败。策略：
+     * 1. 已是 JSON 开头则原样返回；
+     * 2. 逐行剥离 `//` 注释行（注释里可能含 `[` `{` 字符，必须先按行剥再定位）；
+     * 3. 仍非 JSON 开头时按首个 `{`/`[` 与最后一个 `}`/`]` 截取兜底；
+     * 4. 完全找不到 JSON 边界则原样返回，让上层报配置格式错误。
+     */
+    private fun extractJsonPayload(text: String): String {
+        if (text.startsWith("{") || text.startsWith("[")) return text
+        val stripped = text.lineSequence()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+            .trim()
+        if (stripped.startsWith("{") || stripped.startsWith("[")) return stripped
+        val objectStart = stripped.indexOf('{')
+        val arrayStart = stripped.indexOf('[')
+        val start = when {
+            objectStart < 0 && arrayStart < 0 -> return stripped
+            objectStart < 0 -> arrayStart
+            arrayStart < 0 -> objectStart
+            else -> minOf(objectStart, arrayStart)
+        }
+        val end = maxOf(stripped.lastIndexOf('}'), stripped.lastIndexOf(']'))
+        if (end <= start) return stripped
+        return stripped.substring(start, end + 1)
     }
 
     /** android.util.Base64 的适配实现；与既有 [base64Shell] 的 Base64.DEFAULT 解码一致。 */

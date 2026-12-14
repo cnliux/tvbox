@@ -121,4 +121,41 @@ class SubscriptionDecoderTest {
         }
         assertTrue(error.message!!.contains("解密失败"))
     }
+
+    // ---- JSON 包络剥离：线上常见配置在明文前后带 // 免责声明注释行 ----
+
+    /** 明文 JSON 前置 // 注释行（含 `[` 字符，考验按行剥离而非按字符定位）。 */
+    @Test
+    fun leadingCommentLinesAreStrippedFromPlainText() {
+        val json = """{"sites":[{"name":"源D"}]}"""
+        val raw = "//本人无公众号、无盈利\n//[所有内容仅供学习使用]\n\n$json"
+        assertEquals(json, decoder(jvmBase64)("https://x.example", raw))
+    }
+
+    /** 2423 解密结果前置 // 注释行：XC.json 实测形态（解密成功但 JSON 不在开头导致导入失败）。 */
+    @Test
+    fun leadingCommentLinesAreStrippedAfterCbcDecrypt() {
+        val json = """{"sites":[{"key":"A","name":"源E","type":3,"api":"csp_A"}]}"""
+        val payload = encryptForTest(
+            key = "2423test",
+            iv13 = "1797162978263",
+            plain = "//免责声明：本接口免费\n\n$json",
+        )
+        assertEquals(json, decoder(jvmBase64)("https://x.example", payload))
+    }
+
+    /** 非 // 开头的前置文字：按首个 { 定位兜底截取。 */
+    @Test
+    fun leadingProseIsExtractedByBraceFallback() {
+        val json = """{"sites":[{"name":"源F"}]}"""
+        val raw = "本配置免费分享 $json 请勿商用"
+        assertEquals(json, decoder(jvmBase64)("https://x.example", raw))
+    }
+
+    /** 完全没有 JSON 边界的文本原样返回（上层报配置格式错误），不得误截。 */
+    @Test
+    fun textWithoutJsonBoundsIsReturnedAsIs() {
+        val raw = "这不是一份配置，只是普通说明文字"
+        assertEquals(raw, decoder(jvmBase64)("https://x.example", raw))
+    }
 }
