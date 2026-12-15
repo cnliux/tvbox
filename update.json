@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.108/20108",
-  "versionCode": 20108,
-  "versionName": "1.0.108",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.108/juhe-video-v1.0.108.apk",
-  "apkSha256": "0b4809e62975fdec7b9fb59de575c937f450d718328ad6f937e66830d6a88759",
-  "apkSize": 27623149,
+   "createdBy": "1.0.109/20109",
+  "versionCode": 20109,
+  "versionName": "1.0.109",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.109/juhe-video-v1.0.109.apk",
+  "apkSha256": "9dd8c4b880209b9407fa6b641a5459ae7d9aa37acc1d97af069b9d9444c88dab",
+  "apkSize": 27639537,
   "force": false,
   "changelog": [],
-  "release_highlights": ["上版本的两大已知问题修复：带自定义请求头（UA/Referer）的爬虫站点现在能正常播出；parse=1 需网页嗅探的集数也能播了（加载播放页自动捕获视频直链，约 20 秒超时）。", "新增订阅源管理：导入的订阅自动登记，源管理页可一键重新同步、删除（删除会一并撤下该订阅拉回来的视频源与直播源）。", "导入订阅有明确的成败提示，明文 JSON / `**` Base64 壳 / `2423` 加密三种格式都能识别，解密失败会告诉你原因。"],
+  "release_highlights": ["修复了「XC.json 这类加密配置导入失败」的问题：解密成功但配置正文前面带 `//` 注释说明文字，现在能正确跳过注释找到 JSON。", "视频源列表按订阅来源分组了：首页源切换和设置页能看到每个源来自哪个订阅，顶部可以按「全部 / 内置与自定义 / 某个订阅」筛选。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.108/juhe-video-v1.0.108.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.108/juhe-video-v1.0.108.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.109/juhe-video-v1.0.109.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.109/juhe-video-v1.0.109.apk"
   ]
 }
