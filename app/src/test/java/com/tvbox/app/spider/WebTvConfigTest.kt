@@ -24,7 +24,7 @@ class WebTvConfigTest {
       "logo": "https://example.com/logo.gif",
       "danmaku": "http://127.0.0.1:2525/danmu?name={name}",
       "sites": [
-        {"key": "juzhi", "name": "橘汁", "type": 3, "api": "csp_AppDrama", "searchable": 1, "quickSearch": 1, "ext": {"appName": "橘汁"}},
+        {"key": "juzhi", "name": "橘汁", "type": 3, "api": "csp_AppDrama", "searchable": 1, "quickSearch": 1, "click": "document.querySelector('button').click()", "timeout": 8, "ext": {"appName": "橘汁"}},
         {"key": "plain", "name": "普通源", "type": 1, "api": "https://example.com/api/"},
         {"key": "bad", "name": "无jar", "type": 3, "api": "csp_Xxx"}
       ],
@@ -71,6 +71,9 @@ class WebTvConfigTest {
         assertEquals("juzhi", source.siteKey)
         assertTrue(source.ext.contains("橘汁"))
         assertTrue(source.jar.contains(";md5;"))
+        // click/timeout 站点字段随伪 URL 携带（后续由嗅探/搜索链路消费）。
+        assertEquals("document.querySelector('button').click()", source.click)
+        assertEquals(8, source.timeoutSec)
     }
 
     @Test
@@ -83,6 +86,8 @@ class WebTvConfigTest {
             name = "短剧",
             searchable = true,
             quickSearch = true,
+            click = "document.querySelector('video').play()",
+            timeoutSec = 12,
         )
         val url = SpiderSourceCodec.encodeWith(source, JvmBase64::encode)
         assertTrue(SpiderSourceCodec.isSpiderUrl(url))

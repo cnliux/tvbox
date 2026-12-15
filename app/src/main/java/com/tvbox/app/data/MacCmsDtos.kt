@@ -186,7 +186,8 @@ private fun List<PlaySource>.withSniffTargets(): List<PlaySource> = map { source
         episodes = source.episodes.map { episode ->
             val url = episode.url
             if (url.startsWith("http", ignoreCase = true) && !isDirectMediaUrl(url)) {
-                episode.copy(url = PlaybackPlayUrl.encode(url, emptyMap(), needsSniff = true))
+                // 携带播放源 flag，供全局 parses 按 ext.flag 选解析接口（对齐 FongMi getParses(type, flag)）。
+                episode.copy(url = PlaybackPlayUrl.encode(url, emptyMap(), needsSniff = true, flag = source.name))
             } else {
                 episode
             }

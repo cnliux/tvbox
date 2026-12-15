@@ -29,6 +29,10 @@ data class SpiderSource(
     val header: String = "",
     /** 站点级分类限定（sites[].categories），JSON 数组字符串；仅保留原始字段，运行时暂未消费。 */
     val categories: String = "",
+    /** 站点级点击脚本（sites[].click）：嗅探播放页时注入 WebView。 */
+    val click: String = "",
+    /** 站点级请求超时秒数（sites[].timeout），0 表示用全局默认。 */
+    val timeoutSec: Int = 0,
 ) {
     companion object {
         const val SCHEME = "tvbox-spider://"

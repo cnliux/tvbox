@@ -112,7 +112,12 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
  * - playUrl 以 `json:` 开头：请求 JSON 解析接口换直链（失败返回 null，保留占位符）；
  * - 其余 parse=1 / 带 playUrl：包装为嗅探目标（WebView 嗅探在播放时按需触发）。
  */
-internal suspend fun cacheEntryFor(content: SpiderPlayerContent): String? {
+internal suspend fun cacheEntryFor(
+    content: SpiderPlayerContent,
+    flag: String = "",
+    clickScript: String = "",
+    timeoutSec: Int = 0,
+): String? {
     if (!content.needsParse && content.playUrl.isBlank()) {
         return PlaybackPlayUrl.encode(content.url, content.headers, needsSniff = false)
     }
@@ -127,8 +132,18 @@ internal suspend fun cacheEntryFor(content: SpiderPlayerContent): String? {
             ?.takeIf { it.length > 40 && isDirectPlayableUrl(it) }
             ?.let { PlaybackPlayUrl.encode(it, merged, needsSniff = false) }
     }
+    // 全局 parses 接口在播放前解析（json: 已在上面同步解析掉）；这里保留 playUrl 前缀作为嗅探页，
+    // 并把 flag / parse 指令随包装带到播放器，由 resolveViaParses 按 ext.flag 选路。
     val sniffTarget = if (content.playUrl.isNotBlank()) content.playUrl + content.url else content.url
-    return PlaybackPlayUrl.encode(sniffTarget, content.headers, needsSniff = true)
+    return PlaybackPlayUrl.encode(
+        url = sniffTarget,
+        headers = content.headers,
+        needsSniff = true,
+        flag = flag,
+        parseDirective = content.playUrl,
+        clickScript = clickScript,
+        timeoutSec = timeoutSec,
+    )
 }
 
 /** JSON 解析代理（FongMi ParseJob.jsonParse 口径）：GET apiUrl，返回 JSON 里的 `url`（或 `data.url`）+ 可选 header。 */
@@ -173,6 +188,8 @@ internal object SpiderPlaybackResolver {
         vodPlayFrom: String,
         vodPlayUrl: String,
         cache: ConcurrentHashMap<String, String>,
+        clickScript: String = "",
+        timeoutSec: Int = 0,
     ): String? = withContext(Dispatchers.IO) {
         val flags = vodPlayFrom.split("$$$")
         val groups = vodPlayUrl.split("$$$")
@@ -208,7 +225,7 @@ internal object SpiderPlaybackResolver {
                                     .getOrNull()
                                 val content = parsePlayerContentJson(raw)
                                     ?: return@withPermit
-                                val entry = runCatching { cacheEntryFor(content) }
+                                val entry = runCatching { cacheEntryFor(content, ph.flag, clickScript, timeoutSec) }
                                     .onFailure { TLog.w("SpiderApi") { "播放条目构建失败 ${ph.flag}/${ph.id}: ${it.message}" } }
                                     .getOrNull()
                                 if (!entry.isNullOrBlank()) {

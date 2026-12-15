@@ -143,6 +143,8 @@ object SourceConfigCodec {
                         filterable = site.filterable != 0,
                         header = site.headerAsString(),
                         categories = site.categoriesAsString(),
+                        click = site.click,
+                        timeoutSec = site.timeout,
                     )
                     lines += CustomVideoApiLine(
                         id = "spider_${stableId("$api|${site.key}")}",

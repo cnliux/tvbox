@@ -35,7 +35,29 @@ internal suspend fun resolvePlaybackTarget(
     if (decoded == null) return PlaybackTarget(url = rawUrl, headers = emptyMap())
     if (!decoded.needsSniff) return PlaybackTarget(url = decoded.url, headers = decoded.headers)
     if (!allowSniff) return null
-    val sniffed = PlaybackSniffer.sniff(context, decoded.url, decoded.headers) ?: return null
+    // 全局 parses/jx 解析接口优先：JSON 接口直出直链；失败再走 WebView 嗅探兜底。
+    // 无解析接口时零开销（resolveViaParses 立即返回原页面）。
+    val resolved = com.tvbox.app.spider.resolveViaParses(
+        webUrl = decoded.url,
+        flag = decoded.flag,
+        headers = decoded.headers,
+        parseDirective = decoded.parseDirective,
+    )
+    if (resolved.direct != null) {
+        return PlaybackTarget(url = resolved.direct.url, headers = resolved.direct.headers)
+    }
+    // 站点级 click 脚本优先（对齐 FongMi：站点 click 覆盖 parse 自带 click）。
+    val clickScript = decoded.clickScript.ifBlank { resolved.click }
+    // 站点级 timeout（秒）收紧 WebView 嗅探预算；0 沿用默认 20s。
+    val sniffTimeoutMs = if (decoded.timeoutSec > 0) {
+        decoded.timeoutSec.toLong() * 1000L
+    } else {
+        com.tvbox.app.ui.PlaybackSniffer.DEFAULT_SNIFF_TIMEOUT_MS
+    }
+    val sniffed = PlaybackSniffer.sniff(
+        context, resolved.sniffUrl, resolved.sniffHeaders,
+        timeoutMs = sniffTimeoutMs, clickScript = clickScript,
+    ) ?: return null
     // WebView 实际请求头只挑 Referer/Cookie/UA：浏览器杂项头（Accept/Sec-* 等）不宜原样透传给数据源；
     // 嗅探实测头优先，嗅探声明头（playerContent header）兜底。
     val sniffHeaders = sniffed.headers.filterKeys { key ->
@@ -63,6 +85,7 @@ internal object PlaybackSniffer {
 
     /** 默认嗅探超时：FongMi Constant.TIMEOUT_PARSE_WEB 同量级。 */
     private const val DEFAULT_TIMEOUT_MS = 20_000L
+    internal const val DEFAULT_SNIFF_TIMEOUT_MS = DEFAULT_TIMEOUT_MS
 
     /** 视频直链特征（对齐 FongMi Sniffer.SNIFFER，含字节系 video/tos 无扩展名 CDN 链接）。 */
     internal val VIDEO_URL_REGEX = Regex(
@@ -92,6 +115,7 @@ internal object PlaybackSniffer {
         pageUrl: String,
         headers: Map<String, String>,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        clickScript: String = "",
     ): SniffResult? = withContext(Dispatchers.Main) {
         val appContext = context.applicationContext
         val result = CompletableDeferred<SniffResult?>()
@@ -114,6 +138,14 @@ internal object PlaybackSniffer {
                         result.complete(SniffResult(url = url, headers = request.requestHeaders ?: emptyMap()))
                     }
                     return null
+                }
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    // 站点级 click 脚本（对齐 FongMi CustomWebView.getScript：置于嗅探脚本之前）。
+                    if (clickScript.isNotBlank()) {
+                        runCatching { view.evaluateJavascript(clickScript, null) }
+                            .onFailure { TLog.w(TAG) { "点击脚本执行失败：${it.message}" } }
+                    }
                 }
 
                 override fun onReceivedSslError(

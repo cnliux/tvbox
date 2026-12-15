@@ -5906,7 +5906,13 @@ class TvBoxViewModel(
                         webTvRaws.forEach { webTvConfigStore.save(it) }
                         webTvRaws.forEach { raw ->
                             com.tvbox.app.spider.WebTvConfig.parse(raw)
-                                ?.let { com.tvbox.app.spider.SpiderRuntime.trustConfig(it) }
+                                ?.let { config ->
+                                    com.tvbox.app.spider.SpiderRuntime.trustConfig(config)
+                                    // 全局解析接口组按本次导入刷新（与 jar 信任锚点同一时机）。
+                                    com.tvbox.app.spider.ParseRegistry.install(
+                                        com.tvbox.app.spider.parseWebParses(config.parses),
+                                    )
+                                }
                         }
                     }.onFailure { com.tvbox.app.util.TLog.w("WebTvConfig") { "辅助段保存失败：${it.message}" } }
                 }

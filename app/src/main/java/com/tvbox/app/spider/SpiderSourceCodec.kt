@@ -28,6 +28,9 @@ private data class SpiderPayload(
     val f: Int = 1,
     val h: String = "",
     val c: String = "",
+    // 站点级点击脚本/超时（sites[].click / sites[].timeout），带默认值，旧伪 URL 双向兼容。
+    val ck: String = "",
+    val to: Int = 0,
 )
 
 object SpiderSourceCodec {
@@ -54,6 +57,8 @@ object SpiderSourceCodec {
             f = if (source.filterable) 1 else 0,
             h = source.header,
             c = source.categories,
+            ck = source.click,
+            to = source.timeoutSec,
         )
         val raw = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
         return SpiderSource.SCHEME + source.api + "|" + base64Encode(raw)
@@ -81,6 +86,8 @@ object SpiderSourceCodec {
                 filterable = payload.f != 0,
                 header = payload.h,
                 categories = payload.c,
+                click = payload.ck,
+                timeoutSec = payload.to,
             )
         }.getOrNull()
     }

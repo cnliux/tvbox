@@ -24,6 +24,14 @@ private data class PlaybackPayload(
     val u: String,
     val h: Map<String, String> = emptyMap(),
     val sniff: Boolean = false,
+    /** 播放源 flag（vod_play_from），用于从全局 parses 里按 ext.flag 选解析接口。 */
+    val f: String = "",
+    /** playerContent 的 playUrl 指令（`json:` / `parse:`），交给播放前解析代理消费。 */
+    val p: String = "",
+    /** 站点级点击脚本（sites[].click），嗅探播放页时注入 WebView。 */
+    val ck: String = "",
+    /** 站点级超时秒数（sites[].timeout），嗅探时收紧预算。 */
+    val to: Int = 0,
 )
 
 /** 解码结果：直链或嗅探页地址 + 需要随请求下发的 header。 */
@@ -32,6 +40,14 @@ data class WrappedPlayback(
     val headers: Map<String, String>,
     /** true 表示 url 是网页地址，需要 WebView 嗅探真实直链（playerContent parse=1）。 */
     val needsSniff: Boolean,
+    /** 播放源 flag，用于全局 parses 按 flag 选路。 */
+    val flag: String = "",
+    /** playerContent 的 playUrl 指令（`json:` / `parse:`）。 */
+    val parseDirective: String = "",
+    /** 站点级点击脚本（sites[].click），嗅探播放页时注入 WebView。 */
+    val clickScript: String = "",
+    /** 站点级超时秒数（sites[].timeout），嗅探时收紧预算。 */
+    val timeoutSec: Int = 0,
 )
 
 object PlaybackPlayUrl {
@@ -45,10 +61,22 @@ object PlaybackPlayUrl {
      * 包装播放地址。无 header 且非嗅探时原样返回（普通直链不产生任何包装）。
      * url 里含 `#` 会破坏 vod_play_url 的集分隔约定，含 '#' 的地址不包装（保持旧行为）。
      */
-    fun encode(url: String, headers: Map<String, String>, needsSniff: Boolean): String {
+    fun encode(
+        url: String,
+        headers: Map<String, String>,
+        needsSniff: Boolean,
+        flag: String = "",
+        parseDirective: String = "",
+        clickScript: String = "",
+        timeoutSec: Int = 0,
+    ): String {
+        // flag/parseDirective/clickScript/timeoutSec 只在嗅探包装里有意义；直链无 header 时不产生任何包装。
         if (!needsSniff && headers.isEmpty()) return url
         if (url.contains('#')) return url
-        val payload = PlaybackPayload(u = url, h = headers, sniff = needsSniff)
+        val payload = PlaybackPayload(
+            u = url, h = headers, sniff = needsSniff, f = flag, p = parseDirective,
+            ck = clickScript, to = timeoutSec,
+        )
         val encoded = SpiderSourceCodec.base64Encode(json.encodeToString(payload).toByteArray(Charsets.UTF_8))
         return SCHEME + encoded + "/" + url
     }
@@ -67,6 +95,10 @@ object PlaybackPlayUrl {
                 url = payload.u,
                 headers = payload.h,
                 needsSniff = payload.sniff,
+                flag = payload.f,
+                parseDirective = payload.p,
+                clickScript = payload.ck,
+                timeoutSec = payload.to,
             )
         }.getOrNull()
     }

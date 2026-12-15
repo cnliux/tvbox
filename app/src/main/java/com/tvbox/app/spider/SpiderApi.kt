@@ -121,6 +121,9 @@ internal class SpiderApi(
                     resolveDetailPlay(spider, detail)
                 }
                 !keyword.isNullOrBlank() -> {
+                    // 站点级 searchable=0：对齐 FongMi Site.isSearchable()，该源不提供搜索能力，
+                    // 直接返回空而非发请求（避免把首页内容当搜索结果污染搜索页）。
+                    if (!source.searchable) return@withContext MacCmsResponse()
                     val quick = source.quickSearch
                     val raw = if (pg == "1") {
                         spider.searchContent(keyword, quick)
@@ -162,7 +165,9 @@ internal class SpiderApi(
                 vod
             } else {
                 val rebuilt = runCatching {
-                    SpiderPlaybackResolver.resolveDetailPlayUrls(spider, vod.vodPlayFrom, vod.vodPlayUrl, playUrlCache)
+                    SpiderPlaybackResolver.resolveDetailPlayUrls(
+                        spider, vod.vodPlayFrom, vod.vodPlayUrl, playUrlCache, source.click, source.timeoutSec,
+                    )
                 }.onFailure { TLog.w("SpiderApi") { "播放解析失败: ${it.message}" } }.getOrNull()
                 if (rebuilt.isNullOrBlank() || rebuilt == vod.vodPlayUrl) vod else vod.copy(vodPlayUrl = rebuilt)
             }

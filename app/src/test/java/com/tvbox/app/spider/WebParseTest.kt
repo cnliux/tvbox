@@ -1,0 +1,150 @@
+package com.tvbox.app.spider
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 全局 parses/jx 解析接口组的纯逻辑单测（不触碰网络 / WebView / Android Context）。 */
+class WebParseTest {
+
+    private fun parseObj(raw: String): JsonObject = WebTvConfig.json.parseToJsonElement(raw).jsonObject
+
+    @Test
+    fun `解析接口组 - type 为数字或字符串都接受`() {
+        val items = listOf(
+            parseObj("""{"name":"云","type":0,"url":"https:\/\/jx.example\/?url="}"""),
+            parseObj("""{"name":"聚合","type":"3","url":"Web"}"""),
+            parseObj("""{"name":"坏类型","type":"abc","url":"https://x/"}"""),
+        )
+        val parsed = parseWebParses(items)
+        assertEquals(3, parsed.size)
+        assertEquals(0, parsed[0].type)
+        // URL 里的 \/ 还原为 /。
+        assertEquals("https://jx.example/?url=", parsed[0].url)
+        assertEquals(3, parsed[1].type)
+        assertEquals(0, parsed[2].type)
+    }
+
+    @Test
+    fun `解析接口组 - ext flag 与 header 白名单`() {
+        val parsed = parseWebParses(
+            listOf(
+                parseObj(
+                    """{"name":"云","type":1,"url":"https://jx.example/?url=","ext":{"flag":["qq","腾讯"],"header":{"User-Agent":"UA1","ua":"UA2","Referer":"R1","Host":"bad","X-Junk":"bad"}}}""",
+                ),
+            ),
+        ).first()
+        assertEquals(listOf("qq", "腾讯"), parsed.flags)
+        assertEquals("UA1", parsed.headers["User-Agent"])
+        assertEquals("R1", parsed.headers["Referer"])
+        assertNull(parsed.headers["Host"])
+        assertNull(parsed.headers["X-Junk"])
+    }
+
+    @Test
+    fun `flag 选路 - 命中项优先，未命中回退全部`() {
+        val all = parseWebParses(
+            listOf(
+                parseObj("""{"name":"通用云","type":1,"url":"https://a/"}"""),
+                parseObj("""{"name":"腾讯云","type":1,"url":"https://b/","ext":{"flag":["qq","腾讯"]}}"""),
+            ),
+        )
+        assertEquals("腾讯云", filterParsesByFlag(all, 1, "腾讯").single().name)
+        assertEquals(2, filterParsesByFlag(all, 1, "other").size)
+    }
+
+    @Test
+    fun `解析指令 - json 与 parse 前缀优先`() {
+        val all = parseWebParses(
+            listOf(parseObj("""{"name":"云","type":1,"url":"https://a/"}""")),
+        )
+        val json = selectParse(all, "", "json:https://custom/?url=")!!
+        assertEquals(1, json.type)
+        assertEquals("https://custom/?url=", json.url)
+        val named = selectParse(all, "", "parse:云")!!
+        assertEquals("云", named.name)
+    }
+
+    @Test
+    fun `解析指令 - 默认按 flag 选 type1`() {
+        val all = parseWebParses(
+            listOf(
+                parseObj("""{"name":"web","type":0,"url":"https://w/?url="}"""),
+                parseObj("""{"name":"json","type":1,"url":"https://j/?url="}"""),
+            ),
+        )
+        assertEquals("json", selectParse(all, "", "")?.name)
+    }
+
+    @Test
+    fun `代理地址拼接 - parse url 与播放页`() {
+        val parse = WebParse(type = 1, url = "https://jx.example/?url=")
+        assertEquals("https://jx.example/?url=https://page.example/play?id=1", parseProxyUrl(parse, "https://page.example/play?id=1"))
+    }
+
+    @Test
+    fun `JSON 解析响应 - 顶层 url 与 data url 两种形态`() {
+        val top = parseJsonApiResponse("""{"url":"https://cdn.example.com/e1.m3u8","header":{"Referer":"R"}}""")!!
+        assertEquals("https://cdn.example.com/e1.m3u8", top.url)
+        assertEquals("R", top.headers["Referer"])
+        val nested = parseJsonApiResponse("""{"data":{"url":"https://cdn.example.com/e2.m3u8"}}""")!!
+        assertEquals("https://cdn.example.com/e2.m3u8", nested.url)
+    }
+
+    @Test
+    fun `JSON 解析响应 - 畸形与缺 url 返回 null`() {
+        listOf("not json", "{}", "null", """{"url":""}""").forEach {
+            assertNull(parseJsonApiResponse(it))
+        }
+    }
+
+    @Test
+    fun `注册表 - install 与 clear`() {
+        ParseRegistry.install(parseWebParses(listOf(parseObj("""{"name":"x","type":1,"url":"https://x/"}"""))))
+        assertEquals(1, ParseRegistry.current().size)
+        ParseRegistry.clear()
+        assertTrue(ParseRegistry.current().isEmpty())
+    }
+
+    @Test
+    fun `播放包装 - flag 与 parse 指令往返`() {
+        SpiderSourceCodec.base64Encode = JvmBase64::encode
+        SpiderSourceCodec.base64Decode = JvmBase64::decode
+        val wrapped = PlaybackPlayUrl.encode(
+            url = "https://page.example/play?id=1",
+            headers = mapOf("Referer" to "R"),
+            needsSniff = true,
+            flag = "腾讯",
+            parseDirective = "parse:云",
+            clickScript = "click()",
+            timeoutSec = 9,
+        )
+        val decoded = PlaybackPlayUrl.decode(wrapped)!!
+        assertTrue(decoded.needsSniff)
+        assertEquals("腾讯", decoded.flag)
+        assertEquals("parse:云", decoded.parseDirective)
+        assertEquals("click()", decoded.clickScript)
+        assertEquals(9, decoded.timeoutSec)
+        assertEquals(mapOf("Referer" to "R"), decoded.headers)
+        // 旧包装（无新字段）解出空默认值，向后兼容。
+        val legacy = PlaybackPlayUrl.encode("https://page.example/p", emptyMap(), needsSniff = true)
+        val legacyDecoded = PlaybackPlayUrl.decode(legacy)!!
+        assertEquals("", legacyDecoded.flag)
+        assertEquals("", legacyDecoded.parseDirective)
+    }
+
+    @Test
+    fun `无效 type0 type1 - 缺 url 被丢弃`() {
+        val parsed = parseWebParses(
+            listOf(
+                parseObj("""{"name":"空URL","type":1,"url":""}"""),
+                parseObj("""{"name":"有URL","type":1,"url":"https://ok/"}"""),
+            ),
+        )
+        assertEquals(1, parsed.size)
+        assertEquals("有URL", parsed.first().name)
+    }
+}
