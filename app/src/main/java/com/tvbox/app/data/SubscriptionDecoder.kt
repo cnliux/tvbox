@@ -48,7 +48,10 @@ object SubscriptionDecoder {
             return fix(url, text)
         }
         if (text.contains("**")) text = base64Shell(text, base64Decoder)
-        if (text.startsWith("2423")) text = cbcShell(text.filterNot { it.isWhitespace() })
+        // 2423 前缀判断必须在剔除空白之后：部分发布者按字节对在 hex 里插换行，
+        // 原文开头是「24\n23」，先判前缀会漏掉整条密文壳。
+        val compact = text.filterNot { it.isWhitespace() }
+        if (compact.startsWith("2423")) text = cbcShell(compact)
         if (text.isBlank()) throw IllegalArgumentException(EMPTY_ERROR)
         return fix(url, extractJsonPayload(text))
     }

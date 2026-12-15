@@ -153,43 +153,63 @@ public class JarLoader {
         String hashType = segment.getHashType();
         String hash = segment.getHash();
         if (url.startsWith("http://") || url.startsWith("https://")) {
-            if (hash.isEmpty()) {
-                SpiderDebug.log("jar", "rejected remote jar without ;sha256;/;md5; key=%s url=%s", loaderKey, url);
-                return;
-            }
-            if (!"sha256".equalsIgnoreCase(hashType) && !"md5".equalsIgnoreCase(hashType)) {
+            if (!hash.isEmpty() && !"sha256".equalsIgnoreCase(hashType) && !"md5".equalsIgnoreCase(hashType)) {
                 SpiderDebug.log("jar", "unsupported hash type key=%s type=%s", loaderKey, hashType);
+                SpiderJarLog.INSTANCE.failure("jar 拒绝：不支持的 hash 类型 key=" + loaderKey + " type=" + hashType);
                 return;
             }
             File file = jarFile(loaderKey, url);
-            try {
-                download(url, file);
-            } catch (Exception e) {
-                SpiderDebug.log("jar", "download failed key=%s err=%s", loaderKey, e.getMessage());
-                return;
+            boolean cached = file.isFile() && file.length() > 0;
+            // 有 hash：缓存命中且校验通过才复用；无 hash：生态配置（伪装成图片的 jar）无法校验，
+            // 缓存存在即复用（与 FongMi 一致），否则重新下载。两种情况都必须通过信任白名单。
+            if (hash.isEmpty()) {
+                if (!cached) {
+                    try {
+                        download(url, file);
+                    } catch (Exception e) {
+                        SpiderDebug.log("jar", "download failed key=%s err=%s", loaderKey, e.getMessage());
+                        SpiderJarLog.INSTANCE.failure("jar 下载失败（无 hash）key=" + loaderKey + " err=" + e.getMessage());
+                        return;
+                    }
+                }
+            } else if (!cached || !verify(file, hashType, hash)) {
+                try {
+                    download(url, file);
+                } catch (Exception e) {
+                    SpiderDebug.log("jar", "download failed key=%s err=%s", loaderKey, e.getMessage());
+                    SpiderJarLog.INSTANCE.failure("jar 下载失败 key=" + loaderKey + " err=" + e.getMessage());
+                    return;
+                }
+                if (!verify(file, hashType, hash)) {
+                    // 与 FongMi 对齐：生态配置经常「jar 更新了但 hash 没改」，hash 只作缓存命中判断，
+                    // 不作为加载门槛；jar 仍必须是本配置声明过的 URL（信任白名单照常校验）。
+                    SpiderDebug.log("jar", "hash mismatch (continue) key=%s type=%s", loaderKey, hashType);
+                    SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，按配置声明继续加载 key=" + loaderKey + " type=" + hashType);
+                }
             }
-            if (!verify(file, hashType, hash)) {
-                Path.clear(file);
-                SpiderDebug.log("jar", "hash mismatch key=%s type=%s", loaderKey, hashType);
-                return;
-            }
-            if (trustDecider == null || !trustDecider.confirm(url, hashType, hash, file)) {
+            String trustType = hash.isEmpty() ? "none" : hashType;
+            if (trustDecider == null || !trustDecider.confirm(url, trustType, hash, file)) {
                 SpiderDebug.log("jar", "remote jar not trusted key=%s", loaderKey);
+                SpiderJarLog.INSTANCE.failure("jar 未通过信任检查 key=" + loaderKey + " type=" + trustType + " size=" + file.length());
                 return;
             }
             load(loaderKey, file);
+            SpiderJarLog.INSTANCE.info("jar 已加载 key=" + loaderKey + " type=" + trustType + " size=" + file.length());
         } else if (url.startsWith("file://")) {
             if (hash.isEmpty()) {
                 SpiderDebug.log("jar", "rejected file jar without hash key=%s", loaderKey);
+                SpiderJarLog.INSTANCE.failure("jar 拒绝：本地 jar 缺 hash key=" + loaderKey);
                 return;
             }
             File file = new File(url.substring("file://".length()));
             if (!verify(file, hashType, hash)) {
                 SpiderDebug.log("jar", "file jar hash mismatch key=%s", loaderKey);
+                SpiderJarLog.INSTANCE.failure("jar 本地文件 hash 校验失败 key=" + loaderKey);
                 return;
             }
             if (trustDecider == null || !trustDecider.confirm(url, hashType, hash, file)) {
                 SpiderDebug.log("jar", "file jar not trusted key=%s", loaderKey);
+                SpiderJarLog.INSTANCE.failure("jar 本地文件未通过信任检查 key=" + loaderKey);
                 return;
             }
             load(loaderKey, file);

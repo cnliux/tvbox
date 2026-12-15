@@ -73,6 +73,7 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putString(SettingsStorageKeys.HOME_API_LINE_ID, settings.homeApiLineId)
     putString(SettingsStorageKeys.CUSTOM_VIDEO_API_LINES, json.encodeToString(settings.customVideoApiLines))
     putString(SettingsStorageKeys.SUBSCRIPTION_SOURCES, json.encodeToString(settings.subscriptionSources))
+    putString(SettingsStorageKeys.ACTIVE_SUBSCRIPTION_ID, settings.activeSubscriptionId)
     putString(SettingsStorageKeys.SOURCE_ORDER, json.encodeToString(settings.sourceOrder))
     putString(SettingsStorageKeys.BLOCKED_SOURCE_IDS, json.encodeToString(settings.blockedSourceIds))
     putString(SettingsStorageKeys.LIVE_SOURCE_URLS, json.encodeToString(settings.liveSourceUrls))

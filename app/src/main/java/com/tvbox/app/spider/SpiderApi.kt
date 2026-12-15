@@ -35,7 +35,31 @@ internal class SpiderApi(
      */
     private val playUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /**
+     * 分类 id 的原始字符串（Int 映射 → 原始 type_id）。webtv 生态里 type_id 可能是
+     * `"movie"` 这类字符串，发给 spider 时必须还原成原文，否则 categoryContent 拿不到数据。
+     */
+    private val rawTypeIds = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    /** py 不支持的提示只报一次，避免每次 getVod 都刷日志。 */
+    @Volatile
+    private var pyReported = false
+
     private fun spider(): Spider? {
+        val api = source.api.trim()
+        // type 4 生态：api 是 .js 脚本地址，交给 Rhino 运行时。
+        if (SpiderSource.isJsApi(api)) {
+            val js = JsSpiderRuntime.getSpider(source)
+            return if (js is SpiderNull) null else js
+        }
+        // .py 站点当前无 Python 运行时：明确记录，不留静默空白。
+        if (SpiderSource.isPyApi(api)) {
+            if (!pyReported) {
+                pyReported = true
+                SpiderJarLog.failure("py 站点暂不支持运行（无 Python 运行时）key=${source.siteKey}")
+            }
+            return null
+        }
         val spider = loader.getSpider(
             source.siteKey.ifBlank { source.api },
             source.api,
@@ -47,12 +71,34 @@ internal class SpiderApi(
 
     private fun parse(raw: String?): MacCmsResponse {
         if (raw.isNullOrBlank()) return MacCmsResponse()
-        return runCatching { json.decodeFromString<MacCmsResponse>(raw) }
-            .onFailure { TLog.w("SpiderApi") { "解析 spider 响应失败: ${it.message}" } }
+        val parsed = runCatching { json.decodeFromString<MacCmsResponse>(raw) }
+            .onFailure { TLog.w("SpiderApi") { "解析 spider 响应失败: ${it.message} raw=${raw.take(200)}" } }
             .getOrDefault(MacCmsResponse())
+        // 空结果是最常见的「源能显示、没有数据」形态：把原始响应的开头带进日志，
+        // 便于区分「站点本身没数据」「结构不是 MacCMS」「ext 配置没生效」。
+        if (parsed.list.isEmpty() && parsed.categories.isEmpty()) {
+            TLog.w("SpiderApi") { "spider 返回空数据: ${raw.take(300)}" }
+        }
+        return parsed
     }
 
     private fun extMap(): LinkedHashMap<String, String> = LinkedHashMap()
+
+    /** 从 homeContent 原始 JSON 里记住 class[].type_id 的原文，供 categoryContent 还原参数。 */
+    private fun rememberTypeIds(raw: String?) {
+        if (raw.isNullOrBlank()) return
+        runCatching {
+            val root = json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject ?: return
+            val classes = root["class"] as? kotlinx.serialization.json.JsonArray ?: return
+            classes.forEach { element ->
+                val obj = element as? kotlinx.serialization.json.JsonObject ?: return@forEach
+                val primitive = obj["type_id"] as? kotlinx.serialization.json.JsonPrimitive ?: return@forEach
+                val rawId = primitive.content
+                val id = com.tvbox.app.data.FlexibleTypeId.toInt(rawId)
+                if (id > 0) rawTypeIds[id] = rawId
+            }
+        }
+    }
 
     override suspend fun getVod(
         action: String,
@@ -84,11 +130,14 @@ internal class SpiderApi(
                     parse(raw)
                 }
                 typeId != null && typeId > 0 -> {
-                    parse(spider.categoryContent(typeId.toString(), pg, true, extMap()))
+                    val typeKey = rawTypeIds[typeId] ?: typeId.toString()
+                    parse(spider.categoryContent(typeKey, pg, true, extMap()))
                 }
                 else -> {
                     // 首页：homeContent 提供分类 + 影片，homeVideoContent 追加首屏影片。
-                    val home = parse(spider.homeContent(true))
+                    val homeRaw = spider.homeContent(true)
+                    rememberTypeIds(homeRaw)
+                    val home = parse(homeRaw)
                     val videos = parse(spider.homeVideoContent())
                     if (videos.list.isNotEmpty() && home.list.isEmpty()) {
                         home.copy(list = videos.list)

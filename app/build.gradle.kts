@@ -709,6 +709,9 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.androidx.collection)
     implementation(libs.zxing.core)
+    // JS spider 运行时（type 4 / api=.js 站点）：Rhino 执行脚本，Jsoup 提供 pdfh/pdfa 规则解析。
+    implementation(libs.rhino)
+    implementation(libs.jsoup)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

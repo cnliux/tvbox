@@ -88,7 +88,9 @@ class SubscriptionDecoderTest {
     @Test
     fun cbcShellWithWhitespaceStillDecodes() {
         val json = """{"sites":[{"name":"源B"}]}"""
-        val payload = encryptForTest(key = "k2", iv13 = "iv-12345678901", plain = json)
+        // iv13 必须恰好 13 个字符：壳格式约定 iv 取密文末尾 13 字符（不足 16 位补 0），
+        // 此前用 14 字符的 "iv-12345678901" 导致加密/解密两侧 IV 永远错位，与空白无关。
+        val payload = encryptForTest(key = "k2", iv13 = "iv12345678901", plain = json)
         // 部分发布者会在 hex 中夹空白/换行：解码前统一剔除。按字节对插入换行。
         assertEquals(json, decoder(jvmBase64)("https://x.example", payload.windowed(2, 2).joinToString("\n")))
     }

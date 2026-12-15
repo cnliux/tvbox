@@ -239,6 +239,12 @@ data class AppSettings(
      */
     val parentalLockPin: String = "",
     /**
+     * 当前生效的订阅（[subscriptionSources] 的 id）；空串表示未指定。
+     * 订阅切换时把首页源切到该订阅下的第一个可用源，并重新拉取订阅内容，
+     * 避免「导入了订阅但内容页仍停在别的源」。
+     */
+    val activeSubscriptionId: String = "",
+    /**
      * 订阅源管理：导入成功的订阅记录（地址或粘贴内容），支持在视频源管理页
      * 重新同步与删除。删除时会按记录撤下该订阅导入的视频源与直播源。
      */

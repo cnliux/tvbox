@@ -56,6 +56,10 @@ data class WebSite(
     @SerialName("changeable") val changeable: Int = 0,
     @SerialName("playerType") val playerType: Int = 0,
     @SerialName("type_flag") val typeFlag: Int = 0,
+    /** 站点级请求头（对象或字符串原样保留），转 SpiderSource 时序列化为 JSON 文本。 */
+    val header: JsonElement? = null,
+    /** 站点级分类限定数组，原样保留。 */
+    val categories: JsonElement? = null,
     val genre: String = "",
     val style: JsonElement? = null,
     val switchable: Int = 0,
@@ -67,6 +71,21 @@ fun WebSite.extAsString(): String = when (val e = ext) {
     is kotlinx.serialization.json.JsonPrimitive -> e.content
     is JsonObject -> WebTvConfig.json.encodeToString(JsonObject.serializer(), e)
     else -> e.toString()
+}
+
+/** header 字段（对象/字符串）统一序列化为 JSON 文本，供 SpiderSource 伪 URL 携带。 */
+fun WebSite.headerAsString(): String = jsonElementAsString(header)
+
+/** categories 字段（字符串数组）序列化为 JSON 文本，供 SpiderSource 伪 URL 携带。 */
+fun WebSite.categoriesAsString(): String = jsonElementAsString(categories)
+
+internal fun jsonElementAsString(element: JsonElement?): String = when (element) {
+    null -> ""
+    is kotlinx.serialization.json.JsonPrimitive -> element.content
+    is JsonObject -> WebTvConfig.json.encodeToString(JsonObject.serializer(), element)
+    is kotlinx.serialization.json.JsonArray ->
+        WebTvConfig.json.encodeToString(kotlinx.serialization.json.JsonArray.serializer(), element)
+    else -> element.toString()
 }
 
 /** 站点使用哪个 jar：站点级 jar 优先，否则回落全局 spider。 */

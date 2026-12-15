@@ -55,8 +55,10 @@ data class RemoteManageSite(
 /** 远程管理网页一次渲染所需的全部数据快照。 */
 data class RemoteManageSnapshot(
     val videoSources: List<RemoteManageVideoSource> = emptyList(),
-    /** 订阅源记录：远程页可重新同步与删除。 */
+    /** 订阅源记录：远程页可切换、重新同步与删除。 */
     val subscriptions: List<RemoteManageSubscription> = emptyList(),
+    /** 当前生效的订阅 id；空串表示未指定。 */
+    val activeSubscriptionId: String = "",
     val customLiveUrls: List<String> = emptyList(),
     /** 电视直播默认源下标（-1 表示未设置），与设置页同一份配置。 */
     val liveDefaultIndex: Int = -1,
@@ -794,22 +796,24 @@ class RemoteManageServer(
     }
 
     /** 视频源分区底部的已屏蔽分类汇总：跨源可见，支持手动添加与恢复。 */
-    /** 订阅源管理块：列出已登记订阅，支持重新同步与删除。 */
+    /** 订阅源管理块：列出已登记订阅，支持切换（设为当前订阅并重新拉取）、重新同步与删除。 */
     private fun subscriptionBlock(data: RemoteManageSnapshot): String {
         if (data.subscriptions.isEmpty()) return ""
         val rows = data.subscriptions.joinToString("") { entry ->
+            val active = entry.id == data.activeSubscriptionId
             itemRow(
-                title = entry.name,
+                title = if (active) "${entry.name} · 使用中" else entry.name,
                 subtitle = entry.url.ifBlank { "粘贴配置导入（无地址）" },
                 tag = "视频 ${entry.videoCount} · 直播 ${entry.liveCount}",
                 actions = buildString {
+                    append(hiddenForm("subscription-switch", entry.id, if (active) "重新切换" else "切换"))
                     if (entry.url.isNotBlank()) append(hiddenForm("subscription-sync", entry.id, "同步"))
                     append(hiddenForm("subscription-delete", entry.id, "删除"))
                 },
             )
         }
         return "<div class=\"divider\"></div>" +
-            "<p class=\"sub\">订阅源（${data.subscriptions.size} 条，同步=重新拉取合并；删除会撤下该订阅导入的源）</p>" +
+            "<p class=\"sub\">订阅源（${data.subscriptions.size} 条，切换=设为当前订阅并重新拉取；删除会撤下该订阅导入的源）</p>" +
             rows
     }
 

@@ -86,6 +86,11 @@
 # 本项目的 spider 适配层同样走反射/scheme 构造，保留类名与构造。
 -keep class com.tvbox.app.spider.** { *; }
 
+# JS spider 运行时（Rhino）：脚本按名字访问全局函数/Java host 对象，剪裁会破坏脚本执行。
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.mozilla.classfile.**
+
 # spider.jar 与宿主共享的库：jar 按原始类名引用 okhttp3/okio/gson，
 # R8 改名会导致 jar 运行时 NoClassDefFoundError（webtv_ref 同规则）。
 -keep class okhttp3.** { *; }

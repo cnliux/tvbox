@@ -49,7 +49,8 @@ data class LiveUiState(
      * 实际拉取成功的 EPG 地址：用户配置/源自带地址失效并回退到内置默认时，
      * 与解析链首个地址不同。空串表示尚无成功拉取（展示时回落到解析链地址）。
      */
-    val epgUsedUrl: String = "",
+    /** 实际拉取成功的节目单地址；null = 从未成功拉取（失败/重置态），区别于空串。 */
+    val epgUsedUrl: String? = null,
     /**
      * 最近一次节目单拉取失败的原因摘要（含最后尝试的地址）；
      * null 表示上次拉取成功或尚未发起。仅作 UI 提示，不影响 FRESH/STALE/LOADING 判定。

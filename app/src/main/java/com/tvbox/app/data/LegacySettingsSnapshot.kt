@@ -48,6 +48,7 @@ internal object SettingsStorageKeys {
     const val BLOCKED_PLATFORM_SITE_IDS = "blocked_platform_site_ids"
     const val BLOCKED_VIDEO_CATEGORIES = "blocked_video_categories"
     const val SUBSCRIPTION_SOURCES = "subscription_sources"
+    const val ACTIVE_SUBSCRIPTION_ID = "active_subscription_id"
     const val INTRO_SKIP_SECONDS = "intro_skip_seconds"
     const val OUTRO_SKIP_SECONDS = "outro_skip_seconds"
     const val HOME_CONTINUE_WATCHING = "home_continue_watching_enabled"
@@ -205,6 +206,7 @@ internal fun readLegacySettings(
             json,
             onWarning,
         ),
+        activeSubscriptionId = string(SettingsStorageKeys.ACTIVE_SUBSCRIPTION_ID, ""),
         subscriptionSources = decodeLegacySubscriptionSources(
             string(SettingsStorageKeys.SUBSCRIPTION_SOURCES, ""),
             json,

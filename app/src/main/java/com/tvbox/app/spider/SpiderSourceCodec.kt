@@ -23,6 +23,11 @@ private data class SpiderPayload(
     val n: String = "",
     val s: Int = 1,
     val q: Int = 0,
+    // 新增字段全部带默认值：旧伪 URL（无这些键）仍可解码，旧包也忽略新键，双向兼容。
+    val t: Int = 3,
+    val f: Int = 1,
+    val h: String = "",
+    val c: String = "",
 )
 
 object SpiderSourceCodec {
@@ -45,6 +50,10 @@ object SpiderSourceCodec {
             n = source.name,
             s = if (source.searchable) 1 else 0,
             q = if (source.quickSearch) 1 else 0,
+            t = source.type,
+            f = if (source.filterable) 1 else 0,
+            h = source.header,
+            c = source.categories,
         )
         val raw = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
         return SpiderSource.SCHEME + source.api + "|" + base64Encode(raw)
@@ -68,6 +77,10 @@ object SpiderSourceCodec {
                 name = payload.n,
                 searchable = payload.s != 0,
                 quickSearch = payload.q != 0,
+                type = payload.t,
+                filterable = payload.f != 0,
+                header = payload.h,
+                categories = payload.c,
             )
         }.getOrNull()
     }

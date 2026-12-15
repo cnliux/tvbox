@@ -3,7 +3,9 @@ package com.tvbox.app.data
 import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.CustomVideoApiLine
 import com.tvbox.app.domain.normalizeMacCmsApiUrl
+import com.tvbox.app.spider.categoriesAsString
 import com.tvbox.app.spider.extAsString
+import com.tvbox.app.spider.headerAsString
 import com.tvbox.app.spider.resolveJar
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -38,6 +40,8 @@ object SourceConfigCodec {
         val warehouseEntries: List<WarehouseEntry> = emptyList(),
         /** webtv 辅助段原文集合（仓库展开时每个子配置一份），供导入方逐份保存/注册信任。 */
         val webTvConfigRaws: List<String> = emptyList(),
+        /** .py 脚本站点数量：已保留建模但当前运行时无 Python 解释器，不支持执行。 */
+        val pyCount: Int = 0,
     )
 
     /** 仓库源子配置条目：仅 url 必填，name 供导入摘要展示。 */
@@ -82,12 +86,16 @@ object SourceConfigCodec {
         }
     }
 
-    /** webtv 配置特征：存在 spider 字段，且 sites[].type 出现 3。 */
+    /** webtv 配置特征：存在 spider 字段，且 sites 里出现 type 3 或 csp_/脚本形态的站点。 */
     private fun isWebTvConfig(root: JsonObject): Boolean {
         val hasSpider = root["spider"] is kotlinx.serialization.json.JsonPrimitive
         val sites = root["sites"] as? JsonArray ?: return false
         val hasSpiderSite = sites.any { element ->
-            (element as? JsonObject)?.let { it.intOrNull("type") == 3L } == true
+            (element as? JsonObject)?.let {
+                it.intOrNull("type") == 3L ||
+                    (it.stringOrNull("api") ?: "").trim().startsWith("csp_", ignoreCase = true) ||
+                    com.tvbox.app.spider.SpiderSource.isJsApi(it.stringOrNull("api") ?: "")
+            } == true
         }
         return hasSpider && hasSpiderSite
     }
@@ -104,37 +112,54 @@ object SourceConfigCodec {
         val globalSpider = config.spider.trim()
         val lines = mutableListOf<CustomVideoApiLine>()
         var skipped = 0
+        var pyCount = 0
         config.sites.forEach { site ->
             val api = site.api.trim()
-            if (site.type != 3 || !api.startsWith("csp_")) {
-                // type:1 的普通接口仍按原样归一化后纳入。
-                val normalized = if (api.startsWith("http", ignoreCase = true)) normalize(api) else null
-                if (normalized != null) {
-                    lines += CustomVideoApiLine(
-                        id = "custom_${stableId(normalized)}",
-                        name = site.name.ifBlank { site.key }.ifBlank { normalized.substringAfter("//").substringBefore('/') },
-                        baseUrl = normalized,
+            val name = site.name.ifBlank { site.key }
+            // 站点分发按 api 形态决定（对齐 FongMi）：csp_ → jar spider；.js → JS spider；
+            // .py → 保留建模但无运行时；http → MacCMS 直连。不再按 type 粗暴丢弃 type 0/4。
+            when {
+                api.startsWith("csp_", ignoreCase = true) ||
+                    com.tvbox.app.spider.SpiderSource.isJsApi(api) ||
+                    com.tvbox.app.spider.SpiderSource.isPyApi(api) -> {
+                    val jar = site.resolveJar(globalSpider)
+                    if (api.startsWith("csp_", ignoreCase = true) && jar.isBlank()) {
+                        // csp_ 站点没有可用 jar（站点级与全局 spider 都为空）：无法实例化入口类。
+                        skipped++
+                        return@forEach
+                    }
+                    if (com.tvbox.app.spider.SpiderSource.isPyApi(api)) pyCount++
+                    val spiderSource = com.tvbox.app.spider.SpiderSource(
+                        api = api,
+                        siteKey = site.key.ifBlank { api },
+                        ext = site.extAsString(),
+                        jar = jar,
+                        name = name,
+                        searchable = site.searchable != 0,
+                        quickSearch = site.quickSearch != 0,
+                        type = site.type,
+                        filterable = site.filterable != 0,
+                        header = site.headerAsString(),
+                        categories = site.categoriesAsString(),
                     )
-                } else skipped++
-                return@forEach
+                    lines += CustomVideoApiLine(
+                        id = "spider_${stableId("$api|${site.key}")}",
+                        name = name,
+                        baseUrl = com.tvbox.app.spider.SpiderSourceCodec.encode(spiderSource),
+                    )
+                }
+                else -> {
+                    // 普通接口（type 1 等按 http 形态识别）归一化后纳入。
+                    val normalized = if (api.startsWith("http", ignoreCase = true)) normalize(api) else null
+                    if (normalized != null) {
+                        lines += CustomVideoApiLine(
+                            id = "custom_${stableId(normalized)}",
+                            name = name.ifBlank { normalized.substringAfter("//").substringBefore('/') },
+                            baseUrl = normalized,
+                        )
+                    } else skipped++
+                }
             }
-            val jar = site.resolveJar(globalSpider)
-            if (jar.isBlank()) { skipped++; return@forEach }
-            val spiderSource = com.tvbox.app.spider.SpiderSource(
-                api = api,
-                siteKey = site.key.ifBlank { api },
-                ext = site.extAsString(),
-                jar = jar,
-                name = site.name.ifBlank { site.key },
-                searchable = site.searchable != 0,
-                quickSearch = site.quickSearch != 0,
-            )
-            val pseudoUrl = com.tvbox.app.spider.SpiderSourceCodec.encode(spiderSource)
-            lines += CustomVideoApiLine(
-                id = "spider_${stableId("$api|${site.key}")}",
-                name = site.name.ifBlank { site.key },
-                baseUrl = pseudoUrl,
-            )
         }
         val liveUrls = mutableListOf<String>()
         val liveEpgUrls = mutableListOf<String>()
@@ -157,6 +182,7 @@ object SourceConfigCodec {
                 skipped = skipped,
                 liveEpgUrls = liveEpgUrls,
                 webTvConfigRaw = raw,
+                pyCount = pyCount,
             ),
             error = null,
         )
@@ -216,24 +242,60 @@ object SourceConfigCodec {
             val liveUrls = mutableListOf<String>()
             val liveEpgUrls = mutableListOf<String>()
             var skipped = 0
+            var pyCount = 0
+            // 普通订阅也可能带全局 spider 声明（jar 多段串）：type 0 的 csp_ 站点依赖它实例化。
+            val globalSpider = root.stringOrNull("spider").orEmpty()
             tvboxSites.forEach { element ->
                 val item = element as? JsonObject ?: return@forEach
                 val type = item.intOrNull("type")
-                // TVBox type 0/other are crawler or shell sources which this app cannot fetch.
-                val target = item.stringOrNull("api") ?: item.stringOrNull("url")
-                if (type != null && type != 1L) {
-                    skipped++
-                    return@forEach
-                }
-                if (target.isNullOrBlank()) return@forEach
-                val normalized = normalize(target) ?: run { skipped++; return@forEach }
+                val target = (item.stringOrNull("api") ?: item.stringOrNull("url"))?.trim()
+                if (target.isNullOrBlank()) { skipped++; return@forEach }
                 val name = (item.stringOrNull("name") ?: item.stringOrNull("key") ?: "").trim()
-                    .ifBlank { normalized.substringAfter("//").substringBefore('/') }
-                lines += CustomVideoApiLine(
-                    id = "custom_${stableId(normalized)}",
-                    name = name,
-                    baseUrl = normalized,
-                )
+                    .ifBlank { target.substringAfter("//").substringBefore('/') }
+                // 站点分发按 api 形态决定（对齐 FongMi），不再按 type 粗暴丢弃：
+                // csp_ → jar spider（type 0/3）；.js → JS spider（type 3/4）；
+                // .py → 保留建模（无 Python 运行时，导入后明确提示）；http → MacCMS 直连（type 1）。
+                when {
+                    target.startsWith("csp_", ignoreCase = true) ||
+                        com.tvbox.app.spider.SpiderSource.isJsApi(target) ||
+                        com.tvbox.app.spider.SpiderSource.isPyApi(target) -> {
+                        val jar = item.stringOrNull("jar").orEmpty().ifBlank { globalSpider }
+                        if (target.startsWith("csp_", ignoreCase = true) && jar.isBlank()) {
+                            // csp_ 站点没有站点级 jar、配置也没有全局 spider：无法实例化入口类。
+                            skipped++
+                            return@forEach
+                        }
+                        if (com.tvbox.app.spider.SpiderSource.isPyApi(target)) pyCount++
+                        lines += spiderPseudoLine(
+                            api = target,
+                            siteKey = (item.stringOrNull("key") ?: target).trim(),
+                            name = name,
+                            ext = item.jsonFieldAsString("ext"),
+                            jar = jar,
+                            type = type?.toInt()
+                                ?: if (target.startsWith("csp_", ignoreCase = true)) 3 else 4,
+                            searchable = item.intOrNull("searchable")?.let { it != 0L } ?: true,
+                            quickSearch = item.intOrNull("quickSearch")?.let { it != 0L } ?: false,
+                            filterable = item.intOrNull("filterable")?.let { it != 0L } ?: true,
+                            header = item.jsonFieldAsString("header"),
+                            categories = item.jsonFieldAsString("categories"),
+                        )
+                    }
+                    else -> {
+                        // 仅 type 1（或未标注 type）的 http 直连按 MacCMS 归一化纳入；
+                        // 其余 type（0/2 等）带 http api 的是生态里的爬虫壳/不可承载站点，维持跳过。
+                        if (type != null && type != 1L) {
+                            skipped++
+                            return@forEach
+                        }
+                        val normalized = normalize(target) ?: run { skipped++; return@forEach }
+                        lines += CustomVideoApiLine(
+                            id = "custom_${stableId(normalized)}",
+                            name = name,
+                            baseUrl = normalized,
+                        )
+                    }
+                }
             }
             // 排除 URL 重复的源（与 TVBox/网页版导入一致，带 query 的地址按去掉 query 后比对）。
             val distinctLines = normalizeLines(lines)
@@ -260,6 +322,7 @@ object SourceConfigCodec {
                     liveUrls = liveUrls.distinct(),
                     skipped = skipped,
                     liveEpgUrls = liveEpgUrls,
+                    pyCount = pyCount,
                 ),
                 error = null,
             )
@@ -368,6 +431,53 @@ object SourceConfigCodec {
 
     private fun stableId(baseUrl: String): String {
         return Integer.toUnsignedString(baseUrl.lowercase().hashCode(), 36)
+    }
+
+    /**
+     * 把 spider 站点编码进伪 URL 生成 CustomVideoApiLine。site 原始字段
+     * （type/ext/jar/searchable/quickSearch/filterable/header/categories）全部随伪 URL 携带，
+     * 不在导入阶段丢弃。
+     */
+    private fun spiderPseudoLine(
+        api: String,
+        siteKey: String,
+        name: String,
+        ext: String,
+        jar: String,
+        type: Int,
+        searchable: Boolean,
+        quickSearch: Boolean,
+        filterable: Boolean,
+        header: String,
+        categories: String,
+    ): CustomVideoApiLine {
+        val source = com.tvbox.app.spider.SpiderSource(
+            api = api,
+            siteKey = siteKey.ifBlank { api },
+            ext = ext,
+            jar = jar,
+            name = name,
+            searchable = searchable,
+            quickSearch = quickSearch,
+            type = type,
+            filterable = filterable,
+            header = header,
+            categories = categories,
+        )
+        return CustomVideoApiLine(
+            id = "spider_${stableId("$api|$siteKey")}",
+            name = name,
+            baseUrl = com.tvbox.app.spider.SpiderSourceCodec.encode(source),
+        )
+    }
+
+    /** JsonObject 字段原样取值：primitive → 文本，object/array → JSON 序列化文本。 */
+    private fun JsonObject.jsonFieldAsString(key: String): String = when (val element = this[key]) {
+        null -> ""
+        is kotlinx.serialization.json.JsonPrimitive -> element.content
+        is JsonObject -> element.toString()
+        is JsonArray -> element.toString()
+        else -> ""
     }
 
     private fun JsonObject.stringOrNull(key: String): String? {

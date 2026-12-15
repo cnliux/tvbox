@@ -791,6 +791,11 @@ class TvBoxViewModel(
                 .getOrDefault(AppSettings())
             repository.updateCustomApiLines(settings.customVideoApiLines.toApiLines())
             repository.setDisabledLineIds(settings.blockedSourceIds.toSet())
+            // 进程重启后 SpiderRuntime 的 jar 信任锚点是空的：从已导入源（spider 伪 URL）重放，
+            // 否则爬虫源会在 JarLoader 的信任检查处被拒，表现正是「源能显示、点进去没有数据」。
+            com.tvbox.app.spider.SpiderRuntime.trustImportedSources(
+                settings.customVideoApiLines.map { it.baseUrl },
+            )
             // S5-29：ANR 保守模式下把搜索/详情源并发上限压到策略档位（6→3）；
             // 用户设置值更低时以用户值为准，取 min 即可，不写回设置（降级不落盘）。
             repository.setMaxParallelSourceRequests(
@@ -1767,6 +1772,7 @@ class TvBoxViewModel(
                     liveCount = entry.liveCount,
                 )
             },
+            activeSubscriptionId = settings.activeSubscriptionId,
             customLiveUrls = settings.liveSourceUrls,
             liveDefaultIndex = settings.liveSourceDefaultIndex,
             sites = sites,
@@ -1842,6 +1848,13 @@ class TvBoxViewModel(
                 val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == request.id.trim() }
                 if (entry == null) "订阅记录不存在，请刷新后重试。"
                 else "正在同步订阅：${entry.name}，完成后刷新本页查看结果。"
+            }
+            "subscription-switch" -> {
+                switchSubscriptionSource(request.id.trim())
+                // switchSubscriptionSource 内部异步拉取并更新 managerMessage；此处先给即时反馈。
+                val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == request.id.trim() }
+                if (entry == null) "订阅记录不存在，请刷新后重试。"
+                else "正在切换到订阅：${entry.name}，完成后刷新本页查看结果。"
             }
             "subscription-delete" -> {
                 deleteSubscriptionSource(request.id.trim())
@@ -4293,7 +4306,7 @@ class TvBoxViewModel(
             it.copy(
                 appSettings = settings,
                 // S3-19：EPG 地址变了，旧缓存的时间戳一并失效。
-                live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = "", epgLastError = null),
+                live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = null, epgLastError = null),
             )
         }
         saveSettings(settings)
@@ -5601,6 +5614,7 @@ class TvBoxViewModel(
                                 append("本次实际追加视频源 $newVideo 个、直播源 $newLive 个。")
                                 if (diff.removed > 0) append("现有 ${diff.removed} 个源不在订阅中，导入不会删除。")
                                 if (imported.skipped > 0) append("跳过 ${imported.skipped} 个无效条目。")
+                                if (imported.pyCount > 0) append("py 脚本站点 ${imported.pyCount} 个（暂不支持运行，仅保留）。")
                             }
                         }
                     }
@@ -5740,6 +5754,8 @@ class TvBoxViewModel(
                     customVideoApiLines = mergedCustom,
                     liveSourceUrls = current.appSettings.liveSourceUrls + newLiveUrls,
                     epgUrl = if (adoptImportedEpg) imported.liveEpgUrls.first() else current.appSettings.epgUrl,
+                    // 导入即把该订阅设为当前订阅：内容页按订阅分组筛选时默认落在刚导入的这批源上。
+                    activeSubscriptionId = subscriptionEntryId,
                     subscriptionSources = com.tvbox.app.domain.SubscriptionSourceStore.upsert(
                         current.appSettings.subscriptionSources,
                         subscriptionEntry,
@@ -5776,6 +5792,7 @@ class TvBoxViewModel(
                     if (adoptImportedEpg) append("，已启用订阅节目单地址")
                     if (previousEntry == null) append("，已登记订阅记录（可在源管理中同步或删除）")
                     if (imported.skipped > 0) append("，跳过 ${imported.skipped} 个无效条目")
+                    if (imported.pyCount > 0) append("，py 脚本站点 ${imported.pyCount} 个（暂不支持运行，仅保留）")
                     if (warehouseSummary.isNotEmpty()) append("，$warehouseSummary")
                     // 直播源校验摘要：每个源一行，失败的源给出具体原因。
                     liveDryRuns.forEach { (url, dryRun) ->
@@ -5801,7 +5818,7 @@ class TvBoxViewModel(
                 if (adoptImportedEpg) {
                     _state.update {
                         it.copy(
-                            live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = "", epgLastError = null),
+                            live = it.live.copy(epgByChannel = emptyMap(), epgLoaded = false, epgFetchedAtMs = 0L, epgUsedUrl = null, epgLastError = null),
                         )
                     }
                     loadLiveEpg(force = true)
@@ -5840,6 +5857,37 @@ class TvBoxViewModel(
     }
 
     /**
+     * 切换订阅：把该订阅设为当前订阅，并立即重新拉取订阅内容（重新下载/解码/解析并合并）。
+     *
+     * 不自动改首页源：订阅里既有 spider 站点（部分 jar 会主动结束进程），也有 drpy 之类的
+     * JS 接口，自动切过去反而会出现「没有数据」甚至闪退。用户可在首页源下拉按该订阅筛选后自行选源。
+     * 切换动作本身先落盘，拉取失败也不会把用户留在旧订阅上。
+     */
+    fun switchSubscriptionSource(id: String) {
+        viewModelScope.launch {
+            val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
+            if (entry == null) {
+                _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
+                return@launch
+            }
+            val before = _state.value.appSettings
+            if (before.activeSubscriptionId != id) {
+                val marked = before.copy(activeSubscriptionId = id)
+                saveSettings(marked)
+                _state.update { it.copy(appSettings = it.appSettings.copy(activeSubscriptionId = id)) }
+            }
+            val message = if (entry.url.isNotBlank()) {
+                importSourceConfigInternal(entry.url)
+            } else {
+                "已切换到订阅“${entry.name}”（粘贴导入，没有可重新拉取的地址）"
+            }
+            _state.update {
+                it.copy(source = it.source.copy(managerMessage = "$message；可在首页源下拉按该订阅选源"))
+            }
+        }
+    }
+
+    /**
      * 删除订阅源记录，并按记录撤下该订阅导入的视频源与直播源
      * （清理逻辑与 [deleteApiLine] / 直播源删除保持同一口径：屏蔽表、默认源下标、
      * 首页源选择都同步修正）。
@@ -5858,6 +5906,10 @@ class TvBoxViewModel(
                 customVideoApiLines = current.customVideoApiLines.filterNot { it.id in removal.videoLineIds },
                 blockedSourceIds = current.blockedSourceIds.filterNot { it in removal.videoLineIds },
                 sourceOrder = current.sourceOrder.filterNot { it in removal.videoLineIds },
+                // 删除订阅必须把记录本身一并写回，否则记录仍留在列表里、计数也不清空，
+                // 用户会看到「已删除订阅记录」但卡片还在（重复删除还会再次撤下同批源）。
+                subscriptionSources = removal.remaining,
+                activeSubscriptionId = if (current.activeSubscriptionId == id) "" else current.activeSubscriptionId,
             )
             // 撤直播源：与远程 live-delete 相同的默认源下标重算逻辑。
             val liveSettings = run {
@@ -6889,7 +6941,7 @@ class TvBoxViewModel(
                     epgLoaded = false,
                     // S3-19：换源即旧 EPG 时间戳失效。
                     epgFetchedAtMs = 0L,
-                    epgUsedUrl = "",
+                    epgUsedUrl = null,
                     epgLastError = null,
                 ),
             )

@@ -70,6 +70,9 @@ tools/*
 !tools/check_schema.sh
 web/
 *.stackdump
+# 根目录 config.json 是本地导入的订阅配置（含用户源地址），严禁入库
+/config.json
+design/
 
 # 本地验收测试工具（Debug-only，不入 Release 包，不入库）
 app/src/debug/

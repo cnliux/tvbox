@@ -625,10 +625,12 @@ private fun HomeScreen(
     }
     PageSurface { padding ->
         val apiLineName = state.selectedApiLine?.name ?: "资源"
+        // 站点源常用 total=Int.MAX_VALUE 表示「总数未知」，仓库层已归零：此时不显示「共 0 部」。
+        val totalSuffix = if (state.total > 0) " / 共 ${state.total} 部" else ""
         val homeSubtitle = when {
             state.isShowingDoubanHot -> "豆瓣热播 / 共 ${state.total} 部"
-            state.doubanHotFallbackActive -> "$apiLineName 最近更新 / 共 ${state.total} 部"
-            else -> "$apiLineName 数据 / 共 ${state.total} 部影片"
+            state.doubanHotFallbackActive -> "$apiLineName 最近更新$totalSuffix"
+            else -> "$apiLineName 数据$totalSuffix"
         }
         val allCategoryFocusRequester = remember { FocusRequester() }
         val navigationFocusRequester = remember { FocusRequester() }
@@ -1192,16 +1194,26 @@ private fun HomeSourceDropdownTitle(
                         onClick = { filter = ApiLineFilter.Builtin },
                     )
                     groups.filter { it.isSubscription }.forEach { group ->
+                        val subscriptionFilter = filterOfSubscription(group.subscriptionId)
+                        val active = group.subscriptionId != null &&
+                            group.subscriptionId == state.appSettings.activeSubscriptionId
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     when {
-                                        filter == filterOfSubscription(group.subscriptionId) -> "✓ ${group.label}"
+                                        active && filter == subscriptionFilter -> "✓ ${group.label} · 使用中"
+                                        active -> "${group.label} · 使用中"
+                                        filter == subscriptionFilter -> "✓ ${group.label}"
                                         else -> group.label
                                     },
                                 )
                             },
-                            onClick = { filter = filterOfSubscription(group.subscriptionId) },
+                            onClick = {
+                                filter = subscriptionFilter
+                                expanded = false
+                                // 切换订阅：设为当前订阅 + 重新拉取该订阅内容 + 首页源切到该订阅第一个源。
+                                group.subscriptionId?.let(actions::switchSubscriptionSource)
+                            },
                         )
                     }
                     HorizontalDivider()
@@ -2676,7 +2688,9 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                         val entry = subscriptions[index]
                         SourceSubscriptionRow(
                             entry = entry,
+                            active = entry.id == state.appSettings.activeSubscriptionId,
                             busy = state.sourceImporting,
+                            onSwitch = { actions.switchSubscriptionSource(entry.id) },
                             onSync = { actions.syncSubscriptionSource(entry.id) },
                             onDelete = { actions.deleteSubscriptionSource(entry.id) },
                         )
@@ -2844,7 +2858,7 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
             text = {
                 Column {
                     Text(
-                        text = "粘贴 TVBox JSON（含 sites 或加密壳 ** / 2423 AES）、storeHouse 或 sources.json 数组，也可直接输入订阅地址。",
+                        text = "粘贴 TVBox JSON（含 sites、csp_/JS 脚本站点或加密壳 ** / 2423 AES）、storeHouse 或 sources.json 数组，也可直接输入订阅地址。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2922,12 +2936,15 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
 
 @Composable
 /**
- * 订阅源管理行：展示订阅名称/地址/最近导入的源数量，提供同步与删除操作。
- * 粘贴导入的记录没有地址，同步按钮隐藏。
+ * 订阅源管理行：展示订阅名称/地址/最近导入的源数量，提供切换、同步与删除操作。
+ * 切换 = 设为当前订阅 + 把首页源切到该订阅下的第一个源 + 重新拉取订阅内容；
+ * 粘贴导入的记录没有地址，同步按钮隐藏（切换仍可用，只是不重新拉取）。
  */
 private fun SourceSubscriptionRow(
     entry: com.tvbox.app.domain.SubscriptionSource,
+    active: Boolean,
     busy: Boolean,
+    onSwitch: () -> Unit,
     onSync: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -2937,10 +2954,20 @@ private fun SourceSubscriptionRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = entry.name,
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = entry.name,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (active) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "使用中",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             val address = entry.url.ifBlank { "粘贴配置导入（无地址）" }
             Text(
                 text = address,
@@ -2963,6 +2990,11 @@ private fun SourceSubscriptionRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                SettingsActionButton(
+                    text = if (active) "重新切换" else "切换",
+                    enabled = !busy,
+                    onClick = onSwitch,
+                )
                 if (entry.url.isNotBlank()) {
                     SettingsActionButton(text = "同步", enabled = !busy, onClick = onSync)
                 }

@@ -895,7 +895,7 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         // 复用 TvSourcesDetail 的 TextValueEditor 文本编辑模式，沿用 TvSettingsRow 焦点结构，不新增自定义焦点逻辑。
         // 副标题追加最近一次加载结果：成功展示实际生效地址，失败展示失败原因，不再让用户无从判断。
         val epgStatusText = when {
-            state.live.epgUsedUrl.isNotEmpty() -> "节目单已加载，实际地址 ${state.live.epgUsedUrl}"
+            !state.live.epgUsedUrl.isNullOrEmpty() -> "节目单已加载，实际地址 ${state.live.epgUsedUrl}"
             state.live.epgLoaded && state.live.epgLastError != null -> "节目单加载失败：${state.live.epgLastError}"
             else -> null
         }
@@ -1152,12 +1152,26 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 
 @Composable
 private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
-    // 卡 1：源入口（视频源 / IPTV 直播源）
+    // 卡 1：源入口（视频源 / 订阅源 / IPTV 直播源）
     TvSettingsGroup {
         TvSettingsRow(
             icon = Icons.AutoMirrored.Filled.List,
             title = "视频源",
             subtitle = state.selectedApiLine?.name ?: "未配置",
+            trailing = { TvFocusButton(text = "管理", onClick = actions::openVideoSourceManager) },
+        )
+        SettingsGroupDivider()
+        // 订阅源：入口设在设置卡片，跳转源管理页完成导入/同步/切换/删除。
+        TvSettingsRow(
+            icon = Icons.AutoMirrored.Filled.List,
+            title = "订阅源",
+            subtitle = if (state.appSettings.subscriptionSources.isNotEmpty()) {
+                "已登记 ${state.appSettings.subscriptionSources.size} 个订阅 · " +
+                    (state.appSettings.subscriptionSources
+                        .firstOrNull { it.id == state.appSettings.activeSubscriptionId }?.name ?: "未指定当前订阅")
+            } else {
+                "未导入订阅 · 支持地址导入（TVBox JSON / m3u）"
+            },
             trailing = { TvFocusButton(text = "管理", onClick = actions::openVideoSourceManager) },
         )
         SettingsGroupDivider()

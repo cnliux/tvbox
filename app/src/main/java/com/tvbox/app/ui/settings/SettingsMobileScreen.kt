@@ -1108,6 +1108,26 @@ private fun SourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             },
         )
         SettingsGroupDivider()
+        // 订阅源：入口设在设置卡片，跳转源管理页完成导入/同步/切换/删除。
+        SettingsRow(
+            icon = Icons.AutoMirrored.Filled.List,
+            title = "订阅源",
+            subtitle = if (state.appSettings.subscriptionSources.isNotEmpty()) {
+                "已登记 ${state.appSettings.subscriptionSources.size} 个订阅 · " +
+                    (state.appSettings.subscriptionSources
+                        .firstOrNull { it.id == state.appSettings.activeSubscriptionId }?.name ?: "未指定当前订阅")
+            } else {
+                "未导入订阅 · 支持地址导入（TVBox JSON / m3u）"
+            },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ScanConfigBadge(scanState = ScanConfigState.of(state.appSettings.subscriptionSources.isNotEmpty()))
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(onClick = actions::openVideoSourceManager) { Text("管理", color = TvColors.Accent) }
+                }
+            },
+        )
+        SettingsGroupDivider()
         SettingsRow(
             icon = Icons.AutoMirrored.Filled.List,
             title = "IPTV 直播源",
@@ -1215,11 +1235,11 @@ private fun SourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             TextSettingRow("点播 API UA", "跟随全局时留空", state.appSettings.uaForApi) { actions.updateScopedUserAgent("api", it) }
             SettingsGroupDivider()
             TextSettingRow("Spider / JAR UA", "跟随全局时留空", state.appSettings.uaForSpider) { actions.updateScopedUserAgent("spider", it) }
-            // P20：明确当前版本不执行 Spider/JAR 脚本，避免该 UA 输入行被误解为支持脚本执行。
+            // Spider/JAR 与 JS 脚本站点（type 0/3/4）已支持执行；此 UA 作用于 spider 自身的网络请求。
             InfoRow(
                 icon = Icons.Default.Info,
                 title = "Spider / JAR 说明",
-                subtitle = "当前版本不执行 Spider/JAR 脚本；此 UA 仅用于用户自定义请求头场景",
+                subtitle = "Spider jar 与 JS 脚本站点已支持执行；此 UA 用于 spider 脚本发起的网络请求",
             )
             SettingsGroupDivider()
             TextSettingRow("直播 M3U UA", "跟随全局时留空", state.appSettings.uaForLive) { actions.updateScopedUserAgent("live", it) }
@@ -1251,7 +1271,7 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         // EPG 地址：用户显式配置优先，未配置时用内置默认节目单，内置不可用时再尝试订阅自带（M3U url-tvg）。
         // 副标题追加最近一次加载结果：成功展示实际生效地址，失败展示失败原因。
         val epgStatusText = when {
-            state.live.epgUsedUrl.isNotEmpty() -> "节目单已加载，实际地址 ${state.live.epgUsedUrl}"
+            !state.live.epgUsedUrl.isNullOrEmpty() -> "节目单已加载，实际地址 ${state.live.epgUsedUrl}"
             state.live.epgLoaded && state.live.epgLastError != null -> "节目单加载失败：${state.live.epgLastError}"
             else -> null
         }

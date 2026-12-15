@@ -58,10 +58,10 @@ class ApiLineGroupsTest {
                 sub("s2", "后导入", listOf("dup", "own")),
             ),
         )
-        // s2 只拿到 own；dup 归 s1。
-        assertEquals(3, groups.size)
-        assertEquals(listOf("dup"), groups[1].lines.map { it.id })
-        assertEquals(listOf("own"), groups[2].lines.map { it.id })
+        // s2 只拿到 own；dup 归 s1。默认组为空时不生成空组（与 staleSubscriptionLineIdsAreSkipped 同一口径）。
+        assertEquals(2, groups.size)
+        assertEquals(listOf("dup"), groups[0].lines.map { it.id })
+        assertEquals(listOf("own"), groups[1].lines.map { it.id })
     }
 
     @Test

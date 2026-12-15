@@ -52,7 +52,7 @@ internal fun TvBoxUiState.applyEpgResult(
             epgByChannel = programs,
             epgLoaded = true,
             epgFetchedAtMs = if (programs.isEmpty()) 0L else fetchedAtMs,
-            epgUsedUrl = if (programs.isEmpty()) "" else usedUrl,
+            epgUsedUrl = if (programs.isEmpty()) null else usedUrl,
             epgLastError = failure,
         ),
     )

@@ -18,6 +18,9 @@ zxing = "3.5.3"
 junit = "4.13.2"
 composeUiTest = "1.11.2"
 windowSizeClass = "1.5.0-beta02"
+# JS spider 运行时（type 4 站点）：Rhino 脚本引擎 + Jsoup HTML 解析。
+rhino = "1.7.15"
+jsoup = "1.17.2"
 
 [libraries]
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
@@ -56,6 +59,8 @@ zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-window = { group = "androidx.window", name = "window", version.ref = "windowSizeClass" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version = "1.4.0" }
+rhino = { group = "org.mozilla", name = "rhino", version.ref = "rhino" }
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

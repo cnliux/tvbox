@@ -42,7 +42,8 @@ data class MacCmsResponse(
         return PagedMovies(
             page = page.asInt(defaultValue = 1).coerceAtLeast(1),
             pageCount = pagecount.asInt(defaultValue = 1).coerceAtLeast(1),
-            total = total.asInt(defaultValue = 0).coerceAtLeast(0),
+            // 部分 spider 用 Int.MAX_VALUE 表示「总数未知」：直接显示会变成「共 2147483647 部」。
+            total = total.asInt(defaultValue = 0).coerceAtLeast(0).let { if (it >= Int.MAX_VALUE) 0 else it },
             apiLine = apiLine,
             categories = categories.filterNot { it.typeId in blockedCategoryIds }.mapNotNull { it.toDomainOrNull() },
             movies = list.filterNot { it.typeId in blockedCategoryIds }.mapNotNull { it.toDomainOrNull(apiLine) },
@@ -53,6 +54,7 @@ data class MacCmsResponse(
 @Serializable
 data class CategoryDto(
     @SerialName("type_id")
+    @Serializable(with = FlexibleTypeId::class)
     val typeId: Int = 0,
     @SerialName("type_pid")
     val typePid: Int = 0,
@@ -75,6 +77,7 @@ data class VodDto(
     @SerialName("vod_id")
     val vodId: Long = 0L,
     @SerialName("type_id")
+    @Serializable(with = FlexibleTypeId::class)
     val typeId: Int = 0,
     @SerialName("type_name")
     val typeName: String = "",
