@@ -68,6 +68,9 @@ internal fun parseWebParses(items: List<JsonObject>): List<WebParse> = items.map
         val text = (value as? JsonPrimitive)?.content?.trim().takeUnless { it.isNullOrBlank() } ?: return@forEach
         val lower = key.trim().lowercase()
         if (lower !in PARSE_HEADER_ALLOWED) return@forEach
+        // `ua` 是 User-Agent 的别名：两者同时出现时保留显式 User-Agent，
+        // 不让 JSON 键顺序决定谁覆盖谁。
+        if (lower == "ua" && headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) return@forEach
         headers[if (lower == "ua") "User-Agent" else key.trim()] = text
     }
     // type 0 必须有 url，type 1 必须有 url，其余类型当前运行时不消费。

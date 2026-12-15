@@ -115,6 +115,9 @@ internal class PlDouyuSite : PlSite {
         for (cdn in cdns) {
             val data = try {
                 requestPlayData(roomId, quality.rate, cdn)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                // 协程取消必须原样抛出，否则页面退出后仍在后台续拉 CDN。
+                throw error
             } catch (error: Throwable) {
                 lastError = error
                 continue

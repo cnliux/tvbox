@@ -60,8 +60,9 @@ class PlSigningTest {
 
     @Test
     fun `斗鱼流 URL 拼接去尾首斜杠并 unquote`() {
+        // %2B 解成 '+'（Python unquote 语义）；字面 '+' 不会被当成空格。
         assertEquals(
-            "https://cdn.example.com/live/abc%2Bdef.flv",
+            "https://cdn.example.com/live/abc+def.flv",
             PlSigning.buildDouyuStreamUrl("https://cdn.example.com/live/", "%2Fabc%2Bdef.flv"),
         )
         // 完整签名地址直接返回。
