@@ -2,6 +2,8 @@ package com.tvbox.app.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,14 +21,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.tvbox.app.BuildConfig
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.QuantitySetting
+import com.tvbox.app.ui.TvBoxUiState
+import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.components.HeroStat
+import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.theme.TvColors
 
 /**
@@ -181,3 +195,254 @@ val settingsShortcutHelpText: String = """
     上一集/下一集键（或数字 1/3）：点播时切换剧集。
     信息键（INFO）：查看线路信息 / 节目单。
 """.trimIndent()
+
+// ─────────────────────── 方案 A：设置页双端共享原语 ───────────────────────
+
+/** 方案 A 规则①：小节标题（灰字粗体小标题），每个分类拆 2-4 个小节，标题置于该组上方。危险小节用红色强调。 */
+@Composable
+fun SettingsSectionHeader(
+    text: String,
+    danger: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        color = if (danger) TvColors.Danger else TvColors.TextTertiary,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = modifier,
+    )
+}
+
+/** 方案 A：关于页版本卡——版本号居中大字做视觉锚点。手机/TV 两端复用，版本取自 BuildConfig 随构建自动同步。 */
+@Composable
+fun SettingsVersionCard(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(TvColors.Surface)
+            .padding(vertical = 24.dp, horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "聚合视频",
+            color = TvColors.TextPrimary,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            color = TvColors.TextPrimary,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "Build ${BuildConfig.VERSION_CODE} · GPLv3 · 仅供技术研究使用",
+            color = TvColors.TextTertiary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+/** 方案 A：虚线边框（源快管 IPTV 未配置强调）。只画 1dp 虚线圆角描边，不影响内容布局。 */
+fun Modifier.sourceDashedBorder(color: Color, widthDp: Dp = 1.dp, radiusDp: Dp = 12.dp): Modifier =
+    drawBehind {
+        drawRoundRect(
+            color = color,
+            style = Stroke(
+                width = widthDp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f),
+            ),
+            cornerRadius = CornerRadius(radiusDp.toPx(), radiusDp.toPx()),
+        )
+    }
+
+/** 源快管行数据（手机/TV 两端共用）；key 仅用于按钮动作路由。 */
+data class SourceQuickRow(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val barColor: Color,
+    val unconfigured: Boolean,
+    val syncId: String = "",
+    val buttons: List<SourceQuickButton>,
+)
+
+data class SourceQuickButton(val actionId: String, val label: String, val primary: Boolean = false)
+
+/** 依据当前配置生成三行源快管数据：视频（青）/ 订阅（绿）/ IPTV 直播（橙）。 */
+fun sourceQuickRows(state: TvBoxUiState): List<SourceQuickRow> {
+    val s = state.appSettings
+    val subs = s.subscriptionSources
+    val activeName = subs.firstOrNull { it.id == s.activeSubscriptionId }?.name
+        ?: subs.firstOrNull()?.name
+    val iptvConfigured = s.liveSourceUrls.any { it.isNotBlank() }
+    return listOf(
+        SourceQuickRow(
+            key = "video",
+            title = "视频源",
+            subtitle = state.selectedApiLine?.name ?: "未配置",
+            barColor = Color(0xFF3CC9E0),
+            unconfigured = state.selectedApiLine == null,
+            buttons = listOf(SourceQuickButton("manage", "管理")),
+        ),
+        SourceQuickRow(
+            key = "subscription",
+            title = "订阅源",
+            subtitle = if (subs.isEmpty()) {
+                "未登记，同步可拉取线路"
+            } else {
+                "已登记 ${subs.size} 个" + if (activeName != null) " · $activeName" else ""
+            },
+            barColor = Color(0xFF34C98A),
+            unconfigured = false,
+            syncId = s.activeSubscriptionId.ifBlank { subs.firstOrNull()?.id ?: "" },
+            buttons = if (subs.isEmpty()) {
+                listOf(SourceQuickButton("manage", "导入", primary = true))
+            } else {
+                listOf(SourceQuickButton("sync", "同步", primary = true), SourceQuickButton("manage", "导入"))
+            },
+        ),
+        SourceQuickRow(
+            key = "iptv",
+            title = "IPTV 直播源",
+            subtitle = if (iptvConfigured) "已配置直播源" else "未配置，可直接导入 M3U / JSON",
+            barColor = Color(0xFFFF9A3C),
+            unconfigured = !iptvConfigured,
+            buttons = if (iptvConfigured) {
+                listOf(SourceQuickButton("manage", "管理"))
+            } else {
+                listOf(SourceQuickButton("manage", "导入", primary = true))
+            },
+        ),
+    )
+}
+
+/** 源快管按钮动作：管理/导入路由到对应源管理界面，同步则同步指定订阅源。 */
+fun handleSourceQuickAction(actions: TvBoxViewModel, row: SourceQuickRow, button: SourceQuickButton) {
+    when (button.actionId) {
+        "sync" -> actions.syncSubscriptionSource(row.syncId)
+        "manage" -> when (row.key) {
+            "iptv" -> actions.openLiveSourceManager()
+            else -> actions.openVideoSourceManager()
+        }
+        else -> Unit
+    }
+}
+
+/** 源快管行卡片（两端共用）：3dp 色条 + 标题/摘要 + 右侧按钮组；未配置时虚线强调。 */
+@Composable
+private fun SourceQuickCardRow(
+    row: SourceQuickRow,
+    button: @Composable (SourceQuickButton) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(TvColors.SurfaceRaised.copy(alpha = 0.5f))
+            .then(if (row.unconfigured) Modifier.sourceDashedBorder(row.barColor) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .padding(vertical = 8.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(row.barColor),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = row.title,
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                text = row.subtitle,
+                color = TvColors.TextTertiary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.buttons.forEach { b ->
+                button(b)
+            }
+        }
+    }
+}
+
+/** 源快管按钮：tv=true 时带 tvFocusScale 焦点反馈（遥控），false 为纯触摸。 */
+@Composable
+fun SourceQuickActionButton(
+    button: SourceQuickButton,
+    onClick: (SourceQuickButton) -> Unit,
+    tv: Boolean = false,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = (if (tv) Modifier.tvFocusScale(shape = shape) else Modifier)
+            .clip(shape)
+            .background(if (button.primary) TvColors.Accent.copy(alpha = 0.9f) else TvColors.SurfaceRaised)
+            .clickable(role = Role.Button, onClick = { onClick(button) })
+            .semantics { contentDescription = button.label }
+            .then(if (tv) Modifier.focusable() else Modifier)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = button.label,
+            color = if (button.primary) Color.White else TvColors.TextPrimary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (button.primary) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+/** 手机端「源快管」：一张卡内 3 行竖排（视频/订阅/IPTV），置于落地页 Hero 卡与分类卡之间。 */
+@Composable
+fun SourceQuickManageCard(state: TvBoxUiState, actions: TvBoxViewModel, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(TvColors.Surface)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        sourceQuickRows(state).forEach { row ->
+            SourceQuickCardRow(row = row) { btn ->
+                SourceQuickActionButton(
+                    button = btn,
+                    tv = false,
+                    onClick = { handleSourceQuickAction(actions, row, it) },
+                )
+            }
+        }
+    }
+}
+
+/** TV 端「源快管」：三张卡横排，按钮走遥控焦点。 */
+@Composable
+fun TvSourceQuickManageRow(state: TvBoxUiState, actions: TvBoxViewModel, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        sourceQuickRows(state).forEach { row ->
+            Box(Modifier.weight(1f)) {
+                SourceQuickCardRow(row = row) { btn ->
+                    SourceQuickActionButton(
+                        button = btn,
+                        tv = true,
+                        onClick = { handleSourceQuickAction(actions, row, it) },
+                    )
+                }
+            }
+        }
+    }
+}
