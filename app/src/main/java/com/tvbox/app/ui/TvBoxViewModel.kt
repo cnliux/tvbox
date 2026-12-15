@@ -789,8 +789,7 @@ class TvBoxViewModel(
         viewModelScope.launch {
             val settings = runCatching { appSettingsRepository.getSettings() }
                 .getOrDefault(AppSettings())
-            repository.updateCustomApiLines(settings.customVideoApiLines.toApiLines())
-            repository.setDisabledLineIds(settings.blockedSourceIds.toSet())
+            applySourceSettings(settings)
             // 进程重启后 SpiderRuntime 的 jar 信任锚点是空的：从已导入源（spider 伪 URL）重放，
             // 否则爬虫源会在 JarLoader 的信任检查处被拒，表现正是「源能显示、点进去没有数据」。
             com.tvbox.app.spider.SpiderRuntime.trustImportedSources(
@@ -813,7 +812,7 @@ class TvBoxViewModel(
             com.tvbox.app.data.network.GlobalUserAgent.value = UserAgentSetting.resolve(settings.customUserAgent)
             applyLiveSourceConfig(settings)
             val availableApiLines = orderApiLines(repository.apiLines, settings.sourceOrder)
-            val allApiLines = orderApiLines(repository.allApiLines, settings.sourceOrder)
+            val allApiLines = allApiLinesFor(settings)
             val selectedApiLineId = settings.homeApiLineId
                 .takeIf { apiLineId -> availableApiLines.any { it.id == apiLineId } }
                 ?: defaultApiLineId
@@ -2123,14 +2122,30 @@ class TvBoxViewModel(
         val customLines = (currentSettings.customVideoApiLines
             .filterNot { it.id == customLine.id || it.baseUrl.equals(customLine.baseUrl, ignoreCase = true) } +
             customLine)
+        // 手动添加的接口归入当前订阅：仓库只加载当前订阅的源，
+        // 不登记到订阅里会被隔离规则挡在首页之外。
+        val activeId = currentSettings.activeSubscriptionId
+        val subscriptions = if (activeId.isBlank()) {
+            currentSettings.subscriptionSources
+        } else {
+            currentSettings.subscriptionSources.map { entry ->
+                if (entry.id == activeId) {
+                    val ids = (entry.videoLineIds + customLine.id).distinct()
+                    entry.copy(videoLineIds = ids, videoCount = ids.size)
+                } else {
+                    entry
+                }
+            }
+        }
         val settings = currentSettings.copy(
             homeApiLineId = customLine.id,
             customVideoApiLines = customLines,
+            subscriptionSources = subscriptions,
         )
         saveSettings(settings)
-        repository.updateCustomApiLines(settings.customVideoApiLines.toApiLines())
-        val ordered = orderApiLines(repository.apiLines, settings.sourceOrder)
-        val allLines = orderApiLines(repository.allApiLines, settings.sourceOrder)
+        applySourceSettings(settings)
+        val ordered = availableApiLinesFor(settings)
+        val allLines = allApiLinesFor(settings)
         _state.update {
             it.copy(
                 apiLines = ordered,
@@ -5009,7 +5024,7 @@ class TvBoxViewModel(
                 _state.update {
                     it.copy(
                         apiLines = sorted,
-                        allSourceLines = orderApiLines(repository.allApiLines, settings.sourceOrder),
+                        allSourceLines = allApiLinesFor(settings),
                         appSettings = settings,
                         source = it.source.copy(
                             testing = false,
@@ -5142,7 +5157,7 @@ class TvBoxViewModel(
             _state.update {
                 it.copy(
                     apiLines = sorted,
-                    allSourceLines = orderApiLines(repository.allApiLines, settings.sourceOrder),
+                    allSourceLines = allApiLinesFor(settings),
                     appSettings = settings,
                 )
             }
@@ -5241,23 +5256,42 @@ class TvBoxViewModel(
         _state.update {
             it.copy(
                 apiLines = sorted,
-                allSourceLines = orderApiLines(repository.allApiLines, settings.sourceOrder),
+                allSourceLines = allApiLinesFor(settings),
                 appSettings = settings,
                 source = it.source.copy(managerMessage = "已按测速排序（最快在前）"),
             )
         }
     }
 
+    /**
+     * 把设置应用到点播仓库。对齐 FongMi/TV：仓库只装载「当前订阅」的视频源，
+     * 其余订阅的源仍保存在 customVideoApiLines 里，但不在首页/搜索里混排。
+     * 没有活动订阅时保持旧行为（全部源可用）。
+     */
     private fun applySourceSettings(settings: AppSettings) {
-        repository.updateCustomApiLines(settings.customVideoApiLines.toApiLines())
+        val activeIds = com.tvbox.app.domain.SubscriptionSourceStore.activeVideoIds(
+            subscriptions = settings.subscriptionSources,
+            activeSubscriptionId = settings.activeSubscriptionId,
+        )
+        val activeLines = if (activeIds == null) {
+            settings.customVideoApiLines
+        } else {
+            settings.customVideoApiLines.filter { it.id in activeIds }
+        }
+        repository.updateCustomApiLines(activeLines.toApiLines())
         repository.setDisabledLineIds(settings.blockedSourceIds.toSet())
+        // 站点级 header 只对当前生效源注册，避免不同订阅同名地址互相污染。
+        com.tvbox.app.data.MacCmsNetwork.setLineHeaders(
+            activeLines.associate { it.baseUrl to it.header },
+        )
     }
 
     private fun availableApiLinesFor(settings: AppSettings): List<ApiLine> =
         orderApiLines(repository.apiLines, settings.sourceOrder)
 
+    /** 管理页需要看到全部已导入源（含非当前订阅），不能只取仓库里的活动源。 */
     private fun allApiLinesFor(settings: AppSettings): List<ApiLine> =
-        orderApiLines(repository.allApiLines, settings.sourceOrder)
+        orderApiLines(settings.customVideoApiLines.toApiLines(), settings.sourceOrder)
 
     private fun resolveHomeSelection(
         settings: AppSettings,
@@ -5330,6 +5364,50 @@ class TvBoxViewModel(
                 source = it.source.copy(
                     latencies = it.source.latencies.filterKeys { k -> k !in allCustomIds },
                     managerMessage = "已一键删除全部自定义视频源（${allCustomIds.size} 个）",
+                ),
+            )
+        }
+        persistSourceLatencies()
+        if (selectionMissing) {
+            switchHomeApiLine(finalSettings.homeApiLineId)
+        }
+    }
+
+    /**
+     * 删除未被任何订阅登记的源（订阅记录功能上线前导入的历史源、或手工添加的源）。
+     * 这些源在首页源下拉里全部落在「内置与自定义」组；按订阅记录的 videoLineIds
+     * 反推归属，一次性撤下，避免用户逐个删除几百条。
+     */
+    fun deleteUnownedSources() {
+        val current = _state.value
+        if (current.source.testing || current.source.importing) return
+        val unownedIds = com.tvbox.app.domain.SubscriptionSourceStore.unownedVideoIds(
+            allLineIds = current.appSettings.customVideoApiLines.map { it.id },
+            subscriptions = current.appSettings.subscriptionSources,
+        )
+        if (unownedIds.isEmpty()) {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "没有未归属订阅的视频源")) }
+            return
+        }
+        val settings = current.appSettings.copy(
+            customVideoApiLines = current.appSettings.customVideoApiLines.filterNot { it.id in unownedIds },
+            blockedSourceIds = current.appSettings.blockedSourceIds.filterNot { it in unownedIds },
+            sourceOrder = current.appSettings.sourceOrder.filterNot { it in unownedIds },
+        )
+        applySourceSettings(settings)
+        val available = availableApiLinesFor(settings)
+        val allLines = allApiLinesFor(settings)
+        val (finalSettings, selectionMissing) = resolveHomeSelection(settings, available)
+        saveSettings(finalSettings)
+        _state.update {
+            it.copy(
+                apiLines = available,
+                allSourceLines = allLines,
+                selectedApiLineId = finalSettings.homeApiLineId,
+                appSettings = finalSettings,
+                source = it.source.copy(
+                    latencies = it.source.latencies.filterKeys { key -> key !in unownedIds },
+                    managerMessage = "已删除未归属订阅的视频源（${unownedIds.size} 个）",
                 ),
             )
         }
@@ -5685,12 +5763,29 @@ class TvBoxViewModel(
                 // 旧实现把子 URL 当 MacCMS API 直连，真仓库源会全部变死源。
                 val imported: SourceConfigCodec.ImportedSources
                 var warehouseSummary = ""
+                var warehouseChildren: List<WarehouseChild> = emptyList()
                 if (importedBase.warehouseEntries.isEmpty()) {
                     imported = importedBase
                 } else {
-                    val expanded = expandWarehouseSources(importedBase, configFetcher)
-                    imported = expanded.data
-                    warehouseSummary = expanded.summary
+                    // 对齐 FongMi/TV `VodConfig.parseDepot`：多仓只给每条子配置建记录，
+                    // 当前只加载第一条；其余在用户切换订阅时再拉取。
+                    // 旧实现一次拉 30+ 条子配置并全部合并，既会卡几分钟，也让所有源混在一起。
+                    val entries = importedBase.warehouseEntries
+                    val first = entries.first()
+                    val firstData = fetchWarehouseChild(first, configFetcher)
+                    imported = firstData ?: SourceConfigCodec.ImportedSources(
+                        lines = emptyList(),
+                        liveUrls = emptyList(),
+                        skipped = 1,
+                    )
+                    warehouseChildren = entries.map { entry ->
+                        WarehouseChild(entry, if (entry.url == first.url) firstData else null)
+                    }
+                    warehouseSummary = buildString {
+                        append("仓库源：已登记 ${entries.size} 条子配置，当前加载第 1 条")
+                        if (firstData == null) append("（第一条拉取失败，可在订阅源中重试）")
+                        append("；其余子配置可在订阅源中切换")
+                    }
                 }
                 val current = _state.value
                 val existingUrls = current.appSettings.customVideoApiLines
@@ -5731,35 +5826,73 @@ class TvBoxViewModel(
                 } else {
                     com.tvbox.app.domain.SubscriptionSourceStore.entryIdForContent(decoded)
                 }
-                val previousEntry = current.appSettings.subscriptionSources.firstOrNull { it.id == subscriptionEntryId }
-                val subscriptionVideoIds = (previousEntry?.videoLineIds.orEmpty() + newLines.map { it.id }).distinct()
-                val subscriptionLiveUrls = (previousEntry?.liveUrls.orEmpty() + newLiveUrls).distinct()
-                val subscriptionEntry = com.tvbox.app.domain.SubscriptionSource(
-                    id = subscriptionEntryId,
-                    name = if (isUrl) {
-                        runCatching { java.net.URI(text.trim()).host }
-                            .getOrNull()?.takeIf { it.isNotBlank() }
-                            ?: text.trim().substringAfter("//").substringBefore('/').ifBlank { "订阅" }
-                    } else {
-                        "粘贴配置"
-                    },
-                    url = if (isUrl) text.trim() else "",
-                    videoLineIds = subscriptionVideoIds,
-                    liveUrls = subscriptionLiveUrls,
-                    videoCount = subscriptionVideoIds.size,
-                    liveCount = subscriptionLiveUrls.size,
-                    importedAtMs = System.currentTimeMillis(),
-                )
+                // 订阅登记：普通订阅登记为一条；多仓展开的每个子配置各登记一条，
+                // 否则几十条子配置的源会全部落到同一个订阅组（用户反馈的「全被合集到一起」）。
+                // videoLineIds 取「历史 ∪ 本次配置解析出的全部源」，而不是只取新增源：
+                // 重复导入/配置升级时，已存在的源也必须归属该订阅，否则会留在默认组。
+                fun buildSubscriptionEntry(
+                    id: String,
+                    name: String,
+                    url: String,
+                    lines: List<CustomVideoApiLine>,
+                    liveUrls: List<String>,
+                ): com.tvbox.app.domain.SubscriptionSource {
+                    val previous = current.appSettings.subscriptionSources.firstOrNull { it.id == id }
+                    val videoIds = (previous?.videoLineIds.orEmpty() + lines.map { it.id }).distinct()
+                    val live = (previous?.liveUrls.orEmpty() + liveUrls).distinct()
+                    return com.tvbox.app.domain.SubscriptionSource(
+                        id = id,
+                        name = name,
+                        url = url,
+                        videoLineIds = videoIds,
+                        liveUrls = live,
+                        videoCount = videoIds.size,
+                        liveCount = live.size,
+                        importedAtMs = System.currentTimeMillis(),
+                    )
+                }
+                val subscriptionEntries = if (warehouseChildren.isEmpty()) {
+                    listOf(
+                        buildSubscriptionEntry(
+                            id = subscriptionEntryId,
+                            name = if (isUrl) {
+                                runCatching { java.net.URI(text.trim()).host }
+                                    .getOrNull()?.takeIf { it.isNotBlank() }
+                                    ?: text.trim().substringAfter("//").substringBefore('/').ifBlank { "订阅" }
+                            } else {
+                                "粘贴配置"
+                            },
+                            url = if (isUrl) text.trim() else "",
+                            lines = imported.lines,
+                            liveUrls = imported.liveUrls,
+                        ),
+                    )
+                } else {
+                    warehouseChildren.map { child ->
+                        buildSubscriptionEntry(
+                            id = com.tvbox.app.domain.SubscriptionSourceStore.entryIdForUrl(child.entry.url),
+                            name = child.entry.name.ifBlank {
+                                runCatching { java.net.URI(child.entry.url).host }.getOrNull()
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: child.entry.url.substringAfter("//").substringBefore('/')
+                            },
+                            url = child.entry.url,
+                            lines = child.data?.lines.orEmpty(),
+                            liveUrls = child.data?.liveUrls.orEmpty(),
+                        )
+                    }
+                }
+                val mergedSubscriptions = subscriptionEntries.fold(current.appSettings.subscriptionSources) { acc, entry ->
+                    com.tvbox.app.domain.SubscriptionSourceStore.upsert(acc, entry)
+                }
                 val settings = current.appSettings.copy(
                     customVideoApiLines = mergedCustom,
                     liveSourceUrls = current.appSettings.liveSourceUrls + newLiveUrls,
                     epgUrl = if (adoptImportedEpg) imported.liveEpgUrls.first() else current.appSettings.epgUrl,
                     // 导入即把该订阅设为当前订阅：内容页按订阅分组筛选时默认落在刚导入的这批源上。
-                    activeSubscriptionId = subscriptionEntryId,
-                    subscriptionSources = com.tvbox.app.domain.SubscriptionSourceStore.upsert(
-                        current.appSettings.subscriptionSources,
-                        subscriptionEntry,
-                    ),
+                    // 多仓展开时取第一条子配置（其余子配置各自成组，可在下拉里单独切换）。
+                    activeSubscriptionId = subscriptionEntries.firstOrNull()?.id ?: subscriptionEntryId,
+                    subscriptionSources = mergedSubscriptions,
                 )
                 applySourceSettings(settings)
                 applyLiveSourceConfig(settings)
@@ -5779,7 +5912,10 @@ class TvBoxViewModel(
                 }
                 val ordered = availableApiLinesFor(settings)
                 val allLines = allApiLinesFor(settings)
-                saveSettings(settings)
+                // 切订阅后旧首页源可能不在新订阅里：立即回落到新订阅的第一个源，
+                // 否则首页仍停在旧源（FongMi 切换配置后站点列表整体替换的同一语义）。
+                val (finalSettings, selectionMissing) = resolveHomeSelection(settings, ordered)
+                saveSettings(finalSettings)
                 val message = buildString {
                     val addedParts = mutableListOf<String>()
                     if (newLines.isNotEmpty()) addedParts += "新增 ${newLines.size} 个视频源"
@@ -5790,7 +5926,12 @@ class TvBoxViewModel(
                         append(addedParts.joinToString("，"))
                     }
                     if (adoptImportedEpg) append("，已启用订阅节目单地址")
-                    if (previousEntry == null) append("，已登记订阅记录（可在源管理中同步或删除）")
+                    val newSubscriptionCount = subscriptionEntries.count { entry ->
+                        current.appSettings.subscriptionSources.none { it.id == entry.id }
+                    }
+                    if (newSubscriptionCount > 0) {
+                        append("，已登记 $newSubscriptionCount 条订阅记录（可在源管理中同步或删除）")
+                    }
                     if (imported.skipped > 0) append("，跳过 ${imported.skipped} 个无效条目")
                     if (imported.pyCount > 0) append("，py 脚本站点 ${imported.pyCount} 个（暂不支持运行，仅保留）")
                     if (warehouseSummary.isNotEmpty()) append("，$warehouseSummary")
@@ -5810,9 +5951,13 @@ class TvBoxViewModel(
                     it.copy(
                         apiLines = ordered,
                         allSourceLines = allLines,
-                        appSettings = settings,
+                        selectedApiLineId = finalSettings.homeApiLineId,
+                        appSettings = finalSettings,
                         source = it.source.copy(importing = false, managerMessage = message),
                     )
+                }
+                if (selectionMissing) {
+                    switchHomeApiLine(finalSettings.homeApiLineId)
                 }
                 // 订阅 lives[].epg 启用后立即拉取节目单（状态已含新 epgUrl，否则要等下次进入直播页）。
                 if (adoptImportedEpg) {
@@ -5900,20 +6045,30 @@ class TvBoxViewModel(
                 _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
                 return@launch
             }
-            val removedLineCount = current.customVideoApiLines.count { it.id in removal.videoLineIds }
-            val removedLiveCount = current.liveSourceUrls.count { it in removal.liveUrls }
+            // 同一条源可能被多个订阅登记（配置重叠）：只撤下已无任何剩余订阅认领的源，
+            // 否则删除订阅 B 会把订阅 A 仍在用的同 id 源一起删掉。
+            val removeVideoIds = com.tvbox.app.domain.SubscriptionSourceStore.removableVideoIds(removal)
+            val removeLiveUrls = com.tvbox.app.domain.SubscriptionSourceStore.removableLiveUrls(removal)
+            val removedLineCount = current.customVideoApiLines.count { it.id in removeVideoIds }
+            val removedLiveCount = current.liveSourceUrls.count { it in removeLiveUrls }
             val settings = current.copy(
-                customVideoApiLines = current.customVideoApiLines.filterNot { it.id in removal.videoLineIds },
-                blockedSourceIds = current.blockedSourceIds.filterNot { it in removal.videoLineIds },
-                sourceOrder = current.sourceOrder.filterNot { it in removal.videoLineIds },
+                customVideoApiLines = current.customVideoApiLines.filterNot { it.id in removeVideoIds },
+                blockedSourceIds = current.blockedSourceIds.filterNot { it in removeVideoIds },
+                sourceOrder = current.sourceOrder.filterNot { it in removeVideoIds },
                 // 删除订阅必须把记录本身一并写回，否则记录仍留在列表里、计数也不清空，
                 // 用户会看到「已删除订阅记录」但卡片还在（重复删除还会再次撤下同批源）。
                 subscriptionSources = removal.remaining,
-                activeSubscriptionId = if (current.activeSubscriptionId == id) "" else current.activeSubscriptionId,
+                // 删除当前订阅后切到剩余订阅的第一条：保持「一次只加载一份配置」，
+                // 避免 activeSubscriptionId 为空导致仓库回退到全部源混排。
+                activeSubscriptionId = if (current.activeSubscriptionId == id) {
+                    removal.remaining.firstOrNull()?.id.orEmpty()
+                } else {
+                    current.activeSubscriptionId
+                },
             )
             // 撤直播源：与远程 live-delete 相同的默认源下标重算逻辑。
             val liveSettings = run {
-                val removedLive = removal.liveUrls
+                val removedLive = removeLiveUrls
                 if (removedLive.isEmpty()) settings else {
                     val defaultUrl = settings.liveSourceUrls.getOrNull(settings.liveSourceDefaultIndex)
                     val remaining = settings.liveSourceUrls - removedLive
@@ -5937,7 +6092,7 @@ class TvBoxViewModel(
                     selectedApiLineId = finalSettings.homeApiLineId,
                     appSettings = finalSettings,
                     source = it.source.copy(
-                        latencies = it.source.latencies.filterKeys { key -> key !in removal.videoLineIds },
+                        latencies = it.source.latencies.filterKeys { key -> key !in removeVideoIds },
                         managerMessage = "已删除订阅记录，撤下 $removedLineCount 个视频源、" +
                             "$removedLiveCount 个直播源",
                     ),
@@ -5950,57 +6105,34 @@ class TvBoxViewModel(
         }
     }
 
-    /** 仓库展开结果：合并后的导入数据 + 给用户看的摘要。 */
-    private data class WarehouseExpansion(
-        val data: SourceConfigCodec.ImportedSources,
-        val summary: String,
+    /**
+     * 多仓的单条子配置。`data` 为 null 表示该子配置尚未加载（其余子配置在用户切换时再拉取），
+     * 但仍要保留订阅记录，供「订阅源」列表切换/同步。
+     */
+    private data class WarehouseChild(
+        val entry: SourceConfigCodec.WarehouseEntry,
+        val data: SourceConfigCodec.ImportedSources?,
     )
 
     /**
-     * 仓库源（storeHouse / urls）嵌套展开：逐个拉取子配置，解析出其中的站点与直播源合并。
-     * 单条失败只跳过该条（计入摘要），不影响整体导入；拉取并发与超时有界，防止几十条
-     * 子配置把导入拖挂。子配置若是 webtv 完整配置，其原文全部带回（每份注册 jar 信任）。
+     * 只拉取多仓中的一条子配置（对齐 FongMi/TV `VodConfig.parseDepot` 的按需加载）。
+     * 失败返回 null，由调用方提示用户在该子配置的订阅记录上重试。
      */
-    private suspend fun expandWarehouseSources(
-        base: SourceConfigCodec.ImportedSources,
+    private suspend fun fetchWarehouseChild(
+        entry: SourceConfigCodec.WarehouseEntry,
         fetcher: SourceConfigFetcher,
-    ): WarehouseExpansion = withContext(Dispatchers.IO) {
-        val semaphore = Semaphore(WAREHOUSE_FETCH_CONCURRENCY)
-        val results: List<Pair<SourceConfigCodec.WarehouseEntry, SourceConfigCodec.ImportedSources>?> = coroutineScope {
-            base.warehouseEntries.map { entry ->
-                async {
-                    semaphore.withPermit {
-                        try {
-                            val payload = withTimeout(WAREHOUSE_FETCH_TIMEOUT_MS) { fetcher.fetch(entry.url) }
-                            val decodedBody = SubscriptionDecoder.decode(url = entry.url, payload)
-                            SourceConfigCodec.parseImport(decodedBody).imported?.let { nested -> entry to nested }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Throwable) {
-                            // 兜 Throwable 而不只是 Exception：NoClassDefFoundError 这类 Error
-                            // 也要算单条失败跳过，否则整次导入卡在 importing=true 无法恢复。
-                            null
-                        }
-                    }
-                }
-            }.awaitAll()
+    ): SourceConfigCodec.ImportedSources? = withContext(Dispatchers.IO) {
+        try {
+            val payload = withTimeout(WAREHOUSE_FETCH_TIMEOUT_MS) { fetcher.fetch(entry.url) }
+            val decodedBody = SubscriptionDecoder.decode(url = entry.url, payload)
+            SourceConfigCodec.parseImport(decodedBody).imported
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // 兜 Throwable：NoClassDefFoundError 这类 Error 也只算该子配置失败，
+            // 不能把整次导入卡在 importing=true。
+            null
         }
-        val ok = results.filterNotNull()
-        val lines = ok.flatMap { it.second.lines }.distinctBy { it.id }
-        val liveUrls = ok.flatMap { it.second.liveUrls }.distinct()
-        val liveEpg = ok.flatMap { it.second.liveEpgUrls }.distinct()
-        val webRaws = ok.mapNotNull { it.second.webTvConfigRaw.takeIf { raw -> raw.isNotBlank() } }
-        val merged = base.copy(
-            lines = lines,
-            liveUrls = liveUrls,
-            liveEpgUrls = liveEpg,
-            webTvConfigRaw = webRaws.lastOrNull().orEmpty(),
-            webTvConfigRaws = webRaws,
-            skipped = base.skipped + (base.warehouseEntries.size - ok.size),
-            warehouseEntries = emptyList(),
-        )
-        val summary = "仓库源成功展开 ${ok.size}/${base.warehouseEntries.size} 条子配置"
-        WarehouseExpansion(data = merged, summary = summary)
     }
 
     /**

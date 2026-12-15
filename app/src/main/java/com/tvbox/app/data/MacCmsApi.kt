@@ -31,6 +31,14 @@ object MacCmsNetwork {
 
     private val apis = ConcurrentHashMap<String, MacCmsApi>()
 
+    /** 站点级 header（config `sites[].header`），key 为归一化后的接口地址。 */
+    private val headersByUrl = ConcurrentHashMap<String, Map<String, String>>()
+
+    fun setLineHeaders(headers: Map<String, Map<String, String>>) {
+        headersByUrl.clear()
+        headersByUrl.putAll(headers.filterValues { it.isNotEmpty() })
+    }
+
     fun api(baseUrl: String): MacCmsApi {
         // spider 站点伪 URL：交给 catvod jar 运行时，不走普通 HTTP MacCMS 路径。
         if (com.tvbox.app.spider.SpiderSourceCodec.isSpiderUrl(baseUrl)) {
@@ -60,9 +68,14 @@ object MacCmsNetwork {
                         ids?.takeIf { it.isNotBlank() }?.let { addQueryParameter("ids", it) }
                     }.build()
                     val request = Request.Builder().url(url).get().apply {
-                        // 自定义 UA：部分源服务器按 UA 白名单放行，缺省会 403/空数据。
-                        com.tvbox.app.data.network.GlobalUserAgent.value.takeIf { it.isNotBlank() }
-                            ?.let { header("User-Agent", it) }
+                        // 站点级 header（Referer/Cookie/UA 等）优先，部分源缺它会 403/空数据。
+                        val siteHeaders = headersByUrl[baseUrl].orEmpty()
+                        siteHeaders.forEach { (key, value) -> header(key, value) }
+                        // 自定义 UA：站点未声明 UA 时用全局 UA 兜底。
+                        if (siteHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                            com.tvbox.app.data.network.GlobalUserAgent.value.takeIf { it.isNotBlank() }
+                                ?.let { header("User-Agent", it) }
+                        }
                     }.build()
                     // PE-4：内容接口走带响应体上限的 client（20MiB），恶意/被劫持源返回
                     // 超大响应体不再全量读入内存（default 无 cap，OTA 下载依赖它）。

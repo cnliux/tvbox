@@ -76,10 +76,10 @@ android {
         // 只保留中文资源，剔除 AndroidX/Media3 携带的其他语言字符串。
         // AGP 9 起 resConfigs 已弃用，语言资源改用 localeFilters。
         localeFilters += listOf("zh")
-        // OkHttp 公共后缀库仅 CookieJar 使用，R8 已删除相关类，这里同步剔除该 assets。
-        // aapt 资产规则里 '!' 前缀表示「保留」，与这里要剔除的意图相反；
-        // 直接写文件名才是排除，避免把 OkHttp 的 PublicSuffixDatabase.list 误打进包。
-        ignoreAssetsPatterns += "PublicSuffixDatabase.list"
+        // 不要剔除 OkHttp 的 PublicSuffixDatabase.list：爬虫 jar 与本体的 Cookie/域名匹配
+        // 都走 OkHttp，缺这个资源会抛 “Unable to load PublicSuffixDatabase.list resource”，
+        // 表现为 csp_ 站点能显示、一调用就失败（真机 p230 已复现）。
+        // aapt 资产规则里 '!' 前缀表示「保留」，与剔除的意图相反；这里保持默认打包。
     }
 
     lint {

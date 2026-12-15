@@ -1,0 +1,41 @@
+package com.tvbox.app.data
+
+/**
+ * 字符串 `vod_id` 的代理 ID 映射。
+ *
+ * 域模型 `Movie.id` / 详情接口仍是 Int（UI、历史、缓存全链路按 Int 索引），
+ * 但盘搜类站点和部分 App 源的 `vod_id` 是 URL / 长字符串，不能直接转 Int。
+ * 解析列表时给这类 ID 生成一个稳定正数代理 ID，并记住「代理 ID → 原始 ID」；
+ * 详情请求前用 [resolve] 还原原始字符串，保证 `ids=` 参数不被改坏。
+ *
+ * 映射只保存在进程内（有界 LRU）：列表 → 详情是同一会话内的连续操作；
+ * 进程重启后从历史直接打开字符串 ID 的影片可能回落为数字串，属于可接受的降级。
+ */
+object RawVodIdStore {
+    private const val MAX_ENTRIES = 4096
+
+    private val ids = object : LinkedHashMap<String, String>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    private fun key(lineId: String, rawId: String): String = "$lineId|$rawId"
+
+    /** 为字符串 ID 生成稳定正数代理 ID，并登记原始值。 */
+    @Synchronized
+    fun surrogate(lineId: String, rawId: String): Int {
+        val hash = rawId.hashCode() and 0x7fffffff
+        val proxy = if (hash == 0) 1 else hash
+        ids[key(lineId, proxy.toString())] = rawId
+        return proxy
+    }
+
+    /** 详情请求前还原原始 ID；没有登记（数字 ID / 跨进程）时返回 null，调用方回落 `id.toString()`。 */
+    @Synchronized
+    fun resolve(lineId: String, id: Int): String? = ids[key(lineId, id.toString())]
+
+    @Synchronized
+    fun clear() {
+        ids.clear()
+    }
+}

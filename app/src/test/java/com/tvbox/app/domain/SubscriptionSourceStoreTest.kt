@@ -62,6 +62,61 @@ class SubscriptionSourceStoreTest {
     }
 
     @Test
+    fun activeVideoIdsReturnsOnlyActiveSubscriptionSources() {
+        val subscriptions = listOf(
+            SubscriptionSource(id = "s1", name = "A", videoLineIds = listOf("custom_1")),
+            SubscriptionSource(id = "s2", name = "B", videoLineIds = listOf("spider_2")),
+        )
+        assertEquals(setOf("custom_1"), SubscriptionSourceStore.activeVideoIds(subscriptions, "s1"))
+        assertEquals(setOf("spider_2"), SubscriptionSourceStore.activeVideoIds(subscriptions, "s2"))
+    }
+
+    @Test
+    fun activeVideoIdsFallsBackToNullWhenNoActiveSubscription() {
+        val subscriptions = listOf(SubscriptionSource(id = "s1", name = "A", videoLineIds = listOf("custom_1")))
+        assertEquals(null, SubscriptionSourceStore.activeVideoIds(subscriptions, ""))
+        assertEquals(null, SubscriptionSourceStore.activeVideoIds(subscriptions, "missing"))
+        assertEquals(null, SubscriptionSourceStore.activeVideoIds(emptyList(), "s1"))
+    }
+
+    @Test
+    fun unownedVideoIdsOnlyReturnsUnclaimedSources() {
+        val subscriptions = listOf(
+            SubscriptionSource(id = "s1", name = "A", videoLineIds = listOf("custom_1", "spider_2")),
+            SubscriptionSource(id = "s2", name = "B", videoLineIds = listOf("spider_2", "spider_3")),
+        )
+        val unowned = SubscriptionSourceStore.unownedVideoIds(
+            allLineIds = listOf("custom_1", "spider_2", "spider_3", "custom_legacy"),
+            subscriptions = subscriptions,
+        )
+        assertEquals(setOf("custom_legacy"), unowned)
+    }
+
+    @Test
+    fun removableVideoIdsKeepsSourcesStillClaimedByOtherSubscriptions() {
+        val entry = SubscriptionSource(
+            id = "s1",
+            name = "A",
+            videoLineIds = listOf("custom_1", "spider_2"),
+        )
+        val other = SubscriptionSource(id = "s2", name = "B", videoLineIds = listOf("spider_2"))
+        val removal = SubscriptionSourceStore.remove(listOf(entry, other), "s1")
+        assertEquals(setOf("custom_1"), SubscriptionSourceStore.removableVideoIds(removal))
+    }
+
+    @Test
+    fun removableLiveUrlsKeepsUrlsStillClaimedByOtherSubscriptions() {
+        val entry = SubscriptionSource(
+            id = "s1",
+            name = "A",
+            liveUrls = listOf("https://live1.m3u", "https://live2.txt"),
+        )
+        val other = SubscriptionSource(id = "s2", name = "B", liveUrls = listOf("https://live2.txt"))
+        val removal = SubscriptionSourceStore.remove(listOf(entry, other), "s1")
+        assertEquals(setOf("https://live1.m3u"), SubscriptionSourceStore.removableLiveUrls(removal))
+    }
+
+    @Test
     fun entryIdForContentDiffersForDifferentPayloads() {
         val a = SubscriptionSourceStore.entryIdForContent("""{"sites":[]}""")
         val b = SubscriptionSourceStore.entryIdForContent("""{"sites":[{"name":"x"}]}""")

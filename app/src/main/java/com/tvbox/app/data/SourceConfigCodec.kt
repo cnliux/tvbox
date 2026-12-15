@@ -9,7 +9,9 @@ import com.tvbox.app.spider.headerAsString
 import com.tvbox.app.spider.resolveJar
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Parses and produces video source configuration compatible with TVBox and sources.json formats.
@@ -156,6 +158,7 @@ object SourceConfigCodec {
                             id = "custom_${stableId(normalized)}",
                             name = name.ifBlank { normalized.substringAfter("//").substringBefore('/') },
                             baseUrl = normalized,
+                            header = parseHeaderText(site.headerAsString()),
                         )
                     } else skipped++
                 }
@@ -293,6 +296,7 @@ object SourceConfigCodec {
                             id = "custom_${stableId(normalized)}",
                             name = name,
                             baseUrl = normalized,
+                            header = parseHeader(item["header"]),
                         )
                     }
                 }
@@ -390,6 +394,7 @@ object SourceConfigCodec {
                 name = (item.stringOrNull("name") ?: "").trim()
                     .ifBlank { normalized.substringAfter("//").substringBefore('/') },
                 baseUrl = normalized,
+                header = parseHeader(item["header"]),
             )
         }
         return Result(
@@ -479,6 +484,26 @@ object SourceConfigCodec {
         is JsonArray -> element.toString()
         else -> ""
     }
+
+    /** 解析站点级 header：支持 JSON 对象与「内嵌 JSON 的字符串」两种生态写法。 */
+    private fun parseHeader(element: JsonElement?): Map<String, String> = when (element) {
+        is JsonObject -> element.toStringMap()
+        is JsonPrimitive -> parseHeaderText(element.content)
+        else -> emptyMap()
+    }
+
+    private fun parseHeaderText(text: String): Map<String, String> {
+        val trimmed = text.trim()
+        if (!trimmed.startsWith("{")) return emptyMap()
+        return runCatching {
+            (json.parseToJsonElement(trimmed) as? JsonObject)?.toStringMap().orEmpty()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun JsonObject.toStringMap(): Map<String, String> = entries.mapNotNull { (key, value) ->
+        val text = (value as? JsonPrimitive)?.content?.trim().orEmpty()
+        if (key.isBlank() || text.isBlank()) null else key to text
+    }.toMap()
 
     private fun JsonObject.stringOrNull(key: String): String? {
         val primitive = this[key] as? kotlinx.serialization.json.JsonPrimitive ?: return null

@@ -529,7 +529,7 @@ class MovieRepositoryTest {
         episodeUrl: String = "",
     ): VodDto {
         return VodDto(
-            vodId = id.toLong(),
+            vodId = id.toString(),
             vodName = name,
             vodYear = year,
             typeName = "剧情",
@@ -544,7 +544,7 @@ class MovieRepositoryTest {
             "第%02d集\$https://example.test/$id/$ep.m3u8".format(ep)
         }
         return VodDto(
-            vodId = id.toLong(),
+            vodId = id.toString(),
             vodName = name,
             vodYear = "2026",
             typeName = "剧情",

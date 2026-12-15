@@ -14,6 +14,8 @@ data class ApiLine(
     val id: String,
     val name: String,
     val baseUrls: List<String>,
+    /** 站点级请求头（config `sites[].header`）：加载/详情/播放随请求下发。 */
+    val headers: Map<String, String> = emptyMap(),
 )
 
 @Immutable

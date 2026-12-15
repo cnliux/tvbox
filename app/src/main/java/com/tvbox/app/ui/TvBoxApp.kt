@@ -1137,7 +1137,11 @@ private fun HomeSourceDropdownTitle(
     val groups = remember(state.apiLines, state.appSettings.subscriptionSources) {
         groupApiLinesBySubscription(state.apiLines, state.appSettings.subscriptionSources)
     }
-    val visibleGroups = remember(groups, filter) { filterApiLineGroups(groups, filter) }
+    // 当前订阅已覆盖全部生效源时，默认组不存在：连「内置与自定义」筛选行一起隐藏，
+    // 避免用户点进去只看到空列表（用户反馈的「删除内置和自定义」）。
+    val hasBuiltinGroup = groups.any { !it.isSubscription }
+    val effectiveFilter = if (filter == ApiLineFilter.Builtin && !hasBuiltinGroup) ApiLineFilter.All else filter
+    val visibleGroups = remember(groups, effectiveFilter) { filterApiLineGroups(groups, effectiveFilter) }
     val shape = RoundedCornerShape(12.dp)
     Box {
         Surface(
@@ -1183,36 +1187,41 @@ private fun HomeSourceDropdownTitle(
                     onClick = { expanded = false },
                 )
             } else {
-                // 来源筛选行：全部（默认）/ 内置与自定义 / 各订阅。
-                if (groups.any { it.isSubscription }) {
+                // 来源筛选行：全部（默认）/ 内置与自定义 / 全部已登记订阅。
+                // 必须从 subscriptionSources 取列表，而不是只从当前生效源的分组取：
+                // 隔离后非当前订阅的源不在 apiLines 里，否则切不回其他订阅。
+                val subscriptionEntries = state.appSettings.subscriptionSources
+                if (subscriptionEntries.isNotEmpty()) {
                     DropdownMenuItem(
-                        text = { Text(if (filter == ApiLineFilter.All) "✓ 全部源（默认）" else "全部源（默认）") },
+                        text = { Text(if (effectiveFilter == ApiLineFilter.All) "✓ 全部源（默认）" else "全部源（默认）") },
                         onClick = { filter = ApiLineFilter.All },
                     )
-                    DropdownMenuItem(
-                        text = { Text(if (filter == ApiLineFilter.Builtin) "✓ 内置与自定义" else "内置与自定义") },
-                        onClick = { filter = ApiLineFilter.Builtin },
-                    )
-                    groups.filter { it.isSubscription }.forEach { group ->
-                        val subscriptionFilter = filterOfSubscription(group.subscriptionId)
-                        val active = group.subscriptionId != null &&
-                            group.subscriptionId == state.appSettings.activeSubscriptionId
+                    if (hasBuiltinGroup) {
+                        DropdownMenuItem(
+                            text = { Text(if (effectiveFilter == ApiLineFilter.Builtin) "✓ 内置与自定义" else "内置与自定义") },
+                            onClick = { filter = ApiLineFilter.Builtin },
+                        )
+                    }
+                    subscriptionEntries.forEach { entry ->
+                        val subscriptionFilter = ApiLineFilter.Subscription(entry.id)
+                        val active = entry.id == state.appSettings.activeSubscriptionId
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     when {
-                                        active && filter == subscriptionFilter -> "✓ ${group.label} · 使用中"
-                                        active -> "${group.label} · 使用中"
-                                        filter == subscriptionFilter -> "✓ ${group.label}"
-                                        else -> group.label
+                                        active && effectiveFilter == subscriptionFilter -> "✓ ${entry.name} · 使用中"
+                                        active -> "${entry.name} · 使用中"
+                                        effectiveFilter == subscriptionFilter -> "✓ ${entry.name}"
+                                        else -> entry.name
                                     },
                                 )
                             },
                             onClick = {
                                 filter = subscriptionFilter
                                 expanded = false
-                                // 切换订阅：设为当前订阅 + 重新拉取该订阅内容 + 首页源切到该订阅第一个源。
-                                group.subscriptionId?.let(actions::switchSubscriptionSource)
+                                // 点击订阅源 → 设为当前订阅并重新拉取/解析该订阅内容，
+                                // 首页源由导入流程回落到该订阅的第一个源。
+                                actions.switchSubscriptionSource(entry.id)
                             },
                         )
                     }
@@ -1226,7 +1235,7 @@ private fun HomeSourceDropdownTitle(
                 }
                 visibleGroups.forEach { group ->
                     // 组标题行：不可点，仅标识来源；当前筛选下只有一个组时省略标题。
-                    if (visibleGroups.size > 1 || filter == ApiLineFilter.All) {
+                    if (visibleGroups.size > 1 || effectiveFilter == ApiLineFilter.All) {
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -1266,6 +1275,7 @@ private fun HomeApiLineSetting(
     customLineCount: Int,
     subscriptionSources: List<com.tvbox.app.domain.SubscriptionSource>,
     onSelect: (String) -> Unit,
+    onSwitchSubscription: (String) -> Unit,
     onOpenConfig: (() -> Unit)?,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -1274,7 +1284,10 @@ private fun HomeApiLineSetting(
     val groups = remember(apiLines, subscriptionSources) {
         groupApiLinesBySubscription(apiLines, subscriptionSources)
     }
-    val visibleGroups = remember(groups, filter) { filterApiLineGroups(groups, filter) }
+    // 当前订阅已覆盖全部生效源时，不再显示空的「内置与自定义」筛选。
+    val hasBuiltinGroup = groups.any { !it.isSubscription }
+    val effectiveFilter = if (filter == ApiLineFilter.Builtin && !hasBuiltinGroup) ApiLineFilter.All else filter
+    val visibleGroups = remember(groups, effectiveFilter) { filterApiLineGroups(groups, effectiveFilter) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1310,27 +1323,33 @@ private fun HomeApiLineSetting(
                     expanded = expanded,
                     onDismissRequest = { expanded = false },
                 ) {
-                    // 来源筛选行：全部（默认）/ 内置与自定义 / 各订阅。
-                    if (groups.any { it.isSubscription }) {
+                    // 来源筛选行：全部（默认）/ 内置与自定义 / 全部已登记订阅。
+                    if (subscriptionSources.isNotEmpty()) {
                         DropdownMenuItem(
-                            text = { Text(if (filter == ApiLineFilter.All) "✓ 全部源（默认）" else "全部源（默认）") },
+                            text = { Text(if (effectiveFilter == ApiLineFilter.All) "✓ 全部源（默认）" else "全部源（默认）") },
                             onClick = { filter = ApiLineFilter.All },
                         )
-                        DropdownMenuItem(
-                            text = { Text(if (filter == ApiLineFilter.Builtin) "✓ 内置与自定义" else "内置与自定义") },
-                            onClick = { filter = ApiLineFilter.Builtin },
-                        )
-                        groups.filter { it.isSubscription }.forEach { group ->
+                        if (hasBuiltinGroup) {
+                            DropdownMenuItem(
+                                text = { Text(if (effectiveFilter == ApiLineFilter.Builtin) "✓ 内置与自定义" else "内置与自定义") },
+                                onClick = { filter = ApiLineFilter.Builtin },
+                            )
+                        }
+                        subscriptionSources.forEach { entry ->
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         when {
-                                            filter == filterOfSubscription(group.subscriptionId) -> "✓ ${group.label}"
-                                            else -> group.label
+                                            effectiveFilter == ApiLineFilter.Subscription(entry.id) -> "✓ ${entry.name}"
+                                            else -> entry.name
                                         },
                                     )
                                 },
-                                onClick = { filter = filterOfSubscription(group.subscriptionId) },
+                                onClick = {
+                                    filter = ApiLineFilter.Subscription(entry.id)
+                                    expanded = false
+                                    onSwitchSubscription(entry.id)
+                                },
                             )
                         }
                         HorizontalDivider()
@@ -1342,7 +1361,7 @@ private fun HomeApiLineSetting(
                         )
                     }
                     visibleGroups.forEach { group ->
-                        if (visibleGroups.size > 1 || filter == ApiLineFilter.All) {
+                        if (visibleGroups.size > 1 || effectiveFilter == ApiLineFilter.All) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1960,6 +1979,8 @@ private fun SourceManagerToolbar(
     onExportTvbox: () -> Unit,
     onExportJson: () -> Unit,
     showImportButton: Boolean,
+    unownedSourceCount: Int,
+    onDeleteUnowned: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // 工具按钮流式排布：电视宽屏保持一行，手机版窄屏/大字号自动换行不溢出。
@@ -2006,6 +2027,15 @@ private fun SourceManagerToolbar(
                 enabled = !state.sourceImporting && state.apiLines.isNotEmpty(),
                 onClick = onExportJson,
             )
+            // 历史版本导入的源没有订阅记录归属，会全部落在「内置与自定义」组；
+            // 提供一键清理入口，避免用户逐个删除几百条。
+            if (unownedSourceCount > 0) {
+                SettingsActionButton(
+                    text = "删除未归属源（$unownedSourceCount）",
+                    enabled = !state.sourceTesting && !state.sourceImporting,
+                    onClick = onDeleteUnowned,
+                )
+            }
         }
         state.sourceManagerMessage?.let { msg ->
             Text(text = msg, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -2565,6 +2595,14 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
     var actionLineId by remember { mutableStateOf<String?>(null) }
     // T2-18：体检卡当前展示的源行；null 表示未打开。
     var healthCardLineId by remember { mutableStateOf<String?>(null) }
+    // 删除「未归属订阅」源的确认弹窗：历史导入的源会落在内置与自定义组，需二次确认。
+    var confirmDeleteUnowned by remember { mutableStateOf(false) }
+    val ownedSourceIds = remember(state.appSettings.subscriptionSources) {
+        state.appSettings.subscriptionSources.flatMap { it.videoLineIds }.toSet()
+    }
+    val unownedSourceCount = remember(state.allSourceLines, ownedSourceIds) {
+        state.allSourceLines.count { it.id !in ownedSourceIds }
+    }
     val normalizedSourceQuery = sourceQuery.trim()
     val visibleSourceLines = remember(state.allSourceLines, normalizedSourceQuery) {
         if (normalizedSourceQuery.isBlank()) {
@@ -2634,6 +2672,7 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                         customLineCount = state.appSettings.customVideoApiLines.size,
                         subscriptionSources = state.appSettings.subscriptionSources,
                         onSelect = actions::updateHomeApiLine,
+                        onSwitchSubscription = actions::switchSubscriptionSource,
                         onOpenConfig = if (isMobile) null else actions::openRemoteManageDialog,
                     )
                 }
@@ -2661,13 +2700,15 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                         onExportTvbox = { exportToDownloads("tvbox_sources.json") { actions.sourceConfigTvboxJson() } },
                         onExportJson = { exportToDownloads("sources.json") { actions.sourceConfigSourcesJson() } },
                         showImportButton = !isMobile,
+                        unownedSourceCount = unownedSourceCount,
+                        onDeleteUnowned = { confirmDeleteUnowned = true },
                     )
                 }
                 // 订阅源管理：已导入订阅的登记列表，支持重新同步与按记录删除。
                 item(key = "video-subscription-title", span = { GridItemSpan(maxLineSpan) }) {
                     SettingsSectionTitle(
                         title = "订阅源",
-                        subtitle = "已导入的订阅记录（含明文 JSON / Base64 壳 / 2423 AES-CBC），同步会重新拉取并合并源",
+                        subtitle = "已导入的订阅记录（含明文 JSON / Base64 壳 / 2423 AES-CBC）；同步会重新拉取该订阅，首页/搜索只加载当前订阅的源",
                     )
                 }
                 val subscriptions = state.appSettings.subscriptionSources
@@ -2771,6 +2812,30 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                 }
             }
         }
+    }
+
+    if (confirmDeleteUnowned) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteUnowned = false },
+            title = { Text("删除未归属订阅的源？") },
+            text = {
+                Text(
+                    "将删除 $unownedSourceCount 个没有订阅记录归属的视频源（历史版本导入或手工添加）。" +
+                        "删除后首页源下拉里只剩订阅分组；此操作不可撤销。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteUnowned = false
+                        actions.deleteUnownedSources()
+                    },
+                ) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteUnowned = false }) { Text("取消") }
+            },
+        )
     }
 
     if (actionLineId != null) {

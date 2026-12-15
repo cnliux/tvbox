@@ -665,7 +665,11 @@ class DefaultMovieRepository(
             ?: return null
 
         return withFallback(line, budgetMs = DETAIL_SOURCE_TIMEOUT_MS) { api ->
-            api.getVod(action = "videolist", ids = matched.id.toString())
+            // 字符串 vod_id 的代理 ID 需还原成原始 ID（URL/长字符串），否则详情必空。
+            api.getVod(
+                action = "videolist",
+                ids = RawVodIdStore.resolve(line.id, matched.id) ?: matched.id.toString(),
+            )
                 .list
                 .firstOrNull()
                 ?.toDomainOrNull(line)
@@ -770,7 +774,10 @@ class DefaultMovieRepository(
         // 「查无此片」的负缓存形同虚设，重复点同一失效影片每次都全镜像重试。
         detailsCache.getEntry(key, nowMs())?.let { return it.value }
         val detail = withFallback(line, budgetMs = budgetMs) { api ->
-            api.getVod(action = "videolist", ids = id.toString())
+            api.getVod(
+                action = "videolist",
+                ids = RawVodIdStore.resolve(line.id, id) ?: id.toString(),
+            )
                 .list
                 .firstOrNull()
                 ?.toDomainOrNull(line)

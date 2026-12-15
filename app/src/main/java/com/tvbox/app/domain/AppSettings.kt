@@ -309,6 +309,43 @@ object SubscriptionSourceStore {
             liveUrls = entry.liveUrls.toSet(),
         )
     }
+
+    /**
+     * 当前生效订阅的视频源 id 白名单；null 表示不做订阅隔离。
+     *
+     * 对齐 FongMi/TV：同一时间只加载一份配置的站点（`VodConfig.getSites()`），
+     * 其余订阅只保留记录、不参与首页/搜索。没有活动订阅（或记录已不存在）时
+     * 返回 null，保持旧版「全部源可用」的行为。
+     */
+    fun activeVideoIds(
+        subscriptions: List<SubscriptionSource>,
+        activeSubscriptionId: String,
+    ): Set<String>? {
+        if (activeSubscriptionId.isBlank()) return null
+        val active = subscriptions.firstOrNull { it.id == activeSubscriptionId } ?: return null
+        return active.videoLineIds.toSet()
+    }
+
+    /** 未被任何订阅登记的视频源 id（订阅记录上线前导入的历史源、手工添加源）。 */
+    fun unownedVideoIds(
+        allLineIds: Collection<String>,
+        subscriptions: List<SubscriptionSource>,
+    ): Set<String> {
+        val owned = subscriptions.flatMapTo(mutableSetOf()) { it.videoLineIds }
+        return allLineIds.filterTo(mutableSetOf()) { it !in owned }
+    }
+
+    /** 删除订阅时真正应撤下的视频源：同一 id 仍被剩余订阅认领的必须保留。 */
+    fun removableVideoIds(removal: Removal): Set<String> {
+        val stillClaimed = removal.remaining.flatMapTo(mutableSetOf()) { it.videoLineIds }
+        return removal.videoLineIds - stillClaimed
+    }
+
+    /** 删除订阅时真正应撤下的直播源：同一 URL 仍被剩余订阅认领的必须保留。 */
+    fun removableLiveUrls(removal: Removal): Set<String> {
+        val stillClaimed = removal.remaining.flatMapTo(mutableSetOf()) { it.liveUrls }
+        return removal.liveUrls - stillClaimed
+    }
 }
 
 /**
@@ -760,12 +797,15 @@ data class CustomVideoApiLine(
     val id: String,
     val name: String,
     val baseUrl: String,
+    /** 站点级请求头（config `sites[].header`），随加载/详情/播放请求下发。 */
+    val header: Map<String, String> = emptyMap(),
 ) {
     fun toApiLine(): ApiLine {
         return ApiLine(
             id = id,
             name = name,
             baseUrls = listOf(baseUrl),
+            headers = header,
         )
     }
 }

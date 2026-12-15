@@ -4,7 +4,9 @@ import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PagedMovies
+import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.cleanHtml
+import com.tvbox.app.spider.PlaybackPlayUrl
 import com.tvbox.app.domain.isBlockedContent
 import com.tvbox.app.domain.parsePlaySources
 import kotlinx.serialization.SerialName
@@ -20,6 +22,12 @@ data class MacCmsResponse(
     val page: JsonElement? = null,
     val pagecount: JsonElement? = null,
     val total: JsonElement? = null,
+    // MacCMS / App 源常在响应根级声明「播放地址是否需要网页解析」：
+    // parse=1 或 jx=1 时 vod_play_url 多为网页而非直链，需要走嗅探（对齐 FongMi ParseJob）。
+    @Serializable(with = FlexibleTypeId::class)
+    val parse: Int = 0,
+    @Serializable(with = FlexibleTypeId::class)
+    val jx: Int = 0,
     @SerialName("class")
     val categories: List<CategoryDto> = emptyList(),
     val list: List<VodDto> = emptyList(),
@@ -46,7 +54,12 @@ data class MacCmsResponse(
             total = total.asInt(defaultValue = 0).coerceAtLeast(0).let { if (it >= Int.MAX_VALUE) 0 else it },
             apiLine = apiLine,
             categories = categories.filterNot { it.typeId in blockedCategoryIds }.mapNotNull { it.toDomainOrNull() },
-            movies = list.filterNot { it.typeId in blockedCategoryIds }.mapNotNull { it.toDomainOrNull(apiLine) },
+            movies = list
+                .filterNot { it.typeId in blockedCategoryIds }
+                .mapNotNull {
+                    it.toDomainOrNull(apiLine, needsPlayParse = parse != 0 || jx != 0)
+                        ?.withPlaybackHeaders(apiLine.headers)
+                },
         )
     }
 }
@@ -57,6 +70,7 @@ data class CategoryDto(
     @Serializable(with = FlexibleTypeId::class)
     val typeId: Int = 0,
     @SerialName("type_pid")
+    @Serializable(with = FlexibleTypeId::class)
     val typePid: Int = 0,
     @SerialName("type_name")
     val typeName: String = "",
@@ -72,10 +86,11 @@ data class CategoryDto(
 
 @Serializable
 data class VodDto(
-    // PE-13：vod_id 用 Long——部分源的 id 超过 int32，Int 反序列化溢出会让
-    // 整包 decodeFromString 抛错、拖挂整个源；单条超界在映射时单独跳过。
+    // vod_id 兼容数字与字符串（含 URL）：字符串 ID 统一收成 String，
+    // 数字 ID 仍走原 Int 语义，超界/非数字在映射时单独处理，避免整包解析失败。
     @SerialName("vod_id")
-    val vodId: Long = 0L,
+    @Serializable(with = FlexibleVodId::class)
+    val vodId: String = "",
     @SerialName("type_id")
     @Serializable(with = FlexibleTypeId::class)
     val typeId: Int = 0,
@@ -114,11 +129,18 @@ data class VodDto(
     @SerialName("vod_play_url")
     val vodPlayUrl: String = "",
 ) {
-    fun toDomainOrNull(apiLine: ApiLine): Movie? {
-        if (vodId <= 0L || vodName.isBlank()) return null
-        // 域模型 id 仍是 Int（UI/历史/详情接口全链路按 Int 索引）：超出 int32 的条目
-        // 无法安全回查，单独跳过该条，而不是让整包解析失败（PE-13）。
-        if (vodId > Int.MAX_VALUE.toLong()) return null
+    fun toDomainOrNull(apiLine: ApiLine, needsPlayParse: Boolean = false): Movie? {
+        val rawId = vodId.trim()
+        if (rawId.isBlank() || vodName.isBlank()) return null
+        // 域模型 id 仍是 Int（UI/历史/详情接口全链路按 Int 索引）：
+        // - 数字 ID 在 int32 内直接使用，超出范围单条跳过（PE-13）；
+        // - 字符串 ID（盘搜 URL / App 源）生成稳定代理 ID，详情前由 RawVodIdStore 还原。
+        val numericId = rawId.toLongOrNull()
+        val id = when {
+            numericId == null -> RawVodIdStore.surrogate(apiLine.id, rawId)
+            numericId in 1..Int.MAX_VALUE.toLong() -> numericId.toInt()
+            else -> return null
+        }
         if (
             isBlockedContent(
                 vodName,
@@ -134,7 +156,7 @@ data class VodDto(
             return null
         }
         return Movie(
-            id = vodId.toInt(),
+            id = id,
             apiLineId = apiLine.id,
             apiLineName = apiLine.name,
             name = cleanHtml(vodName),
@@ -149,9 +171,50 @@ data class VodDto(
             director = cleanHtml(vodDirector),
             duration = cleanHtml(vodDuration),
             description = cleanHtml(vodContent.ifBlank { vodBlurb }),
-            playSources = parsePlaySources(vodPlayFrom, vodPlayUrl),
+            playSources = parsePlaySources(vodPlayFrom, vodPlayUrl)
+                .let { if (needsPlayParse) it.withSniffTargets() else it },
         )
     }
+}
+
+/**
+ * MacCMS 根级 parse/jx=1：把非直链的播放页包成 `tvbox-play://` 嗅探目标。
+ * 直链（m3u8/mp4/flv/ts 等）保持原样，避免无谓地走 WebView。
+ */
+private fun List<PlaySource>.withSniffTargets(): List<PlaySource> = map { source ->
+    source.copy(
+        episodes = source.episodes.map { episode ->
+            val url = episode.url
+            if (url.startsWith("http", ignoreCase = true) && !isDirectMediaUrl(url)) {
+                episode.copy(url = PlaybackPlayUrl.encode(url, emptyMap(), needsSniff = true))
+            } else {
+                episode
+            }
+        },
+    )
+}
+
+private fun isDirectMediaUrl(url: String): Boolean {
+    val path = url.substringBefore('?').substringBefore('#').lowercase()
+    return listOf(".m3u8", ".mp4", ".flv", ".ts", ".mkv", ".m4a", ".mp3").any(path::endsWith)
+}
+
+/** 站点级 header 挂到每一集播放地址上（播放器/投屏复用 `tvbox-play://` 包装）。 */
+private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
+    if (headers.isEmpty()) return this
+    return copy(
+        playSources = playSources.map { source ->
+            source.copy(
+                episodes = source.episodes.map { episode ->
+                    if (PlaybackPlayUrl.isWrapped(episode.url)) {
+                        episode
+                    } else {
+                        episode.copy(url = PlaybackPlayUrl.encode(episode.url, headers, needsSniff = false))
+                    }
+                },
+            )
+        },
+    )
 }
 
 private fun normalizePosterUrl(raw: String): String {
