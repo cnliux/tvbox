@@ -180,12 +180,6 @@ android {
     }
 
     packaging {
-        // libgojni.so 已在 stripPlatformLiveAar 中用 NDK llvm-strip 剥离过调试符号，
-        // AGP 再剥一次会失败并输出「Unable to strip ... packaging them as they are」噪音。
-        // 显式声明保留，跳过 AGP 的二次剥离（不影响体积）。
-        jniLibs {
-            keepDebugSymbols += "**/libgojni.so"
-        }
         resources {
             excludes += listOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
@@ -209,11 +203,6 @@ android {
 // 使用 AGP 8+ 的 androidComponents API（applicationVariants 在新版 AGP 的 Kotlin DSL 中已不可用）。
 androidComponents {
     onVariants { variant ->
-        // T4-25 第三道闸：skipBind 的包在所有构建类型都烙印（v1.0.66 起含 release），
-        // 流出去一眼可定性，不再静默错误。
-        if (skipPlatformBind) {
-            variant.applicationId.set(variant.applicationId.get() + ".debugnopl")
-        }
         if (variant.buildType == "release") {
             variant.outputs.forEach { output ->
                 output.outputFileName.set("juhe-video-v${TVBOX_VERSION_NAME}.apk")
