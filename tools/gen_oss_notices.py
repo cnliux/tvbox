@@ -53,6 +53,8 @@ LICENSES: dict[str, tuple[str, str, str]] = {
     "com.google.code.gson:gson": ("Apache-2.0", "Google Inc.", "https://github.com/google/gson"),
     "androidx.collection:collection": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack"),
     "com.google.zxing:core": ("Apache-2.0", "ZXing contributors", "https://github.com/zxing/zxing"),
+    "org.jsoup:jsoup": ("MIT", "Jonathan Hedley", "https://jsoup.org/"),
+    "org.mozilla:rhino": ("MPL-2.0", "Mozilla and Rhino contributors", "https://github.com/mozilla/rhino"),
     # 仅测试/构建期依赖（不进 APK，但许可证义务同样登记）
     "junit:junit": ("EPL-1.0", "JUnit contributors", "https://junit.org/junit4/"),
     "org.jetbrains.kotlinx:kotlinx-coroutines-test": ("Apache-2.0", "JetBrains s.r.o.", "https://github.com/Kotlin/kotlinx.coroutines"),

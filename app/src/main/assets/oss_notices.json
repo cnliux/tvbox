@@ -326,5 +326,21 @@
     "copyright": "JetBrains s.r.o.",
     "url": "https://github.com/Kotlin/kotlinx.serialization",
     "scope": "runtime"
+  },
+  {
+    "name": "org.jsoup:jsoup",
+    "version": "1.17.2",
+    "license": "MIT",
+    "copyright": "Jonathan Hedley",
+    "url": "https://jsoup.org/",
+    "scope": "runtime"
+  },
+  {
+    "name": "org.mozilla:rhino",
+    "version": "1.7.15",
+    "license": "MPL-2.0",
+    "copyright": "Mozilla and Rhino contributors",
+    "url": "https://github.com/mozilla/rhino",
+    "scope": "runtime"
   }
 ]
