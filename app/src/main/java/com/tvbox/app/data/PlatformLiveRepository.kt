@@ -59,6 +59,9 @@ class EmbeddedPlatformLiveRepository(
             .getOrElse { throw IOException("平台直播频道目录格式错误", it) }
         channels
             .mapNotNull { it.toDomainOrNull() }
+            // 频道目录里可能仍有未迁移站点（Go 时代留下的条目）：过滤掉，
+            // 避免点进去必然报「暂不支持该平台直播站点」。
+            .filter { channel -> PlSites.byId(channel.site) != null }
             .distinctBy { it.id }
             .mapIndexed { index, channel -> channel.copy(number = index + 1) }
     }
