@@ -18,7 +18,6 @@ from _common import run
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "app" / "src" / "main"
 JAVA = MAIN / "java"
-GO = ROOT / "platform_live_go"
 
 
 def files(base: Path, suffix: str) -> list[Path]:
@@ -80,8 +79,6 @@ PROBES = [
     ("T-Q31", "prefs 键字面量多且无 PrefsRegistry", "P2",
      lambda: count(r'getString\("|putString\("|booleanPreferencesKey\("', JAVA) > 60
      and count(r"object PrefsRegistry", JAVA) == 0),
-    ("T-Q32", "Go 循环内 time.After / 循环内 defer", "P2",
-     lambda: count(r"time\.After", GO, ".go", ("_test.go",)) > 0),
     ("T-Q33", "无 justfile 且 doctor 不可用", "P2",
      lambda: not (ROOT / "justfile").exists()
      and not (ROOT / "tools" / "doctor.sh").exists()),

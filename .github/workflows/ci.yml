@@ -29,43 +29,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # platformlive.aar 不入库，编译前需要 gomobile bind 产物；
-      # 与 release.yml 共用同一份源码哈希缓存，避免重复编译 Go。
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: platform_live_go/go.mod
-          cache-dependency-path: platform_live_go/go.sum
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-
-      # P41：AAR 由 Go 源码编译，CI 必须跑 Go 测试与静态检查，
-      # 否则 Go 侧改动（包括 cmd 服务）可以绕过所有门禁。
-      - name: Go quality (test + vet)
-        working-directory: platform_live_go
-        run: |
-          go vet ./...
-          go test -shuffle=on -count=1 ./...
-
-      # -race 作为诊断性检查：它抓到过 flvProxy 初始化与 serve goroutine 的真实
-      # data race（已修复），但 net/http/httptest 内部 bufio.Writer 的并发访问
-      # 在 Linux runner 上会偶发报告，暂不让它阻断发布。报告会打在步骤日志里，
-      # 后续可针对具体用例收敛后再转为硬门禁。
-      - name: Go race detector (diagnostic)
-        working-directory: platform_live_go
-        continue-on-error: true
-        env:
-          CGO_ENABLED: "1"
-        run: go test -race -shuffle=on -count=1 ./...
-
-      - name: Restore platformlive AAR cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            app/libs/platformlive.aar
-            app/libs/platformlive.fingerprint
-          key: platformlive-aar-${{ hashFiles('platform_live_go/**', 'tools/bind-platform-live.sh') }}
 
       - name: Compile Kotlin
         # tee 落一份日志：失败时 Diagnose 步骤把具体编译错误转成 ::error 注解

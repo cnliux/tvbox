@@ -30,12 +30,12 @@ unzip -q -o "$APK" 'classes*.dex' 'AndroidManifest.xml' -d "$TMP" 2>/dev/null ||
 DEX="$TMP/classes.dex"
 [ -f "$DEX" ] || DEX=$(find "$TMP" -name 'classes*.dex' 2>/dev/null | head -1 || true)
 
-# ① gomobile 桥接类还在吗（三个已知包前缀任一命中即可）
+# ① 平台直播纯 Kotlin 适配器还在吗（R8 裁掉会让平台直播在 Release 全崩）
 if [ -n "$DEX" ]; then
-  if strings "$DEX" | grep -Eq 'com/tvbox/platformlive|platformlive/|go/'; then check "gomobile 桥接类" 0
-  else check "gomobile 桥接类" 1 "dex 中找不到桥接符号，平台直播可能在 Release 全崩"; fi
+  if strings "$DEX" | grep -q 'com/tvbox/app/platformlive/'; then check "平台直播 Kotlin 适配器" 0
+  else check "平台直播 Kotlin 适配器" 1 "dex 中找不到平台直播类，Release 可能裁掉了 PlSites"; fi
 else
-  check "gomobile 桥接类" 2 "dex 不存在"
+  check "平台直播 Kotlin 适配器" 2 "dex 不存在"
 fi
 
 # ② kotlinx.serialization 的 serializer 还在吗

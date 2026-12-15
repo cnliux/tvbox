@@ -31,11 +31,11 @@ try {
         else { Write-Host "FAIL $name - $msg"; $script:fail++ }
     }
 
-    $okBridge = [bool]($text -match 'com/tvbox/platformlive|platformlive/|go/')
+    $okBridge = [bool]($text -match 'com/tvbox/app/platformlive/')
     $okSerializer = [bool]($text.Contains('$$serializer'))
     $okCleartext = [bool](-not (Select-String -Path 'app\src\main\AndroidManifest.xml' -Pattern 'usesCleartextTraffic' -Quiet))
     $okSecret = [bool](-not ($text -match 'sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}'))
-    Gate "gomobile bridge classes" $okBridge "bridge symbols missing in dex"
+    Gate "platform live Kotlin adapters" $okBridge "platform live classes missing in dex"
     Gate "kotlinx serializer" $okSerializer "serializers stripped: subscriptions would lose sources"
     Gate "no blanket cleartext flag" $okCleartext "AndroidManifest still has usesCleartextTraffic"
     Gate "no plaintext secret in dex" $okSecret "possible API key in dex"

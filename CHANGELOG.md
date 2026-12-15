@@ -4,6 +4,25 @@
 > **修了什么**（技术条目，给贡献者看）、**已知问题**（敢写出来，信任倍增器）。
 > 版本号标题必须保持 `## vX.Y.Z` 开头，`release.yml` 会校验它与 tag 一致。
 
+## 未发布 - 2026-12-16 —「平台直播改用纯 Kotlin，Go/Python 构建链全部移除」
+
+**你会感觉到**：
+>- 平台直播不再需要 Go、gomobile、NDK 或任何本机服务：安装包内就是 Kotlin 实现，构建更快、依赖更少。
+>- 虎牙/斗鱼改按 pure_live 的 Dart 实现取流（签名、清晰度、线路拼接一致），直连播放，断流靠重新解析恢复。
+>- 历史 Go 续流代理已删除——它本身会造成卡顿/重连，去掉后不再有本机中继这一层故障点。
+
+**修了什么**：
+>- 新增 `platformlive` 纯 Kotlin 层：`PlSigning`（虎牙 anti-code / 斗鱼流地址）、`PlHuyaParser`、`PlHuyaSite`、`PlDouyuSite`、`PlHttp`、`PlSites` 注册表。
+>- `EmbeddedPlatformLiveRepository` 改为直接调用 Kotlin 适配器，删除 gomobile JNI 桥接、单线程桥接与 30s 超时兜底。
+>- 删除 `platform_live_go/`（78 个 Go 文件）、`app/libs/platformlive.aar` 及指纹、`PlatformLiveGoBridge`、`FlvContinuityProxy` 的 Go 代理实现。
+>- 构建链清理：`app/build.gradle.kts` 的 bind/strip/verify/fingerprint 任务、CI 与 release 的 Go 步骤、dependabot gomod、justfile 的 go 目标、`tools/bind-platform-live.*`、`tools/go_timer_audit.*`、`tools/live_longrun_monitor.py`。
+>- 门禁脚本同步：OSS 许可清单不再读取 go.mod、TODO lint 不再扫 Go 目录、release smoke 改检查 Kotlin 平台直播类。
+
+**已知问题**：
+>- 当前仅迁移虎牙、斗鱼两个站点；B站/抖音/快手/CC/Showroom/微博/Inke/Missevan 尚未迁移，平台列表里不会出现。
+>- 虎牙走网页 anti-code 签名（未迁移 WUP 长租约），极端情况下约 2 分钟需重新解析一次。
+>- 斗鱼签名依赖 `getEncryption` 的下发结构，若官方改字段需同步调整 `PlDouyuSite.ensureEncKey`。
+
 ## v1.0.110 - 2026-12-15 —「订阅导入全类型建模，JS 爬虫站点支持了」
 
 **你会感觉到**：

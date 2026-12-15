@@ -105,7 +105,7 @@ def grep_repository(root: Path, token: str) -> bool:
 
 def scan_todos(root: Path) -> list[tuple[Path, int, str]]:
     bad: list[tuple[Path, int, str]] = []
-    for sub in ("app/src/main", "platform_live_go"):
+    for sub in ("app/src/main",):
         base = root / sub
         if not base.exists():
             continue

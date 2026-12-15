@@ -1,7 +1,6 @@
 package com.tvbox.app.data
 
 import android.content.Context
-import platformlive.Platformlive
 
 /**
  * 「一起看」pacer 目标缓冲的调试开关持久化。
@@ -31,11 +30,6 @@ object PacerDebugPrefs {
             .edit()
             .putLong(KEY_PACER_BUFFER_MS, ms.coerceAtLeast(0L))
             .apply()
-    }
-
-    /** 应用已保存值到 Go 全局变量；应在 Platformlive.init 之后调用。 */
-    fun applyToBridge(context: Context) {
-        runCatching { Platformlive.setPacerTargetBufferMs(loadPacerBufferMs(context)) }
     }
 
     /** 给定当前档位，返回循环后的下一档位。 */

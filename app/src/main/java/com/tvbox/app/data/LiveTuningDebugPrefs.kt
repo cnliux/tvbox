@@ -1,7 +1,6 @@
 package com.tvbox.app.data
 
 import android.content.Context
-import platformlive.Platformlive
 
 /**
  * 平台直播「一起看」续流/重连参数的调试持久化（配合 Go 侧 flv_proxy_*_tuning.go）。
@@ -132,35 +131,18 @@ object LiveTuningDebugPrefs {
 
     private const val HUYA_MAX_BITRATE_KEY = "huya_max_bit_rate"
 
-    /** init 之后调用一次，写回双站点全部参数。 */
+    /**
+     * 兼容入口：旧实现把档位写回 Go 代理的全局变量。
+     * Go 续流代理已整体移除（直连 + 重解析恢复），档位仅作为偏好持久化与调试展示，
+     * 不再有运行时可写目标，因此这里保持空实现以维持既有 UI 调用点。
+     */
     fun applyToBridge(context: Context) {
-        applyToBridge(context, Site.DOUYU)
-        applyToBridge(context, Site.HUYA)
+        // no-op：见上。
     }
 
-    /** 按钮点击时调用，只写回单站点参数（对在播会话即时生效）。 */
+    /** 兼容入口：单站点档位切换（同样 no-op）。 */
     fun applyToBridge(context: Context, site: Site) {
-        val p = currentProfile(context, site)
-        runCatching {
-            when (site) {
-                Site.DOUYU -> {
-                    Platformlive.setDouyuLeaseRefreshLeadMs(p.leaseLeadMs ?: 45_000L)
-                    Platformlive.setDouyuIdleReadTimeoutMs(p.idleTimeoutMs)
-                    Platformlive.setDouyuShortBackoffBaseMs(p.shortBackoffBaseMs)
-                    Platformlive.setDouyuShortBackoffMaxMs(p.shortBackoffMaxMs)
-                }
-                Site.HUYA -> {
-                    Platformlive.setHuyaPlannedRefreshLeadMs(p.plannedRefreshLeadMs ?: 12_000L)
-                    Platformlive.setHuyaNominalSessionMs(p.nominalSessionMs ?: 125_000L)
-                    Platformlive.setHuyaIdleReadTimeoutMs(p.idleTimeoutMs)
-                    Platformlive.setHuyaShortBackoffBaseMs(p.shortBackoffBaseMs)
-                    Platformlive.setHuyaShortBackoffMaxMs(p.shortBackoffMaxMs)
-                    Platformlive.setHuyaMaxShortStreak((p.maxShortStreak ?: 4).toLong())
-                    // 码率上限（弱设备降档）；0 = 不设上限。
-                    Platformlive.setHuyaMaxBitRate(loadHuyaMaxBitRate(context))
-                }
-            }
-        }
+        // no-op：见上。
     }
 
     /** 供调试叠加层显示当前生效档位摘要。 */

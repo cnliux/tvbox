@@ -17,10 +17,3 @@ updates:
     commit-message:
       prefix: "chore(deps)"
 
-  - package-ecosystem: gomod
-    directory: "/platform_live_go"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore(deps)"

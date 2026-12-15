@@ -38,8 +38,7 @@ check "apkMirrors 为可选新增字段" grep -q "apkMirrors" "$ROOT/app/src/mai
 
 echo "== Release 构建约束 =="
 check "Release 仅 arm64-v8a" grep -q "arm64-v8a" "$ROOT/app/build.gradle.kts"
-check "16KB 页对齐链接参数（sh）" grep -q "max-page-size=16384" "$ROOT/tools/bind-platform-live.sh"
-check "16KB 页对齐链接参数（ps1）" grep -q "max-page-size=16384" "$ROOT/tools/bind-platform-live.ps1"
+check "平台直播为纯 Kotlin（无 gomobile AAR 依赖）" bash -c "! grep -rq 'platformlive.aar' '$ROOT/app/build.gradle.kts'"
 
 echo "== 结果 =="
 if [ "$FAIL" -eq 0 ]; then echo "ALL PASS"; else echo "SOME CHECKS FAILED"; fi

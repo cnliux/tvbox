@@ -5,7 +5,7 @@
 
 ## 提交前必做
 
-1. **跑单测**：`./gradlew :app:testDebugUnitTest`（JVM）与 `cd platform_live_go && go test ./...`。
+1. **跑单测**：`./gradlew :app:testDebugUnitTest`（JVM；平台直播已是纯 Kotlin，无 Go 单测）。
 2. **跑 lint**：`./gradlew :app:lintDebug`；本项目用 `lint-baseline.xml` 基线化历史错误，**不要新增 lint 错误**。
 3. **跑 TODO lint**：`./gradlew :app:lintTodo`——`TODO/FIXME/HACK` 必须带 `域-序号` 前缀（如 `TODO(P2-14)`），`P0-` 前缀会 fail。
 4. **对照 PR 模板**：`.github/PULL_REQUEST_TEMPLATE.md` 的 7 个勾选框逐条确认。

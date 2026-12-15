@@ -1509,13 +1509,12 @@ private fun PlatformLivePlayerScreen(
     // 调试监控：把续流代理统计与播放器解码计数以可读文本实时叠在画面上，
     // 用于现场定位虎牙/斗鱼“重复取流/画面卡死”的根因。仅在开启时轮询，1s 刷新。
     var showDebugMonitor by remember { mutableStateOf(false) }
-    // pacer 目标缓冲调试：循环切换 2s/5s/8s/关闭，实时写回 Go 全局变量并持久化。
+    // pacer 目标缓冲调试：循环切换 2s/5s/8s/关闭，仅持久化（Go 代理已移除，不再有全局写回）。
     var pacerBufferMs by rememberSaveable { mutableLongStateOf(PacerDebugPrefs.loadPacerBufferMs(context)) }
     val cyclePacerBuffer: () -> Unit = {
         val next = PacerDebugPrefs.nextPreset(pacerBufferMs)
         pacerBufferMs = next
         PacerDebugPrefs.savePacerBufferMs(context, next)
-        runCatching { platformlive.Platformlive.setPacerTargetBufferMs(next) }
         chrome.bump()
     }
     // 「一起看」重连调优档位（斗鱼/虎牙）：循环切换 稳健/默认/耐心，即时写回 Go 并持久化。

@@ -108,61 +108,29 @@ app/src/main/java/com/tvbox/app
 
 ## 平台直播解析
 
-Go 侧解析代码有两种同源代码形态：`platform_live_go` 通过 gomobile 打包为 `app/libs/platformlive.aar`
-内置进 APK；`platform_live_go/cmd/platform-live-server` 是可独立运行的 HTTP 服务，供工具与排查复用。
-两者共用同一套 resolver 与 FLV 代理，不存在「服务端一套、客户端另一套」的偏差。
+平台直播是**纯 Kotlin** 实现（`app/src/main/java/com/tvbox/app/platformlive`），按
+pure_live（Flutter/Dart）的站点适配器逻辑迁移：分类、房间列表、房间详情、清晰度与取流
+签名都在 Kotlin 内完成，安装即可用，不依赖 Go、NDK、gomobile 或任何本机服务。
 
-部分平台对单次 HTTP-FLV 拉流有约 120 秒会话上限，另一些用 `expire` 租约到期断流。
-连续播放代理对播放器只暴露一条本地 FLV，上游断开时用新签名续拉并接上时间轴；
-通过 FLV 帧内容指纹识别回放、按单段时间跨度自适应回放窗口，并在音频领先时做回拉钳位。
-启动失败时退回直连平台地址（仍可播放，但约每两分钟重连一次）。
-算法与实测数据见 [platform_live_go/FLV_CONTINUITY_VALIDATION.md](platform_live_go/FLV_CONTINUITY_VALIDATION.md)。
+- 虎牙：`PlSigning.buildHuyaAntiCode`（anti-code 模板整串替换、uid 低 32 位旋转）+
+  `PlHuyaParser`（房间页 JSON 解析、清晰度收敛、线路拼接）。
+- 斗鱼：`PlSigning.buildDouyuStreamUrl` + `PlDouyuSite`（`getEncryption` 签名、
+  `getH5PlayV1` 取流、`rtmp_url + rtmp_live` 拼接）。
+- 断流恢复：官方流地址直连 ExoPlayer，断流后由 `resolve(forceRefresh = true)` 重新解析
+  签名并自动重连。历史 Go 续流代理已删除——它本身有卡顿/重连问题。
 
 ## 构建
 
-环境要求：JDK 17、Android SDK（compileSdk 36 / minSdk 24）、项目内 Gradle Wrapper；
-只有需要重新生成 AAR 时才需要 Go 1.22+ 与 NDK。
+环境要求：JDK 17、Android SDK（compileSdk 36 / minSdk 24）、项目内 Gradle Wrapper。
+平台直播已无原生依赖，不再需要 Go、gomobile 或 NDK。
 
 ```powershell
 .\gradlew.bat testDebugUnitTest --console=plain
 .\gradlew.bat assembleDebug --console=plain
 ```
 
-`app/libs/platformlive.aar` 不入库，构建时按 Go 源码哈希决定是否重新 `gomobile bind`。
-本机缺少 Go 工具链时，可跳过绑定并复用已有 AAR：
-
-```powershell
-.\gradlew.bat assembleDebug -PtvboxSkipPlatformBind=true --console=plain
-```
-
-重新生成 AAR 使用 `tools/bind-platform-live.ps1`，要求 `go`、`gomobile`、`javac` 均在 PATH 中。
 模拟器调试可加 `-PtvboxEmulatorAbis=true`（仅 Debug 额外产出 x86 / x86_64）。
 Release 只由 CI 构建，本地不要执行 `assembleRelease`。
-
-## 本地解析服务
-
-```powershell
-cd platform_live_go
-go run ./cmd/platform-live-server -host 0.0.0.0 -port 8868
-```
-
-| 接口 | 说明 |
-| --- | --- |
-| `GET /health` | 服务状态与版本 |
-| `GET /v1/live/sites` | 平台列表 |
-| `GET /v1/live/categories?site=bilibili` | 分类树 |
-| `GET /v1/live/rooms?site=bilibili&roomId=...` | 房间列表 |
-| `GET /v1/live/resolve?site=douyin&roomId=...` | 解析播放地址，`streams` 为候选线路 |
-| `GET /v1/live/resolve-link?text=...` | 分享口令 / 短链解析 |
-
-长跑监控脚本 `tools/live_longrun_monitor.py` 会随机抽取真实房间，统计会话时长、回放帧、
-时间轴回退与音画偏移；服务未启动时会自行拉起：
-
-```powershell
-python tools/live_longrun_monitor.py --rounds 6 --rooms 10 --seconds 600
-```
-
-结果写入 `.tmp_dbg/longrun/`。
 
 ## 发布流程
 
@@ -194,7 +162,6 @@ TVBOX_RELEASE_KEY_PASSWORD=***
 - 隐私与数据处理：[PRIVACY.md](PRIVACY.md)
 - 安全披露：[SECURITY.md](SECURITY.md) · 与上游的关系：[UPSTREAM.md](UPSTREAM.md)
 - 第三方许可：[OSS_NOTICES.md](OSS_NOTICES.md)
-- 连续播放验证：[platform_live_go/FLV_CONTINUITY_VALIDATION.md](platform_live_go/FLV_CONTINUITY_VALIDATION.md)
 - 本地调试说明：`LOCAL_DEV.md`（本地保留，不入库）
 
 代码审查、缺陷修复报告与方案计划等过程文档只在本地保留，不入版本库。

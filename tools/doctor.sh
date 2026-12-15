@@ -32,34 +32,6 @@ fi
 if [ -n "$SDK" ] && [ -d "$SDK" ]; then echo "$OK ANDROID_HOME  $SDK"
 else echo "$BAD ANDROID_HOME  未配置 → export ANDROID_HOME=/path/to/android-sdk（或写 local.properties 的 sdk.dir）"; missing=$((missing+1)); fi
 
-# NDK
-NDK="${ANDROID_NDK_HOME:-}"
-if [ -z "$NDK" ] && [ -n "$SDK" ] && [ -d "$SDK/ndk" ]; then
-  NDK=$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-fi
-if [ -n "$NDK" ] && [ -d "$NDK" ]; then echo "$OK NDK    $NDK"
-else echo "$WARN NDK    未找到 → sdkmanager 'ndk;26.3.11579264'（仅 bind 时需要）"; fi
-
-# Go / gomobile
-check_cmd "Go     " go "安装 Go（版本见 platform_live_go/go.mod）"
-if go env GOPATH >/dev/null 2>&1; then
-  GOPATH_BIN="$(go env GOPATH)/bin"
-  if command -v gomobile >/dev/null 2>&1 || [ -x "$GOPATH_BIN/gomobile" ]; then
-    echo "$OK gomobile  installed"
-  else
-    echo "$WARN gomobile  not installed → go install golang.org/x/mobile/cmd/gomobile@\$(grep -oP 'v[0-9].*' tools/bind-platform-live.sh | head -1)"
-    echo "       并把 $GOPATH_BIN 加入 PATH"
-  fi
-fi
-
-# AAR / fingerprint
-if [ -f app/libs/platformlive.aar ]; then
-  echo "$OK AAR     $(du -h app/libs/platformlive.aar | cut -f1)  app/libs/platformlive.aar"
-else
-  echo "$WARN AAR     缺失 → ./gradlew bindPlatformLive（或 tools/bind-platform-live.sh）≈3min"
-fi
-if [ -f app/libs/platformlive.fingerprint ]; then echo "$OK AAR 指纹  已存在"; else echo "$WARN AAR 指纹  缺失（首次 bind 会生成）"; fi
-
 # Git hooks（存在即提示，不强制）
 if [ -d .git/hooks ] && ls .git/hooks/*.sample >/dev/null 2>&1; then
   echo "$WARN Git hooks  仍是样例；可选：配置 pre-commit 跑 just lint"

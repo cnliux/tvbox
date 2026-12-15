@@ -32,34 +32,6 @@ if ($sdk -and (Test-Path $sdk)) { Write-Host "$OK ANDROID_HOME  $sdk" }
 else { Write-Host "$BAD ANDROID_HOME  未配置 → `$env:ANDROID_HOME='C:\Android\Sdk'（或 local.properties 的 sdk.dir）"; $missing++ }
 
 $ndk = $env:ANDROID_NDK_HOME
-if (-not $ndk -and $sdk -and (Test-Path (Join-Path $sdk 'ndk'))) {
-    $ndk = (Get-ChildItem (Join-Path $sdk 'ndk') -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-}
-if ($ndk -and (Test-Path $ndk)) { Write-Host "$OK NDK    $ndk" }
-else { Write-Host "$WARN NDK    未找到 → sdkmanager 'ndk;26.3.11579264'（仅 bind 时需要）" }
-
-Test-Cmd "go" "Go     " "安装 Go（版本见 platform_live_go\go.mod）"
-
-try {
-    $gopath = & go env GOPATH 2>$null
-    $gomobileBin = Join-Path ($gopath.Trim()) "bin\gomobile.exe"
-    if (Get-Command gomobile -ErrorAction SilentlyContinue -or (Test-Path $gomobileBin)) {
-        Write-Host "$OK gomobile  installed"
-    } else {
-        Write-Host "$WARN gomobile  not installed → go install golang.org/x/mobile/cmd/gomobile@<tools\bind-platform-live.ps1 中的版本>"
-        Write-Host "       `$env:PATH='$gomobileBin;' + `$env:PATH"
-    }
-} catch { Write-Host "$WARN gomobile  无法检测（Go 未就绪）" }
-
-if (Test-Path 'app\libs\platformlive.aar') {
-    $len = (Get-Item 'app\libs\platformlive.aar').Length
-    Write-Host "$OK AAR     $len bytes  app\libs\platformlive.aar"
-} else {
-    Write-Host "$WARN AAR     缺失 → powershell -File tools\bind-platform-live.ps1（≈3min）"
-}
-if (Test-Path 'app\libs\platformlive.fingerprint') { Write-Host "$OK AAR 指纹  已存在" }
-else { Write-Host "$WARN AAR 指纹  缺失（首次 bind 会生成）" }
-
 if (Test-Path 'gradlew.bat') { Write-Host "$OK Gradle wrapper  ready" }
 else { Write-Host "$BAD Gradle wrapper  缺失 → 从仓库恢复"; $missing++ }
 

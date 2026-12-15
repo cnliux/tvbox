@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """S2-08：开源依赖许可证清单生成器（单一真源 + CI diff 门）。
 
-从 gradle/libs.versions.toml 与 platform_live_go/go.mod 读取**实际声明的依赖版本**，
+从 gradle/libs.versions.toml 读取**实际声明的依赖版本**，
 与下方 LICENSES 登记表合并，生成 app/src/main/assets/oss_notices.json。
 新增依赖未登记许可证 → `--check` 退出 1（对应「新增依赖不登记 = 构建红」）。
 
-注意：这是人工核对的许可证登记表（不是 SCA 全扫描）；gosum 里的间接依赖同样登记。
+注意：这是人工核对的许可证登记表（不是 SCA 全扫描）。平台直播改为纯 Kotlin 后不再有 Go 依赖。
 CI 里另有 supply-chain.yml 的 trivy/syft 做漏洞与 SBOM 交叉验证。
 
 用法：
@@ -62,16 +62,6 @@ LICENSES: dict[str, tuple[str, str, str]] = {
     "androidx.compose.ui:ui-test-manifest": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack/compose"),
     "androidx.test.ext:junit": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack"),
     "androidx.test:runner": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack"),
-    # Go 侧（gomobile 打进 AAR，不出现在 Gradle 依赖树里）
-    "go:github.com/dop251/goja": ("MIT", "dop251 and contributors", "https://github.com/dop251/goja"),
-    "go:github.com/dlclark/regexp2/v2": ("MIT", "Daniel Clark and contributors", "https://github.com/dlclark/regexp2"),
-    "go:github.com/go-sourcemap/sourcemap": ("MIT", "go-sourcemap contributors", "https://github.com/go-sourcemap/sourcemap"),
-    "go:github.com/google/pprof": ("BSD-3-Clause", "Google Inc.", "https://github.com/google/pprof"),
-    "go:golang.org/x/mobile": ("BSD-3-Clause", "The Go Authors", "https://golang.org/x/mobile"),
-    "go:golang.org/x/mod": ("BSD-3-Clause", "The Go Authors", "https://golang.org/x/mod"),
-    "go:golang.org/x/sync": ("BSD-3-Clause", "The Go Authors", "https://golang.org/x/sync"),
-    "go:golang.org/x/text": ("BSD-3-Clause", "The Go Authors", "https://golang.org/x/text"),
-    "go:golang.org/x/tools": ("BSD-3-Clause", "The Go Authors", "https://golang.org/x/tools"),
 }
 
 # 只用于测试/构建的依赖不进 APK，但仍列出（附录标注 scope=test）。
@@ -109,32 +99,11 @@ def parse_toml(path: Path) -> tuple[dict[str, str], dict[str, str]]:
     return versions, libs
 
 
-def parse_go_mod(path: Path) -> dict[str, str]:
-    deps: dict[str, str] = {}
-    in_require = False
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line.startswith("require ("):
-            in_require = True
-            continue
-        if in_require and line == ")":
-            in_require = False
-            continue
-        if line.startswith("require "):
-            line = line[len("require "):]
-        if in_require or line.startswith(("github.com/", "golang.org/", "gopkg.in/")):
-            parts = line.split()
-            if len(parts) >= 2:
-                deps["go:" + parts[0]] = parts[1]
-    return deps
-
-
 def build_notices(root: Path) -> tuple[list[dict[str, str]], list[str]]:
     _, gradle = parse_toml(root / "gradle/libs.versions.toml")
-    go = parse_go_mod(root / "platform_live_go/go.mod")
     notices: list[dict[str, str]] = []
     missing: list[str] = []
-    for key, version in sorted({**gradle, **go}.items()):
+    for key, version in sorted(gradle.items()):
         entry = LICENSES.get(key)
         if entry is None:
             missing.append(key)
