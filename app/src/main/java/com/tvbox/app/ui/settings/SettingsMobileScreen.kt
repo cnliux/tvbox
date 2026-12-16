@@ -1081,6 +1081,17 @@ private fun SourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onCheckedChange = actions::updateSourceCircuitBreakerEnabled,
         )
         SettingsGroupDivider()
+        ASwitchRow(
+            title = "视频源健康管理",
+            subtitle = if (state.appSettings.sourceHealthCheckEnabled) {
+                "开启：每天后台体检一次，自动标记失效源"
+            } else {
+                "关闭：不自动体检视频源（默认）"
+            },
+            checked = state.appSettings.sourceHealthCheckEnabled,
+            onCheckedChange = actions::updateSourceHealthCheckEnabled,
+        )
+        SettingsGroupDivider()
         AChoiceChipsRow(
             title = "UA 作用域",
             subtitle = "统一自定义 / 按用途分工；所有输入都会拦截换行与控制字符",

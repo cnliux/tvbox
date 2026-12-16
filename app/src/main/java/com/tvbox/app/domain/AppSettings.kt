@@ -111,7 +111,7 @@ data class AppSettings(
      * 视频源健康管理：开启后应用运行期间在后台按固定周期静默测速全部视频接口，
      * 结果持久化并按延迟自动排序（快源靠前、失效源靠后），不影响用户当前观看。
      */
-    val sourceHealthCheckEnabled: Boolean = true,
+    val sourceHealthCheckEnabled: Boolean = false,
     /** 源失败熔断：连续 5 次超时的源自动休眠 10 分钟（对照设置页方案「源失败熔断」）。 */
     val sourceCircuitBreakerEnabled: Boolean = true,
     /** 画面亮度覆盖：0=跟随系统，1..100=按百分比叠加亮度层。 */
@@ -262,6 +262,8 @@ data class SubscriptionSource(
     val videoCount: Int = 0,
     val liveCount: Int = 0,
     val importedAtMs: Long = 0,
+    /** 是否启用：禁用后该订阅的视频源不参与首页/搜索/播放，记录仍保留可随时启用。 */
+    val enabled: Boolean = true,
 )
 
 /**
@@ -316,6 +318,8 @@ object SubscriptionSourceStore {
     ): Set<String>? {
         if (activeSubscriptionId.isBlank()) return null
         val active = subscriptions.firstOrNull { it.id == activeSubscriptionId } ?: return null
+        // 活动订阅被禁用：不加载任何源（区别于「无活动订阅」的 null=全部源可用）。
+        if (!active.enabled) return emptySet()
         return active.videoLineIds.toSet()
     }
 

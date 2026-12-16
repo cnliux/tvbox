@@ -29,7 +29,10 @@ import java.util.concurrent.ConcurrentHashMap
 internal fun isDirectPlayableUrl(url: String): Boolean =
     DIRECT_URL_REGEX.containsMatchIn(url.trim())
 
-private val DIRECT_URL_REGEX = Regex("^(https?|rtmps?|rtsps?|udp|concat|magnet|proxy)://", RegexOption.IGNORE_CASE)
+// 直链 scheme 白名单：基础协议 + 网盘类自定义 scheme（pan/aliyun/quark/baidu/xunlei/123）。
+// 网盘 jar 的 playerContent 常直接返回这类直链；不在白名单会被当占位符去调 playerContent，
+// 进而 ExoPlayer 报"容器/编码不支持"。放行后交给播放器按其内置协议处理（或不支持则明确报错）。
+private val DIRECT_URL_REGEX = Regex("^(https?|rtmps?|rtsps?|udp|concat|magnet|proxy|pan|aliyun|quark|baidu|xunlei|123)://", RegexOption.IGNORE_CASE)
 
 /** playerContent 返回 JSON 里我们关心的字段。 */
 internal data class SpiderPlayerContent(

@@ -3,7 +3,7 @@
 聚合视频是面向 Android TV、电视盒子与手机的单包多端播放应用，兼容 Android 7.0（API 24）及以上。
 同一份 APK 在运行时按设备模式切换界面：电视端优先遥控器远距离操作，手机端使用触屏手势与竖屏布局。
 
-构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.111` / `20111`；
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.112` / `20112`；
 用户实际收到的版本以 Release 产物内的 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
 并启用 R8 full mode 与资源压缩。
 
@@ -26,7 +26,7 @@
 ## 主要能力
 
 - **影视浏览**：豆瓣热播列表、海报评分与分页加载；进入详情后才按片名到数据源查找播放资源。
-- **源管理**：不内置视频源，接口由用户通过订阅地址、扫码或 JSON 文件导入。
+- **源管理**：不内置视频源，接口由用户通过订阅地址或 JSON 文件导入。
 - **搜索与详情**：多源并行搜索、增量去重；详情优先展示主来源，后台补齐播放源与选集。
 - **播放器**：Media3 ExoPlayer 负责解码，遥控器快进快退、切集、倍速、画面比例、自动下一集与手机手势由应用处理。
 - **观看历史**：记录影片、线路、集数与进度；首页「继续观看」优先沿用原来源。
@@ -134,8 +134,7 @@ Release 只由 CI 构建，本地不要执行 `assembleRelease`。
 
 ## 发布流程
 
-1. 更新 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，并在 `CHANGELOG.md`
-   顶部补充同版本条目（「你会感觉到」的前三条会自动进入 OTA 弹窗），README 版本行同步。
+1. 更新 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，README 版本行同步。
 2. 提交并推送 `main`，然后打 tag：
 
 ```powershell
@@ -162,6 +161,5 @@ TVBOX_RELEASE_KEY_PASSWORD=***
 - 隐私与数据处理：[PRIVACY.md](PRIVACY.md)
 - 安全披露：[SECURITY.md](SECURITY.md) · 与上游的关系：[UPSTREAM.md](UPSTREAM.md)
 - 第三方许可：[OSS_NOTICES.md](OSS_NOTICES.md)
-- 本地调试说明：`LOCAL_DEV.md`（本地保留，不入库）
 
 代码审查、缺陷修复报告与方案计划等过程文档只在本地保留，不入版本库。

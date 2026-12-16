@@ -4,6 +4,8 @@ import android.content.Context
 import com.github.catvod.Init
 import com.tvbox.app.data.network.HttpClients
 import com.tvbox.app.util.TLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.HashMap
@@ -81,6 +83,14 @@ object SpiderRuntime {
     internal fun apiFor(url: String): SpiderApi? {
         val source = SpiderSourceCodec.decode(url) ?: return null
         val current = loader ?: return null
+        // type 3 聚合源（api=csp_ 聚合爬虫、jar 为空）：聚合类（XYQHiker/Mix{key}）来自两类位置——
+        // ①全局声明 jar（config.spider，含 XYQHiker/Mix{key}，如 Yoursmile.jar）；②ext 指向的
+        // spaces 订阅列表里子源声明的 jar。两路都加载，否则 getSpider 找不到聚合类、播放时
+        // ExoPlayer 报"容器/编码不支持"。都失败则保持现状降级。
+        if (source.type == 3 && source.jar.isBlank() && source.api.startsWith("csp_")) {
+            ensureDeclaredJarsLoaded()
+            ensureSourceJars(source)
+        }
         // spider 可能返回 http://127.0.0.1:<port>/proxy?... 本地代理地址：进入站点前启动服务并注册端口。
         SpiderProxyServer.ensureStarted()
         return SpiderApi(source, current, json)
@@ -228,6 +238,64 @@ object SpiderRuntime {
         return runCatching { current.proxy(params) }
             .onFailure { TLog.w(TAG) { "spider 代理重试失败：${it.message}" } }
             .getOrNull()
+    }
+
+    /**
+     * type 3 聚合源的 jar 来自其 ext 指向的 spaces 订阅列表：源本身 api=csp_ 聚合爬虫
+     * （如 csp_XYQHiker）而 jar 为空，真正的子源 jar（含聚合类依赖的 Mix{key}）藏在
+     * ext 拉下来的 spaces JSON 里。此处抓取 ext、解析每个子源的 jar 声明并注册/加载，
+     * 否则 getSpider 找不到聚合类、播放时 ExoPlayer 报"容器/编码不支持"。
+     *
+     * 抓取/解析都在 IO 线程；任何失败只记日志、不阻断播放（降级=现状）。
+     */
+    private fun ensureSourceJars(source: SpiderSource) {
+        val current = loader ?: return
+        val ext = source.ext.trim()
+        if (!ext.startsWith("http://") && !ext.startsWith("https://")) return
+        try {
+            val jars = runBlocking(Dispatchers.IO) {
+                val request = okhttp3.Request.Builder().url(ext).get().build()
+                val raw = HttpClients.content.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null else response.body.string()
+                } ?: return@runBlocking emptyList()
+                collectDeclaredJars(raw)
+            }
+            if (jars.isEmpty()) return
+            jars.forEach { jar ->
+                registerJar(jar)
+                runCatching { current.parseJar(null, jar) }
+                    .onFailure { TLog.w(TAG) { "加载聚合源子源 jar 失败：${it.message}" } }
+            }
+            TLog.i(TAG) { "聚合源已加载 ${jars.size} 个子源 jar（key=${source.siteKey}）" }
+        } catch (t: Throwable) {
+            TLog.w(TAG) { "聚合源子源 jar 解析失败：${t.message}" }
+        }
+    }
+
+    /** 从 spaces/sites 订阅 JSON 文本里提取所有子源的 jar 声明（段与 registerJar 一致）。 */
+    private fun collectDeclaredJars(raw: String): List<String> {
+        return runCatching {
+            val element = json.parseToJsonElement(raw)
+            val sites = when (element) {
+                is kotlinx.serialization.json.JsonArray -> element
+                is kotlinx.serialization.json.JsonObject -> {
+                    (element["spaces"] as? kotlinx.serialization.json.JsonArray)
+                        ?: element["sites"] as? kotlinx.serialization.json.JsonArray
+                        ?: kotlinx.serialization.json.JsonArray(emptyList())
+                }
+                else -> kotlinx.serialization.json.JsonArray(emptyList())
+            }
+            sites.mapNotNull { obj ->
+                (obj as? kotlinx.serialization.json.JsonObject)
+                    ?.get("jar")
+                    ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            }.distinct()
+        }.getOrElse { t ->
+            TLog.w(TAG) { "解析聚合源订阅 JSON 失败：${t.message}" }
+            emptyList()
+        }
     }
 
     /**

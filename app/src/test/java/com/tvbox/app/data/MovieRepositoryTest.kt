@@ -84,7 +84,7 @@ class MovieRepositoryTest {
             ),
         )
 
-        val updates = repository.searchProgressively("primary", page = 1, keyword = "影片").toList()
+        val updates = repository.searchProgressively("primary", page = 1, keyword = "影片", sourceLines = null).toList()
         val finalUpdate = updates.last()
 
         assertEquals(3, finalUpdate.completedSources)
@@ -156,7 +156,7 @@ class MovieRepositoryTest {
         }
         val repository = repository(lines, apiByBaseUrl)
 
-        repository.searchProgressively("source-1", page = 1, keyword = "并发").toList()
+        repository.searchProgressively("source-1", page = 1, keyword = "并发", sourceLines = null).toList()
 
         // 默认并发上限为 12（QuantitySettings.MaxParallelSourceRequests 已拉满），
         // 这里 9 个源应全部扇出并发，所以上限是「源数量」而不再是 6。
@@ -217,7 +217,7 @@ class MovieRepositoryTest {
             },
         ))
 
-        val updates = repository.searchProgressively("primary", page = 1, keyword = "影片").toList()
+        val updates = repository.searchProgressively("primary", page = 1, keyword = "影片", sourceLines = null).toList()
         val finalUpdate = updates.last()
 
         assertEquals(2, finalUpdate.completedSources)
@@ -242,7 +242,7 @@ class MovieRepositoryTest {
 
         var cancelled = false
         try {
-            withTimeout(80) { repository.searchProgressively("primary", page = 1, keyword = "取消").toList() }
+            withTimeout(80) { repository.searchProgressively("primary", page = 1, keyword = "取消", sourceLines = null).toList() }
         } catch (_: CancellationException) {
             cancelled = true
         }
@@ -337,7 +337,7 @@ class MovieRepositoryTest {
 
         val startedAt = System.currentTimeMillis()
         val updates = withTimeout(10_000) {
-            repo.searchProgressively("dual", page = 1, keyword = "影片").toList()
+            repo.searchProgressively("dual", page = 1, keyword = "影片", sourceLines = null).toList()
         }
         val elapsedMs = System.currentTimeMillis() - startedAt
 
@@ -362,7 +362,7 @@ class MovieRepositoryTest {
             },
         ))
 
-        val updates = repo.searchProgressively("primary", page = 1, keyword = "影片").toList()
+        val updates = repo.searchProgressively("primary", page = 1, keyword = "影片", sourceLines = null).toList()
         val finalUpdate = updates.last()
 
         // 进度语义不变：失败源仍计入「已完成」，进度能走到终点。

@@ -743,7 +743,16 @@ class TvBoxViewModel(
                             selectedApiLineId = _state.value.selectedApiLineId,
                             expandInitials = searchKeywordExpander::expandInitials,
                             suggestionCount = _state.value.appSettings.searchSuggestionCount,
-                            search = repository::searchProgressively,
+                            // 聚合搜索：同时覆盖所有「启用订阅」的源 + 无归属的独立自定义源，
+                            // 而不只是当前生效订阅白名单（repository.apiLines），结果跨源去重合并。
+                            search = { apiLineId, page, keyword ->
+                                repository.searchProgressively(
+                                    apiLineId,
+                                    page,
+                                    keyword,
+                                    aggregateSearchSourceLines(_state.value.appSettings),
+                                )
+                            },
                         )
                             .onCompletion { cause ->
                                 // 正常跑完（所有源已返回/无源）才复位 loading；
@@ -5350,6 +5359,25 @@ class TvBoxViewModel(
     private fun allApiLinesFor(settings: AppSettings): List<ApiLine> =
         orderApiLines(settings.customVideoApiLines.toApiLines(), settings.sourceOrder)
 
+    /**
+     * 聚合搜索覆盖的源集合：所有「启用订阅」的源 + 不属于任何订阅的独立自定义源。
+     * 被禁用的订阅其源被排除；启用订阅即使不是当前生效订阅也会参与搜索，
+     * 结果由 [SearchFlowBuilder] 按归一化片名跨源去重合并。
+     */
+    private fun aggregateSearchSourceLines(settings: AppSettings): List<ApiLine> {
+        val all = settings.customVideoApiLines
+        if (settings.subscriptionSources.isEmpty()) {
+            return all.toApiLines()
+        }
+        val enabledIds = settings.subscriptionSources
+            .filter { it.enabled }
+            .flatMapTo(HashSet()) { it.videoLineIds }
+        return all.filter { line ->
+            line.id in enabledIds ||
+                settings.subscriptionSources.none { it.videoLineIds.contains(line.id) }
+        }.toApiLines()
+    }
+
     private fun resolveHomeSelection(
         settings: AppSettings,
         available: List<ApiLine>,
@@ -5906,6 +5934,8 @@ class TvBoxViewModel(
                         videoCount = videoIds.size,
                         liveCount = live.size,
                         importedAtMs = System.currentTimeMillis(),
+                        // 重复导入不重置启用/禁用状态。
+                        enabled = previous?.enabled ?: true,
                     )
                 }
                 val subscriptionEntries = if (warehouseChildren.isEmpty()) {
@@ -6104,6 +6134,60 @@ class TvBoxViewModel(
                 it.copy(source = it.source.copy(managerMessage = "$message；可在首页源下拉按该订阅选源"))
             }
         }
+    }
+
+    /**
+     * 重命名订阅源（自定义昵称）。仅更新 [SubscriptionSource.name]，不影响该订阅的
+     * 视频/直播源列表；所有消费 name 的展示点（首页源分组、切换菜单、订阅行、web 管理）
+     * 均从 appSettings.subscriptionSources 读取，改后自动同步生效。
+     */
+    fun renameSubscriptionSource(id: String, newName: String) {
+        val name = newName.trim()
+        if (name.isEmpty()) {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "名称不能为空。")) }
+            return
+        }
+        val current = _state.value.appSettings
+        val entry = current.subscriptionSources.firstOrNull { it.id == id } ?: run {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
+            return
+        }
+        if (entry.name == name) return
+        val updated = com.tvbox.app.domain.SubscriptionSourceStore.upsert(
+            current.subscriptionSources,
+            entry.copy(name = name),
+        )
+        val settings = current.copy(subscriptionSources = updated)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings, source = it.source.copy(managerMessage = "订阅已重命名为“$name”。")) }
+    }
+
+    /**
+     * 启用/禁用订阅源：禁用的订阅其视频源不参与首页/搜索/播放（[applySourceSettings] 与
+     * [com.tvbox.app.domain.ApiLineGroups] 里按 enabled 过滤），记录本身仍保留可随时重新启用。
+     */
+    fun toggleSubscriptionEnabled(id: String, enabled: Boolean) {
+        val current = _state.value.appSettings
+        val entry = current.subscriptionSources.firstOrNull { it.id == id } ?: run {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
+            return
+        }
+        if (entry.enabled == enabled) return
+        val updated = com.tvbox.app.domain.SubscriptionSourceStore.upsert(
+            current.subscriptionSources,
+            entry.copy(enabled = enabled),
+        )
+        val settings = current.copy(subscriptionSources = updated)
+        saveSettings(settings)
+        _state.update {
+            it.copy(
+                appSettings = settings,
+                source = it.source.copy(
+                    managerMessage = if (enabled) "订阅“${entry.name}”已启用。" else "订阅“${entry.name}”已禁用，其视频源将不再参与搜索/播放。",
+                ),
+            )
+        }
+        applySourceSettings(settings)
     }
 
     /**

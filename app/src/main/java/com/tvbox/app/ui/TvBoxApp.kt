@@ -50,6 +50,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import com.tvbox.app.ui.settings.createQrBitmap
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -2773,7 +2776,9 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                             busy = state.sourceImporting,
                             onSwitch = { actions.switchSubscriptionSource(entry.id) },
                             onSync = { actions.syncSubscriptionSource(entry.id) },
+                            onRename = { actions.renameSubscriptionSource(entry.id, it) },
                             onDelete = { actions.deleteSubscriptionSource(entry.id) },
+                            onToggleEnabled = { actions.toggleSubscriptionEnabled(entry.id, !entry.enabled) },
                         )
                     }
                 }
@@ -3051,8 +3056,13 @@ private fun SourceSubscriptionRow(
     busy: Boolean,
     onSwitch: () -> Unit,
     onSync: () -> Unit,
+    onRename: (String) -> Unit,
     onDelete: () -> Unit,
+    onToggleEnabled: () -> Unit,
 ) {
+    var renameOpen by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var renameDraft by androidx.compose.runtime.remember(entry.id) { mutableStateOf(entry.name) }
+    var shareOpen by androidx.compose.runtime.remember(entry.id) { mutableStateOf(false) }
     Surface(
         shape = MaterialTheme.shapes.medium,
         tonalElevation = 2.dp,
@@ -3102,7 +3112,25 @@ private fun SourceSubscriptionRow(
                 )
                 if (entry.url.isNotBlank()) {
                     SettingsActionButton(text = "同步", enabled = !busy, onClick = onSync)
+                    SettingsActionButton(
+                        text = "分享二维码",
+                        enabled = !busy,
+                        onClick = { shareOpen = true },
+                    )
                 }
+                SettingsActionButton(
+                    text = "重命名",
+                    enabled = !busy,
+                    onClick = {
+                        renameDraft = entry.name
+                        renameOpen = true
+                    },
+                )
+                SettingsActionButton(
+                    text = if (entry.enabled) "禁用" else "启用",
+                    enabled = !busy,
+                    onClick = onToggleEnabled,
+                )
                 SettingsActionButton(text = "删除", enabled = !busy, onClick = onDelete)
                 if (busy) {
                     Text(
@@ -3113,6 +3141,76 @@ private fun SourceSubscriptionRow(
                 }
             }
         }
+    }
+    if (renameOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            title = { Text("重命名订阅源") },
+            text = {
+                Column {
+                    Text(
+                        text = "给这个订阅源设置一个便于识别和切换的名字。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        singleLine = true,
+                        placeholder = { Text(entry.name) },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = renameDraft.trim()
+                        renameOpen = false
+                        if (name.isNotEmpty() && name != entry.name) onRename(name)
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameOpen = false }) { Text("取消") }
+            },
+        )
+    }
+    if (shareOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { shareOpen = false },
+            title = { Text("分享订阅源二维码") },
+            text = {
+                Column(
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val qr = createQrBitmap(entry.url, 360)
+                    if (qr != null) {
+                        Image(
+                            bitmap = qr.asImageBitmap(),
+                            contentDescription = entry.name,
+                            modifier = Modifier.size(280.dp),
+                        )
+                    } else {
+                        Text(
+                            text = "二维码生成失败（地址过长或无效）。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = entry.url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { shareOpen = false }) { Text("关闭") }
+            },
+        )
     }
 }
 

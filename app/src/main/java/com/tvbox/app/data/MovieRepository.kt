@@ -311,13 +311,18 @@ class DefaultMovieRepository(
         result
     }
 
-    override fun searchProgressively(apiLineId: String, page: Int, keyword: String): Flow<MultiSourceSearchUpdate> = channelFlow {
+    override fun searchProgressively(
+        apiLineId: String,
+        page: Int,
+        keyword: String,
+        sourceLines: List<ApiLine>?,
+    ): Flow<MultiSourceSearchUpdate> = channelFlow {
         val requestedPage = page.coerceAtLeast(1)
         // 搜索覆盖全部已启用的线路：不剔除冷却中的线路（冷却是播放自动换线用的，
         // 不该让一次搜索把链路“拉黑”进后续所有搜索），主源在前、其余按健康分排序。
         // 无源时 requireLine 会抛错，这里吞掉并走空线路分支，避免把异常冒泡到搜索管线导致崩溃。
         val lines = try {
-            searchLines(apiLineId)
+            if (sourceLines != null) sourceLines else searchLines(apiLineId)
         } catch (error: Throwable) {
             Log.w(TAG, "search skipped, no usable video source: ${error.message}")
             emptyList()

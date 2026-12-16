@@ -916,6 +916,17 @@ private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             value = "${state.appSettings.perSourceTimeoutMs / 1000}s · ${state.appSettings.maxParallelSourceRequests} · " +
                 if (state.appSettings.sourceCircuitBreakerEnabled) "开" else "关",
         )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "视频源健康管理",
+            subtitle = if (state.appSettings.sourceHealthCheckEnabled) {
+                "开启：每天后台体检一次，自动标记失效源"
+            } else {
+                "关闭：不自动体检视频源（默认）"
+            },
+            checked = state.appSettings.sourceHealthCheckEnabled,
+            onCheckedChange = actions::updateSourceHealthCheckEnabled,
+        )
     }
 }
 

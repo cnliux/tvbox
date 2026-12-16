@@ -83,7 +83,12 @@ interface MovieRepository {
         getDetail(apiLineId = apiLineId, id = movieId)
     }.getOrNull()?.playSources?.maxOfOrNull { it.episodes.size } ?: 0
 
-    fun searchProgressively(apiLineId: String, page: Int, keyword: String): Flow<MultiSourceSearchUpdate> = flow {
+    fun searchProgressively(
+        apiLineId: String,
+        page: Int,
+        keyword: String,
+        sourceLines: List<ApiLine>? = null,
+    ): Flow<MultiSourceSearchUpdate> = flow {
         val result = getMovies(apiLineId = apiLineId, page = page, keyword = keyword)
         emit(MultiSourceSearchUpdate(result.movies, completedSources = 1, totalSources = 1))
     }

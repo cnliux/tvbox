@@ -64,6 +64,15 @@ internal fun PlayerSurface(
             override fun onRenderedFirstFrame() {
                 firstFrameRendered = true
             }
+
+            // 纯音频流（音乐类）：没有视频轨，onRenderedFirstFrame 永远不会触发，首帧标记
+            // 恒为 false，会让上方加载态一直盖住封面。视频尺寸为 0x0 即代表无画面，此时
+            // 直接视为"首帧已出"——保住封面、停掉转圈。
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width == 0 && videoSize.height == 0) {
+                    firstFrameRendered = true
+                }
+            }
         }
         player?.addListener(listener)
         onDispose { player?.removeListener(listener) }

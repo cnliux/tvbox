@@ -612,7 +612,7 @@ private fun RemoteActionButton(
  * 生成二维码；超长/非法 URL 时 QRCodeWriter.encode 会抛 WriterException，
  * 组合内抛异常会直接崩溃，这里降级为 null，由调用方展示空态。
  */
-private fun createQrBitmap(content: String, size: Int): Bitmap? = runCatching {
+fun createQrBitmap(content: String, size: Int): Bitmap? = runCatching {
     val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
     val pixels = IntArray(size * size)
     for (y in 0 until size) {

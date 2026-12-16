@@ -269,7 +269,7 @@ internal fun readLegacySettings(
         customUserAgent = UserAgentSetting.sanitize(
             string(SettingsStorageKeys.CUSTOM_USER_AGENT, ""),
         ),
-        sourceHealthCheckEnabled = boolean(SettingsStorageKeys.SOURCE_HEALTH_CHECK_ENABLED, true),
+        sourceHealthCheckEnabled = boolean(SettingsStorageKeys.SOURCE_HEALTH_CHECK_ENABLED, false),
         sourceCircuitBreakerEnabled = boolean(SettingsStorageKeys.SOURCE_CIRCUIT_BREAKER, true),
         playerBrightness = PlayerBrightnessSetting.clamp(
             int(SettingsStorageKeys.PLAYER_BRIGHTNESS, PlayerBrightnessSetting.Default),

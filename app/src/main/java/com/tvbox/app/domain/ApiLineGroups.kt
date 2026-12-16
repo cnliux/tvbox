@@ -43,7 +43,9 @@ fun groupApiLinesBySubscription(
 ): List<ApiLineGroup> {
     val byId = apiLines.associateBy { it.id }
     val assigned = mutableSetOf<String>()
-    val subscriptionGroups = subscriptionSources.mapNotNull { entry ->
+    val subscriptionGroups = subscriptionSources
+        .filter { it.enabled }   // 禁用的订阅不出现在首页源分组里
+        .mapNotNull { entry ->
         val lines = entry.videoLineIds.mapNotNull { byId[it] }.filter { it.id !in assigned }
         if (lines.isEmpty()) {
             null
