@@ -24,6 +24,9 @@
         <domain includeSubdomains="true">gh-proxy.com</domain>
         <domain includeSubdomains="true">gh-proxy.org</domain>
         <domain includeSubdomains="true">ghproxy.net</domain>
+        <domain includeSubdomains="true">ghfast.top</domain>
+        <domain includeSubdomains="true">gh.llkk.cc</domain>
+        <domain includeSubdomains="true">gh.ddlc.top</domain>
     </domain-config>
 
     <!-- 仅 Debug 信任用户 CA，Release 不信任，避免中间人风险 -->

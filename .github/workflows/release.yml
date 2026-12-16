@@ -230,6 +230,24 @@ jobs:
             echo "::error::apkSha256 或 apkSize 为空（SHA256=${SHA256} SIZE=${SIZE}），禁止发布 update.json"
             exit 1
           fi
+          # T-CDN：写 update.json 前对候选镜像逐个做可用性探测，只把「当前可用的」写进 apkMirrors。
+          # 候选与 tools/gen_nsc.py 的 BUILTIN_DOMAINS 里的 gh 代理保持一致；全部不可用则留空，
+          # App 回退到 GitHub 官方直链（apkUrl）。任一探测失败仅影响该镜像，不阻断发版。
+          MIRRORS=()
+          for CDN in gh-proxy.org gh-proxy.com ghproxy.net ghfast.top gh.llkk.cc gh.ddlc.top; do
+            MIRROR_URL="https://${CDN}/${APK_URL}"
+            HTTP_CODE=$(curl -sIL -o /dev/null --max-time 15 -w "%{http_code}" "$MIRROR_URL" 2>/dev/null || true)
+            case "$HTTP_CODE" in
+              2*|3*) MIRRORS+=("\"$MIRROR_URL\""); echo "::notice::CDN 可用: $CDN ($HTTP_CODE)" ;;
+              *)     echo "::notice::CDN 不可用, 跳过: $CDN ($HTTP_CODE)" ;;
+            esac
+          done
+          if [ ${#MIRRORS[@]} -gt 0 ]; then
+            APK_MIRRORS_JSON=$(IFS=,; echo "[${MIRRORS[*]}]")
+          else
+            APK_MIRRORS_JSON="[]"
+            echo "::warning::所有 CDN 镜像探测失败，apkMirrors 为空，仅保留 GitHub 官方直链"
+          fi
            # T7-44：update.json 新增 schema/minReader/createdBy 信封；老客户端 ignoreUnknownKeys=true 忽略，新客户端走统一 schema 路径。
            # P2-17：原子写（临时文件 + rename），避免 apkSha256 与 apkUrl 分两次写的窗口被 OTA 读到。
           cat > update.json.tmp <<ENDJSON
@@ -246,10 +264,7 @@ jobs:
             "force": false,
             "changelog": [],
             "release_highlights": $HIGHLIGHTS,
-            "apkMirrors": [
-              "https://gh-proxy.org/$APK_URL",
-              "https://gh-proxy.com/$APK_URL"
-            ]
+            "apkMirrors": $APK_MIRRORS_JSON
           }
           ENDJSON
           mv -f update.json.tmp update.json
