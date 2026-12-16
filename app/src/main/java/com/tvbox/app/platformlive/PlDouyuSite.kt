@@ -1,5 +1,6 @@
 package com.tvbox.app.platformlive
 
+import com.tvbox.app.util.TLog
 import java.io.IOException
 import java.net.URI
 import java.security.SecureRandom
@@ -122,7 +123,12 @@ internal class PlDouyuSite : PlSite {
                 lastError = error
                 continue
             }
-            var url = parsePlayUrl(data) ?: continue
+            var url = parsePlayUrl(data)
+            TLog.d(LOG_TAG) {
+                "【斗鱼取流】cdn=$cdn, rtmp_url=${data.text("rtmp_url").take(80)}, " +
+                    "rtmp_live=${data.text("rtmp_live").take(80)}, parsed=${url?.take(120)}"
+            }
+            url = url ?: continue
             // 海外/匿名会话会拿到 5 分钟失效的 ws CDN 线；附加 expire=0 让 CDN 按默认时长签发。
             if (url.contains("expire=300") && url.contains("fcdn=ws")) url = "$url&expire=0"
             if (!urls.add(url)) continue
@@ -137,7 +143,14 @@ internal class PlDouyuSite : PlSite {
             title = detail.title,
             anchor = detail.anchor,
             quality = quality.label,
-            headers = emptyMap(),
+            // 斗鱼 CDN 校验 Referer/UA/Cookie（与 pure_live playbackHeaders 一致）；
+            // 不带这些头会直接返回 403，播放器表现为「READY 后 4 秒 ENDED」。
+            headers = mapOf(
+                "Origin" to "https://www.douyu.com",
+                "Referer" to "https://www.douyu.com/$roomId",
+                "User-Agent" to PC_UA,
+                "Cookie" to "dy_did=$deviceId; acf_did=$deviceId",
+            ),
             streams = streams,
         )
     }
@@ -310,5 +323,6 @@ internal class PlDouyuSite : PlSite {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
         private const val ENC_KEY_TTL_SECONDS = 300L
+        private const val LOG_TAG = "TVBoxPlatformLive"
     }
 }

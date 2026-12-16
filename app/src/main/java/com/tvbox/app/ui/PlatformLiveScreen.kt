@@ -1077,7 +1077,7 @@ private fun PlatformLivePlayerScreen(
             }
             android.util.Log.d(
                 PLATFORM_LIVE_LOG_TAG,
-                "【构建播放器】room=${room.title}(${room.id}), site=${room.site}, url=${logSafeUrl(resolved.activeCandidateOrNull?.url)}, localUrl=${logSafeUrl(targetUrl)}, quality=${resolved.quality}, protocol=${resolved.protocol}, headerNames=${logSafeHeaderNames(resolved.headers)}, activeCdn=${resolved.activeCandidateOrNull?.cdn.orEmpty()}, candidates=${resolved.candidates.size}, continuityProxy=${continuityProxy != null}"
+                "【构建播放器】room=${room.title}(${room.id}), site=${room.site}, url=${resolved.activeCandidateOrNull?.url?.substringBefore('?')}, localUrl=${targetUrl.substringBefore('?')}, quality=${resolved.quality}, protocol=${resolved.protocol}, headerNames=${logSafeHeaderNames(resolved.headers)}, activeCdn=${resolved.activeCandidateOrNull?.cdn.orEmpty()}, candidates=${resolved.candidates.size}, continuityProxy=${continuityProxy != null}"
             )
             buildManagedExoPlayer(context, decoderStrategy) { builder ->
                 builder.setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
