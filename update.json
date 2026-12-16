@@ -2,17 +2,17 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.110/20110",
-  "versionCode": 20110,
-  "versionName": "1.0.110",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.110/juhe-video-v1.0.110.apk",
-  "apkSha256": "34828b40fadbf24b3cae7225476c9a645820d9db760869219c346023a83a68a2",
-  "apkSize": 28201192,
+   "createdBy": "1.0.111/20111",
+  "versionCode": 20111,
+  "versionName": "1.0.111",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.111/juhe-video-v1.0.111.apk",
+  "apkSha256": "4aefe8ef5b26e68fd1e900511c168ef2895897bf9369e24b8c0faa3b48cccd33",
+  "apkSize": 10745335,
   "force": false,
   "changelog": [],
-  "release_highlights": ["订阅里的 JS 爬虫站点（`*.js`）现在能正常加载了：下载执行后可浏览、搜索、看详情，和 jar 爬虫站点一样走统一的源管理链路。", "订阅导入不再按站点类型「悄悄丢弃」：jar 爬虫照旧、JS 爬虫已支持、Python 爬虫（`.py`）会保留建模并明确提示「暂不支持」，导入结果看得见。", "订阅源设置入口挪进了手机 / TV 设置卡片，找起来更顺；`2423` 加密订阅壳带空白字符也能正确识别导入。"],
+  "release_highlights": ["平台直播不再需要 Go、gomobile、NDK 或任何本机服务：安装包内就是 Kotlin 实现，构建更快、依赖更少。", "虎牙/斗鱼改按 pure_live 的 Dart 实现取流（签名、清晰度、线路拼接一致），直连播放，断流靠重新解析恢复。", "历史 Go 续流代理已删除——它本身会造成卡顿/重连，去掉后不再有本机中继这一层故障点。"],
   "apkMirrors": [
-    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.110/juhe-video-v1.0.110.apk",
-    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.110/juhe-video-v1.0.110.apk"
+    "https://gh-proxy.org/https://github.com/cnliux/tvbox/releases/download/v1.0.111/juhe-video-v1.0.111.apk",
+    "https://gh-proxy.com/https://github.com/cnliux/tvbox/releases/download/v1.0.111/juhe-video-v1.0.111.apk"
   ]
 }
