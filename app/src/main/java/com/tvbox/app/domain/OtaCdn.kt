@@ -164,9 +164,9 @@ fun buildOtaManifestCandidates(
         OtaCdnCandidate("manifest-raw", "GitHub raw", raw),
         OtaCdnCandidate("manifest-gh-proxy-org", "gh-proxy.org", "https://gh-proxy.org/$raw"),
         OtaCdnCandidate("manifest-gh-proxy", "gh-proxy", "https://gh-proxy.com/$raw"),
+        OtaCdnCandidate("manifest-gh-proxy-hk", "gh-proxy.org(hk)", "https://hk.gh-proxy.org/$raw"),
         OtaCdnCandidate("manifest-ghproxy-net", "ghproxy.net", "https://ghproxy.net/$raw"),
         OtaCdnCandidate("manifest-jsdelivr", "jsDelivr", "https://cdn.jsdelivr.net$jsdelivrPath"),
-        OtaCdnCandidate("manifest-fastly", "Fastly jsDelivr", "https://fastly.jsdelivr.net$jsdelivrPath"),
         OtaCdnCandidate("manifest-gcore", "Gcore jsDelivr", "https://gcore.jsdelivr.net$jsdelivrPath"),
     )
 }

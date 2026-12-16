@@ -17,8 +17,7 @@ enum class BuiltinEndpoint(val host: String) {
     GhProxyOrg("gh-proxy.org"),
     GhproxyNet("ghproxy.net"),
     GhfastTop("ghfast.top"),
-    GhLlkkCc("gh.llkk.cc"),
-    GhDdlcTop("gh.ddlc.top"),
+    HkGhProxyOrg("hk.gh-proxy.org"),
     ;
 
     companion object {

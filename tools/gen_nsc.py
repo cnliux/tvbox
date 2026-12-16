@@ -36,8 +36,7 @@ BUILTIN_DOMAINS: tuple[str, ...] = (
     "gh-proxy.org",
     "ghproxy.net",
     "ghfast.top",
-    "gh.llkk.cc",
-    "gh.ddlc.top",
+    "hk.gh-proxy.org",
 )
 
 NSC_XML = """<?xml version="1.0" encoding="utf-8"?>

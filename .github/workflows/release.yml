@@ -234,7 +234,7 @@ jobs:
           # 候选与 tools/gen_nsc.py 的 BUILTIN_DOMAINS 里的 gh 代理保持一致；全部不可用则留空，
           # App 回退到 GitHub 官方直链（apkUrl）。任一探测失败仅影响该镜像，不阻断发版。
           MIRRORS=()
-          for CDN in gh-proxy.org gh-proxy.com ghproxy.net ghfast.top gh.llkk.cc gh.ddlc.top; do
+          for CDN in gh-proxy.org gh-proxy.com; do
             MIRROR_URL="https://${CDN}/${APK_URL}"
             HTTP_CODE=$(curl -sIL -o /dev/null --max-time 15 -w "%{http_code}" "$MIRROR_URL" 2>/dev/null || true)
             case "$HTTP_CODE" in
