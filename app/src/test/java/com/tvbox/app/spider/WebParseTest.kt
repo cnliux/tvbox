@@ -147,4 +147,44 @@ class WebParseTest {
         assertEquals(1, parsed.size)
         assertEquals("有URL", parsed.first().name)
     }
+
+    @Test
+    fun `聚合解析 - ext 原文与 mixMap 全量接口下发给 jar`() {
+        val all = parseWebParses(
+            listOf(
+                parseObj("""{"name":"Web聚合","type":3,"url":"Web"}"""),
+                parseObj("""{"name":"云","type":0,"url":"https://jx.example/?url=","ext":{"flag":["qq"],"header":{"User-Agent":"UA"}}}"""),
+            ),
+        )
+        assertEquals("{}", all[0].ext)
+        assertEquals("""{"flag":["qq"],"header":{"User-Agent":"UA"}}""", all[1].ext)
+        val mix = buildMixMap(all)
+        assertEquals(setOf("Web聚合", "云"), mix.keys)
+        assertEquals("3", mix["Web聚合"]?.get("type"))
+        assertEquals("Web", mix["Web聚合"]?.get("url"))
+        assertEquals("{}", mix["Web聚合"]?.get("ext"))
+        assertEquals("0", mix["云"]?.get("type"))
+        assertEquals("https://jx.example/?url=", mix["云"]?.get("url"))
+        assertEquals(all[1].ext, mix["云"]?.get("ext"))
+    }
+
+    @Test
+    fun `聚合解析 - Mix 返回 JSON 解析直链与需要嗅探两种形态`() {
+        val direct = parseMixParseResult(
+            """{"url":"https://cdn.example.com/a.m3u8","header":{"Referer":"R","Host":"bad"}}""",
+        )!!
+        assertEquals("https://cdn.example.com/a.m3u8", direct.url)
+        assertEquals("R", direct.headers["Referer"])
+        assertNull(direct.headers["Host"])
+        assertEquals(false, direct.needsParse)
+
+        val web = parseMixParseResult("""{"url":"https://play.example.com/v/1","parse":1}""")!!
+        assertEquals(true, web.needsParse)
+
+        val array = parseMixParseResult("""{"url":["标清","https://cdn.example.com/last.m3u8"]}""")!!
+        assertEquals("https://cdn.example.com/last.m3u8", array.url)
+        assertEquals(false, array.needsParse)
+
+        listOf("not json", "{}", """{"url":""}""").forEach { assertNull(parseMixParseResult(it)) }
+    }
 }

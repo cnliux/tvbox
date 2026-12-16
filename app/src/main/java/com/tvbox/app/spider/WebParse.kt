@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -16,7 +17,8 @@ import kotlinx.serialization.json.jsonObject
  * FongMi `Parse` 语义（见 ParseJob / VodConfig.getParses）：
  * - type 0：WebView 打开 `url + 播放页`，靠拦截拿直链；
  * - type 1：JSON 接口，GET `url + 播放页` 返回 `{"url":..,"header":..}` 或 `{"data":{"url":..}}`；
- * - type 2/3：jar 级 jsonExtend/jsonMix（本项目 spider jar 契约未提供入口，归为"不消费"）；
+ * - type 2：jar 级 jsonExtend（Json{url}）；
+ * - type 3：jar 级 jsonMix（Mix{url}，聚合解析，把全部解析接口的 mixMap 交给 jar 实现）；
  * - type 4：superParse（聚合所有 JSON + WebView 竞速，等价于 type 1 全部 + type 0 首个）。
  *
  * `ext.flag` 决定该解析接口适用于哪些播放源（ vod_play_from 里的 flag ）；空表示通用。
@@ -29,6 +31,15 @@ internal data class WebParse(
     val flags: List<String> = emptyList(),
     val headers: Map<String, String> = emptyMap(),
     val click: String = "",
+    /** ext 段原文（JSON 文本）：type 3 聚合解析需要把每个解析接口的 ext 原样下发给 jar。 */
+    val ext: String = "{}",
+)
+
+/** type 3 聚合解析结果：直链或需要 WebView 继续嗅探的地址 + 头。 */
+internal data class MixParseResult(
+    val url: String,
+    val headers: Map<String, String>,
+    val needsParse: Boolean,
 )
 
 /** JSON 解析接口返回的直链 + 可随播放下发的头。 */
@@ -73,9 +84,60 @@ internal fun parseWebParses(items: List<JsonObject>): List<WebParse> = items.map
         if (lower == "ua" && headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) return@forEach
         headers[if (lower == "ua") "User-Agent" else key.trim()] = text
     }
-    // type 0 必须有 url，type 1 必须有 url，其余类型当前运行时不消费。
-    if (type in setOf(0, 1) && url.isBlank()) return@mapNotNull null
-    WebParse(name = name, type = type, url = url, flags = flags, headers = headers, click = click)
+    val extText = when (val ext = obj["ext"]) {
+        null -> "{}"
+        is JsonObject -> ext.toString()
+        is JsonPrimitive -> ext.content
+        else -> ext.toString()
+    }
+    // type 0/1/3 都需要 url（type 3 的 url 是 jar 内 Mix{url} 类名后缀），其余类型当前运行时不消费。
+    if (type in setOf(0, 1, 3) && url.isBlank()) return@mapNotNull null
+    WebParse(name = name, type = type, url = url, flags = flags, headers = headers, click = click, ext = extText)
+}
+
+/** FongMi `Parse.mixMap()`：type 3 聚合解析下发全部解析接口的 {type, ext, url}。 */
+internal fun buildMixMap(parses: List<WebParse>): LinkedHashMap<String, HashMap<String, String>> {
+    val map = LinkedHashMap<String, HashMap<String, String>>()
+    parses.forEach { parse ->
+        if (parse.name.isBlank()) return@forEach
+        map[parse.name] = hashMapOf(
+            "type" to parse.type.toString(),
+            "ext" to parse.ext,
+            "url" to parse.url,
+        )
+    }
+    return map
+}
+
+/**
+ * 解析 jar Mix 实现返回的 JSON（FongMi `Result.fromObject` 口径）：
+ * url 支持字符串与数组；parse/jx=1 表示返回的是需继续 WebView 嗅探的播放页；
+ * header 只保留 UA/Referer/Cookie 白名单。
+ */
+internal fun parseMixParseResult(body: String?): MixParseResult? {
+    if (body.isNullOrBlank()) return null
+    val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+    val url = when (val element = root["url"]) {
+        is JsonPrimitive -> element.content.trim()
+        is JsonArray -> element
+            .mapNotNull { (it as? JsonPrimitive)?.content?.trim() }
+            .lastOrNull { it.isNotBlank() }
+            .orEmpty()
+        else -> ""
+    }
+    if (url.isBlank()) return null
+    val needsParse = flagEnabled(root["parse"]) || flagEnabled(root["jx"])
+    return MixParseResult(
+        url = url,
+        headers = parseHeaderField(root["header"]),
+        needsParse = needsParse,
+    )
+}
+
+private fun flagEnabled(element: JsonElement?): Boolean {
+    val primitive = element as? JsonPrimitive ?: return false
+    val text = primitive.content.trim()
+    return text == "1" || text.equals("true", ignoreCase = true)
 }
 
 /**
@@ -172,6 +234,21 @@ internal suspend fun resolveViaParses(
         return@withContext ParseResolution(null, webUrl, headers, "")
     }
 
+    // type 3 聚合解析（jar 内 Mix{url}）：对齐 FongMi——配置里解析组首位通常是聚合解析，
+    // 非 json:/parse: 指令时先尝试，返回空/失败再回落到 type 1 JSON 与 type 0 WebView 嗅探。
+    val mixTargets = when {
+        directive.startsWith("json:", ignoreCase = true) -> emptyList()
+        directive.startsWith("parse:", ignoreCase = true) ->
+            selectParse(all, flag, directive)?.takeIf { it.type == 3 }?.let(::listOf).orEmpty()
+        else -> filterParsesByFlag(all, 3, flag)
+    }
+    if (mixTargets.isNotEmpty()) {
+        val mixResolution = withTimeoutOrNull(PARSE_BUDGET_MS) {
+            resolveViaMixParses(mixTargets, flag, webUrl, headers, all)
+        }
+        if (mixResolution != null) return@withContext mixResolution
+    }
+
     val selected = selectParse(all, flag, parseDirective)
     if (selected != null) {
         val candidates = if (parseDirective.startsWith("parse:", ignoreCase = true) ||
@@ -233,4 +310,42 @@ internal suspend fun resolveViaParses(
     } else {
         ParseResolution(null, webUrl, headers, "")
     }
+}
+
+/** 依次调用 type 3 聚合解析（jar Mix 实现）；首个产出有效 url 的结果生效。 */
+private fun resolveViaMixParses(
+    targets: List<WebParse>,
+    flag: String,
+    webUrl: String,
+    headers: Map<String, String>,
+    all: List<WebParse>,
+): ParseResolution? {
+    val jxs = buildMixMap(all)
+    for (parse in targets) {
+        val key = parse.url.trim()
+        if (key.isBlank()) continue
+        val raw = SpiderRuntime.jsonExtMix(flag, key, parse.name, jxs, webUrl) ?: continue
+        val parsed = parseMixParseResult(raw)
+        if (parsed == null) {
+            com.tvbox.app.util.TLog.w("ParseRegistry") { "聚合解析接口无有效结果 ${parse.name}" }
+            continue
+        }
+        val baseHeaders = parse.headers.ifEmpty { headers }
+        val resolvedHeaders = parsed.headers.ifEmpty { baseHeaders }
+        if (parsed.needsParse) {
+            return ParseResolution(
+                direct = null,
+                sniffUrl = parsed.url,
+                sniffHeaders = resolvedHeaders,
+                click = parse.click,
+            )
+        }
+        return ParseResolution(
+            direct = ParseHit(parsed.url, resolvedHeaders),
+            sniffUrl = webUrl,
+            sniffHeaders = headers,
+            click = parse.click,
+        )
+    }
+    return null
 }

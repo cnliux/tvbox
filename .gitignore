@@ -123,4 +123,6 @@ PinyinInitialsMatcher_new.kt
 __*.kt
 inst.txt
 lc.txt
+# 实机验证抓取的 logcat 调试日志，不入库。
+p230_logcat.txt
 审查报告_全面检查.md

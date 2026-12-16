@@ -50,13 +50,16 @@ class TvBoxApplication : Application() {
         CrashHandler.recordOperation("app.onCreate", "version=${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})")
         // spider.jar 契约层初始化：尽早注入 context，jar 加载器创建但不加载任何 jar（安全默认）。
         com.tvbox.app.spider.SpiderRuntime.init(this)
-        // 全局解析接口组（config.json parses）恢复：IO 读一次 prefs，避免播放前解析时才首次加载。
+        // 全局解析接口组/嗅探规则/DoH 恢复：IO 读一次 prefs，避免播放前解析时才首次加载。
+        // DoH 之前只在导入时注入一次，进程重启后 OkDns 回到系统 DNS；这里按当前生效配置重放。
         preheatScope.launch {
             runCatching {
-                com.tvbox.app.spider.ParseRegistry.installFrom(
-                    com.tvbox.app.spider.WebTvConfigStore(this@TvBoxApplication).raw(),
-                )
-            }.onFailure { com.tvbox.app.util.TLog.w("TVBoxStartup") { "解析接口组恢复失败：${it.message}" } }
+                val store = com.tvbox.app.spider.WebTvConfigStore(this@TvBoxApplication)
+                val rawConfig = store.raw()
+                com.tvbox.app.spider.ParseRegistry.installFrom(rawConfig)
+                com.tvbox.app.spider.WebRuleRegistry.installFrom(rawConfig)
+                com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(store.config())
+            }.onFailure { com.tvbox.app.util.TLog.w("TVBoxStartup") { "解析接口组/DoH 恢复失败：${it.message}" } }
         }
         // T3-24：启动基于 Choreographer 的 jank 采样；所有可交互页面注册后即可累计长帧数。
         frameTracker.start()

@@ -4,7 +4,7 @@
 > **修了什么**（技术条目，给贡献者看）、**已知问题**（敢写出来，信任倍增器）。
 > 版本号标题必须保持 `## vX.Y.Z` 开头，`release.yml` 会校验它与 tag 一致。
 
-## 未发布 - 2026-12-16 —「平台直播改用纯 Kotlin，Go/Python 构建链全部移除」
+## v1.0.111 - 2026-12-16 —「平台直播纯 Kotlin 化，自建 spider 解析栈补齐 rules / 聚合 / 本地代理 / JS」
 
 **你会感觉到**：
 >- 平台直播不再需要 Go、gomobile、NDK 或任何本机服务：安装包内就是 Kotlin 实现，构建更快、依赖更少。
@@ -22,6 +22,22 @@
 >- 当前仅迁移虎牙、斗鱼两个站点；B站/抖音/快手/CC/Showroom/微博/Inke/Missevan 尚未迁移，平台列表里不会出现。
 >- 虎牙走网页 anti-code 签名（未迁移 WUP 长租约），极端情况下约 2 分钟需重新解析一次。
 >- 斗鱼签名依赖 `getEncryption` 的下发结构，若官方改字段需同步调整 `PlDouyuSite.ensureEncKey`。
+
+**你会感觉到**：
+>- 订阅里 config 的 `rules` 嗅探规则生效了：站点播放页靠配置的 JS 脚本/点击选择器自动跳到真实视频地址，不再只能碰运气。
+>- type 3 聚合解析（`Mix{key}`）和本地 `/proxy` 代理端点打通：网盘/解析类站点的取流能走 jar 内的 `Proxy.proxy` 完成，之前直接播不出来的更多能放了。
+>- drpy2 生态的 JS 站点（`*.js` + 本地代理）支持度提升：脚本里常见的 `import/export`、`const/let`、解构、`for..of` 等语法在运行时自动降级兼容，取流函数能跑起来。
+
+**修了什么**：
+>- 新增 `WebRule` 解析与 `WebRuleRegistry`：config 的 `rules` 接入播放嗅探，区分 `script`（直接执行）与 `click`（CSS 选择器，转点击 JS），`exclude` 优先级最高；`PlaybackSniffer.isVideoUrl` 按规则判定视频格式。
+>- 补齐 type 3 聚合解析：`WebParse` 组装 `mixMap`、`parseMixParseResult` 解析返回、`resolveViaMixParses` 逐解析器尝试；`JarLoader` 的 `jsonExtMix` 改为按类跨已加载 jar 定位，修复了依赖未赋值 `recent` 的运行期崩溃。
+>- 新增本地 `SpiderProxyServer`：仅监听 `127.0.0.1`、端口 9978 起探测、写 catvod `Proxy.set(port)`；`proxy://` 地址自动解析到本地端点；`/proxy` 路由把请求交给 jar 的 `Proxy.proxy(Map)` 与 JS 站点的 `proxy(params)`。
+>- JS 宿主补齐：`composeModule` 递归拉取 ESM 静态 `import/export` 并改写为全局赋值；`transpileRhinoCompat` 对 Rhino 1.7.15 做 `const/let→var`、对象方法简写、函数默认参数、对象/数组解构、`for..of` 降级；`init(ext)` 在站点创建后立即调用，drpy2 站点可拉取并执行真实站点规则。
+>- DoH 重启恢复与配置隔离：`OkDns.clearDoh()` 支持空配置清空；`WebTvConfigStore.saveFor/rawFor/removeFor/clearActive` 按订阅 id 备份，切换订阅时 `invalidateLoaders` 清 jar 缓存并按声明配置按需加载。
+
+**已知问题**：
+>- JS 站点端到端（`init(ext)` 拉取真实站点规则、`proxy_rule` 取流）仍需在实机验证确认。
+>- `/proxy?do=js` 在 JS 站点首次被访问前到达时，`recent`/`siteKey` 可能为空而返回 500；站点进入后正常。
 
 ## v1.0.110 - 2026-12-15 —「订阅导入全类型建模，JS 爬虫站点支持了」
 

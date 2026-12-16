@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal fun isDirectPlayableUrl(url: String): Boolean =
     DIRECT_URL_REGEX.containsMatchIn(url.trim())
 
-private val DIRECT_URL_REGEX = Regex("^(https?|rtmps?|rtsps?|udp|concat|magnet)://", RegexOption.IGNORE_CASE)
+private val DIRECT_URL_REGEX = Regex("^(https?|rtmps?|rtsps?|udp|concat|magnet|proxy)://", RegexOption.IGNORE_CASE)
 
 /** playerContent 返回 JSON 里我们关心的字段。 */
 internal data class SpiderPlayerContent(

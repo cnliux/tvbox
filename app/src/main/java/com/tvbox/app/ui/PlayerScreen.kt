@@ -369,8 +369,15 @@ fun PlayerScreen(
      */
     suspend fun resolveVodTarget(index: Int, rawUrl: String): PlaybackTarget? {
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
-        if (decoded == null) return PlaybackTarget(url = rawUrl, headers = emptyMap())
-        if (!decoded.needsSniff) return PlaybackTarget(url = decoded.url, headers = decoded.headers)
+        if (decoded == null) {
+            return PlaybackTarget(url = com.tvbox.app.spider.SpiderProxyServer.resolveIfProxy(rawUrl), headers = emptyMap())
+        }
+        if (!decoded.needsSniff) {
+            return PlaybackTarget(
+                url = com.tvbox.app.spider.SpiderProxyServer.resolveIfProxy(decoded.url),
+                headers = decoded.headers,
+            )
+        }
         vodSniffedTargets[index]?.let { return it }
         if (index in vodSniffFailedIndexes.value) return null
         val key = state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()

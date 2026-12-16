@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.security.MessageDigest;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,6 +53,8 @@ public class JarLoader {
     private final ConcurrentHashMap<String, DexClassLoader> loaders = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Method> methods = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
+    /** siteKey -> 已实例化的 spider，供 /proxy?siteKey=... 路由到 Spider.proxy(Map)。 */
+    private final ConcurrentHashMap<String, Spider> siteSpiders = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
     private volatile String recent;
 
@@ -67,6 +70,7 @@ public class JarLoader {
         loaders.clear();
         methods.clear();
         spiders.clear();
+        siteSpiders.clear();
         locks.clear();
         recent = null;
         File optRoot = new File(context.getCodeCacheDir(), "dexopt");
@@ -294,6 +298,7 @@ public class JarLoader {
             Spider spider = createSpider(key, api, ext, jar);
             if (spider instanceof SpiderNull) return spider;
             spiders.put(spKey, spider);
+            if (key != null && !key.isEmpty()) siteSpiders.put(key, spider);
             return spider;
         }
     }
@@ -362,15 +367,38 @@ public class JarLoader {
         return loader;
     }
 
+    /** 是否有任意已加载 jar 的 dex 里包含指定类（供聚合解析按类定位 loader）。 */
+    public boolean hasLoadedClass(String className) {
+        return loaderWithClass(className) != null;
+    }
+
+    /** 在全部已加载 jar 中查找能加载指定类的 loader（优先 recent）。 */
+    private DexClassLoader loaderWithClass(String className) {
+        if (recent != null) {
+            DexClassLoader current = loaders.get(recent);
+            if (current != null && hasClass(current, className)) return current;
+        }
+        for (DexClassLoader loader : loaders.values()) {
+            if (hasClass(loader, className)) return loader;
+        }
+        return null;
+    }
+
     public JSONObject jsonExt(String key, LinkedHashMap<String, String> jxs, String url) throws Throwable {
-        Class<?> clz = requireRecentLoader().loadClass("com.github.catvod.parser.Json" + key);
+        String className = "com.github.catvod.parser.Json" + key;
+        DexClassLoader loader = loaderWithClass(className);
+        if (loader == null) loader = requireRecentLoader();
+        Class<?> clz = loader.loadClass(className);
         Method method = clz.getMethod("parse", LinkedHashMap.class, String.class);
         return (JSONObject) method.invoke(null, jxs, url);
     }
 
     public JSONObject jsonExtMix(String flag, String key, String name,
-                                 LinkedHashMap<String, Map<String, String>> jxs, String url) throws Throwable {
-        Class<?> clz = requireRecentLoader().loadClass("com.github.catvod.parser.Mix" + key);
+                                 LinkedHashMap<String, HashMap<String, String>> jxs, String url) throws Throwable {
+        String className = "com.github.catvod.parser.Mix" + key;
+        DexClassLoader loader = loaderWithClass(className);
+        if (loader == null) loader = requireRecentLoader();
+        Class<?> clz = loader.loadClass(className);
         Method method = clz.getMethod("parse", LinkedHashMap.class, String.class, String.class, String.class);
         return (JSONObject) method.invoke(null, jxs, name, flag, url);
     }
@@ -379,6 +407,19 @@ public class JarLoader {
         Method method = recent != null ? methods.get(recent) : null;
         Object[] result = proxyInvoke(method, params);
         return result != null ? result : tryOthers(params);
+    }
+
+    /** 对齐 FongMi BaseLoader.proxy：params 带 siteKey 时优先委派给该站点的 Spider.proxy(params)。 */
+    public Object[] proxyBySiteKey(String siteKey, Map<String, String> params) {
+        if (siteKey == null || siteKey.isEmpty()) return null;
+        Spider spider = siteSpiders.get(siteKey);
+        if (spider == null) return null;
+        try {
+            return spider.proxy(params);
+        } catch (Throwable e) {
+            SpiderDebug.log(e);
+            return null;
+        }
     }
 
     private Object[] proxyInvoke(Method method, Map<String, String> params) {

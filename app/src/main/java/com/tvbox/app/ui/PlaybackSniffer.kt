@@ -7,6 +7,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.tvbox.app.spider.RuleVideoDecision
+import com.tvbox.app.spider.SpiderProxyServer
+import com.tvbox.app.spider.WebRuleRegistry
+import com.tvbox.app.spider.WebRuleSet
 import com.tvbox.app.util.TLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
@@ -32,8 +36,12 @@ internal suspend fun resolvePlaybackTarget(
 ): PlaybackTarget? {
     if (rawUrl.isBlank()) return null
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
-    if (decoded == null) return PlaybackTarget(url = rawUrl, headers = emptyMap())
-    if (!decoded.needsSniff) return PlaybackTarget(url = decoded.url, headers = decoded.headers)
+    if (decoded == null) {
+        return PlaybackTarget(url = SpiderProxyServer.resolveIfProxy(rawUrl), headers = emptyMap())
+    }
+    if (!decoded.needsSniff) {
+        return PlaybackTarget(url = SpiderProxyServer.resolveIfProxy(decoded.url), headers = decoded.headers)
+    }
     if (!allowSniff) return null
     // 全局 parses/jx 解析接口优先：JSON 接口直出直链；失败再走 WebView 嗅探兜底。
     // 无解析接口时零开销（resolveViaParses 立即返回原页面）。
@@ -44,7 +52,10 @@ internal suspend fun resolvePlaybackTarget(
         parseDirective = decoded.parseDirective,
     )
     if (resolved.direct != null) {
-        return PlaybackTarget(url = resolved.direct.url, headers = resolved.direct.headers)
+        return PlaybackTarget(
+            url = SpiderProxyServer.resolveIfProxy(resolved.direct.url),
+            headers = resolved.direct.headers,
+        )
     }
     // 站点级 click 脚本优先（对齐 FongMi：站点 click 覆盖 parse 自带 click）。
     val clickScript = decoded.clickScript.ifBlank { resolved.click }
@@ -66,7 +77,7 @@ internal suspend fun resolvePlaybackTarget(
             key.equals("User-Agent", ignoreCase = true)
     }
     return PlaybackTarget(
-        url = sniffed.url,
+        url = SpiderProxyServer.resolveIfProxy(sniffed.url),
         headers = decoded.headers + sniffHeaders,
     )
 }
@@ -101,9 +112,25 @@ internal object PlaybackSniffer {
         RegexOption.IGNORE_CASE,
     )
 
-    internal fun isVideoUrl(url: String): Boolean {
+    /**
+     * 是否视作视频直链。传入 config.json 的 `rules` 时按 FongMi `Sniffer.isVideoFormat` 口径：
+     * 规则 `exclude` 优先排除、`regex` 命中直接放行，未命中再走默认直链特征。
+     */
+    internal fun isVideoUrl(url: String, rules: WebRuleSet? = null): Boolean {
+        val decision = rules?.videoDecision(url) ?: RuleVideoDecision.NONE
+        if (decision == RuleVideoDecision.EXCLUDE) return false
         val trimmed = url.trim()
-        if (trimmed.isEmpty() || STATIC_RESOURCE_REGEX.containsMatchIn(trimmed)) return false
+        if (trimmed.isEmpty()) return false
+        if (decision == RuleVideoDecision.MATCH) return true
+        if (STATIC_RESOURCE_REGEX.containsMatchIn(trimmed)) return false
+        // 对齐 FongMi：解析代理页自身（?url=http... / v=http...）与 .html 页面不当作视频直链。
+        val path = trimmed.substringBefore('?').substringBefore('#')
+        if (trimmed.contains("url=http", ignoreCase = true) ||
+            trimmed.contains("v=http", ignoreCase = true) ||
+            path.contains(".html", ignoreCase = true)
+        ) {
+            return false
+        }
         return VIDEO_URL_REGEX.containsMatchIn(trimmed)
     }
 
@@ -116,6 +143,7 @@ internal object PlaybackSniffer {
         headers: Map<String, String>,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         clickScript: String = "",
+        rules: WebRuleSet = WebRuleRegistry.snapshot(),
     ): SniffResult? = withContext(Dispatchers.Main) {
         val appContext = context.applicationContext
         val result = CompletableDeferred<SniffResult?>()
@@ -133,7 +161,7 @@ internal object PlaybackSniffer {
                     request: WebResourceRequest,
                 ): WebResourceResponse? {
                     val url = request.url.toString()
-                    if (isVideoUrl(url)) {
+                    if (isVideoUrl(url, rules)) {
                         TLog.d(TAG) { "捕获视频直链: $url" }
                         result.complete(SniffResult(url = url, headers = request.requestHeaders ?: emptyMap()))
                     }
@@ -141,11 +169,14 @@ internal object PlaybackSniffer {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    // 站点级 click 脚本（对齐 FongMi CustomWebView.getScript：置于嗅探脚本之前）。
-                    if (clickScript.isNotBlank()) {
-                        runCatching { view.evaluateJavascript(clickScript, null) }
-                            .onFailure { TLog.w(TAG) { "点击脚本执行失败：${it.message}" } }
+                    // 对齐 FongMi WebViewRules.apply：站点级 click 最先，其次 config rules 的 script 脚本，
+                    // 最后是 rules.click 选择器（按选择器生成点击 JS，不能直接把选择器当脚本执行）。
+                    val scripts = buildList {
+                        if (clickScript.isNotBlank()) add(clickScript)
+                        addAll(rules.scriptsFor(url))
+                        addAll(rules.clickSelectorsFor(url).map(::selectorClickScript))
                     }
+                    evaluateScripts(view, scripts, 0)
                 }
 
                 override fun onReceivedSslError(
@@ -178,6 +209,32 @@ internal object PlaybackSniffer {
                 webView.destroy()
             }
         }
+    }
+
+    /** 把 rules.click 的 CSS 选择器转成点击 JS（FongMi 用真实触摸事件，这里以 DOM click + scrollIntoView 兜底）。 */
+    private fun selectorClickScript(selector: String): String {
+        val quoted = selector
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "")
+        return "(function(){var e=document.querySelector(\"$quoted\");" +
+            "if(!e)return false;e.scrollIntoView({block:'center',inline:'center'});" +
+            "if(typeof e.click==='function'){e.click();return true;}" +
+            "var ev=new MouseEvent('click',{bubbles:true,cancelable:true});e.dispatchEvent(ev);return true;})()"
+    }
+
+    /** 顺序执行注入脚本（前一条回调后再执行下一条），避免多条点击脚本互相覆盖。 */
+    private fun evaluateScripts(view: WebView, scripts: List<String>, index: Int) {
+        if (index >= scripts.size) return
+        val script = scripts[index]
+        if (script.isBlank()) {
+            evaluateScripts(view, scripts, index + 1)
+            return
+        }
+        runCatching {
+            view.evaluateJavascript(script) { evaluateScripts(view, scripts, index + 1) }
+        }.onFailure { TLog.w(TAG) { "点击脚本执行失败：${it.message}" } }
     }
 
     private fun configure(webView: WebView, headers: Map<String, String>) {

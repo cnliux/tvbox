@@ -33,6 +33,43 @@ class WebTvConfigStore(context: Context) {
 
     fun raw(): String = prefs.getString(KEY_RAW, "").orEmpty()
 
+    /**
+     * 按订阅 id 保存该订阅自带的 webtv config 原文（多订阅/多仓时互不覆盖）。
+     * 与 [save] 分离：save 负责当前生效的 raw 与辅助段快照，saveFor 只维护隔离备份。
+     */
+    fun saveFor(sourceId: String, rawJson: String): Boolean {
+        if (sourceId.isBlank()) return save(rawJson)
+        if (WebTvConfig.parse(rawJson) == null) return false
+        return prefs.edit().putString(KEY_SOURCE_PREFIX + sourceId, rawJson).commit()
+    }
+
+    /** 取某条订阅保存的 webtv config 原文；没有则返回空串。 */
+    fun rawFor(sourceId: String): String =
+        if (sourceId.isBlank()) "" else prefs.getString(KEY_SOURCE_PREFIX + sourceId, "").orEmpty()
+
+    /** 删除某条订阅的 webtv config 备份（删除订阅时调用）。 */
+    fun removeFor(sourceId: String) {
+        if (sourceId.isBlank()) return
+        prefs.edit().remove(KEY_SOURCE_PREFIX + sourceId).apply()
+    }
+
+    /** 清空当前生效配置（保留各订阅的隔离备份），切到无 webtv 配置的订阅时调用。 */
+    fun clearActive() {
+        prefs.edit()
+            .remove(KEY_RAW)
+            .remove(KEY_SPIDER)
+            .remove(KEY_DANMAKU)
+            .remove(KEY_WALLPAPER)
+            .remove(KEY_LOGO)
+            .remove(KEY_PARSES)
+            .remove(KEY_RULES)
+            .remove(KEY_DOH)
+            .remove(KEY_PROXY)
+            .remove(KEY_IJK)
+            .remove(KEY_ADS)
+            .apply()
+    }
+
     fun spiderUrl(): String = prefs.getString(KEY_SPIDER, "").orEmpty()
 
     fun danmakuTemplate(): String = prefs.getString(KEY_DANMAKU, "").orEmpty()
@@ -68,5 +105,6 @@ class WebTvConfigStore(context: Context) {
         const val KEY_PROXY = "proxy"
         const val KEY_IJK = "ijk"
         const val KEY_ADS = "ads"
+        const val KEY_SOURCE_PREFIX = "src:"
     }
 }

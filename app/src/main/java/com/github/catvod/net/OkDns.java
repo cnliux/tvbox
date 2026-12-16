@@ -32,6 +32,11 @@ public class OkDns implements Dns {
         this.doh = new DnsOverHttps.Builder().client(new OkHttpClient()).url(HttpUrl.get(item.getUrl())).bootstrapDnsHosts(item.getHosts()).build();
     }
 
+    /** 清除 DoH（切换订阅/配置无 doh 段时恢复系统 DNS，避免上一份配置的 DoH 残留）。 */
+    public void clearDoh() {
+        this.doh = null;
+    }
+
     public void clear() {
         map.clear();
     }

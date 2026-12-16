@@ -6,6 +6,8 @@ import com.tvbox.app.data.network.HttpClients
 import com.tvbox.app.util.TLog
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.HashMap
+import java.util.LinkedHashMap
 
 /**
  * spider 运行时单例：持有 JarLoader，负责契约层 context 初始化与信任回调注入。
@@ -17,12 +19,21 @@ object SpiderRuntime {
     private const val TAG = "SpiderRuntime"
     // HttpClients.content 的响应体上限为 20MiB，jar 下载走同一 client，保持一致。
     private const val MAX_JAR_BYTES = 20L * 1024 * 1024
+    // 声明 jar 按需加载失败后的冷却时间，避免代理请求反复触发阻塞下载。
+    private const val DECLARED_JARS_RETRY_MS = 30_000L
 
     @Volatile
     private var loader: JarLoader? = null
 
     @Volatile
     private var trustDecider: JarLoader.TrustDecider? = null
+
+    @Volatile
+    private var appContext: Context? = null
+
+    /** 按需加载声明 jar 的最近时间戳：失败后冷却重试，避免每个代理请求反复下载超时。 */
+    @Volatile
+    private var declaredJarsAttemptAtMs: Long = 0L
 
     /** 已导入配置声明的 jar 信任锚点：url -> "type:hash"。仅这些 jar 允许加载。 */
     private val trustedJars = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -37,6 +48,7 @@ object SpiderRuntime {
     /** 在 Application.onCreate 调用；重复调用幂等。 */
     fun init(context: Context) {
         val app = context.applicationContext
+        appContext = app
         try {
             Init.set(app)
         } catch (t: Throwable) {
@@ -69,6 +81,8 @@ object SpiderRuntime {
     internal fun apiFor(url: String): SpiderApi? {
         val source = SpiderSourceCodec.decode(url) ?: return null
         val current = loader ?: return null
+        // spider 可能返回 http://127.0.0.1:<port>/proxy?... 本地代理地址：进入站点前启动服务并注册端口。
+        SpiderProxyServer.ensureStarted()
         return SpiderApi(source, current, json)
     }
 
@@ -77,17 +91,29 @@ object SpiderRuntime {
      * 全局 spider 与各站点的 jar 均注册；只有声明过的 URL+hash 组合才被加载。
      */
     fun trustConfig(config: WebTvConfig) {
-        val jars = buildList {
-            if (config.spider.isNotBlank()) add(config.spider)
-            config.sites.forEach { site ->
-                if (site.jar.isNotBlank()) add(site.jar)
-            }
-        }
-        jars.forEach(::registerJar)
+        registerConfigAnchors(config)
         // 把 config 的 doh/proxy 段注入 catvod 自己的 OkHttp/spider 网络栈。
         applyNetworkConfig(config)
         // 记录声明的 hash 后，旧 loader 缓存需失效（jar 内容可能已变）。
         loader?.clear()
+    }
+
+    /** 只登记 config 中声明的 jar 信任锚点，不触发 loader 清空/网络配置重排（多订阅隔离时用）。 */
+    fun registerConfigAnchors(config: WebTvConfig) {
+        if (config.spider.isNotBlank()) registerJar(config.spider)
+        config.sites.forEach { site ->
+            if (site.jar.isNotBlank()) registerJar(site.jar)
+        }
+    }
+
+    /**
+     * 恢复已保存 webtv 配置的运行时副作用：jar 信任锚点 + DoH。
+     * 应用重启后调用，避免 DoH 只在导入时注入一次、重启即丢失；
+     * 传入 null 或配置无 doh 段时清空 DoH，避免上一份订阅的 DoH 残留。
+     */
+    fun restoreWebTvConfig(config: WebTvConfig?) {
+        if (config != null) registerConfigAnchors(config)
+        applyNetworkConfig(config)
     }
 
     /**
@@ -119,9 +145,9 @@ object SpiderRuntime {
     }
 
     /** DoH 与代理只对 spider 自己的网络栈生效，不影响本项目主网络层。 */
-    private fun applyNetworkConfig(config: WebTvConfig) {
+    private fun applyNetworkConfig(config: WebTvConfig?) {
         try {
-            val dohItems = config.doh.mapNotNull { obj ->
+            val dohItems = config?.doh.orEmpty().mapNotNull { obj ->
                 val url = (obj["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
                 val name = (obj["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
                 val ips = (obj["ips"] as? kotlinx.serialization.json.JsonArray)
@@ -132,6 +158,9 @@ object SpiderRuntime {
             }
             if (dohItems.isNotEmpty()) {
                 com.github.catvod.net.OkHttp.dns().setDoh(dohItems.first())
+            } else {
+                // 配置隔离：当前订阅没有 doh 段时清空旧 DoH，回落到系统 DNS。
+                com.github.catvod.net.OkHttp.dns().clearDoh()
             }
             // config.json 的 proxy 段是纯主机名列表（如 raw.githubusercontent.com），
             // 语义是"这些域名走本地代理"，与 catvod Proxy bean（hosts+urls 对象）不同；
@@ -141,11 +170,93 @@ object SpiderRuntime {
         }
     }
 
+    /**
+     * type 3 聚合解析（jar 内 com.github.catvod.parser.Mix{key}）：
+     * 优先在已加载 jar 中按类定位；找不到时按已保存 webtv 配置按需加载声明的 jar（含全局 spider）。
+     */
+    fun jsonExtMix(
+        flag: String,
+        key: String,
+        name: String,
+        jxs: LinkedHashMap<String, HashMap<String, String>>,
+        url: String,
+    ): String? {
+        val current = loader ?: return null
+        val className = "com.github.catvod.parser.Mix$key"
+        if (!current.hasLoadedClass(className)) ensureDeclaredJarsLoaded()
+        return runCatching { current.jsonExtMix(flag, key, name, jxs, url)?.toString() }
+            .onFailure { TLog.w(TAG) { "聚合解析 $key 失败：${it.message}" } }
+            .getOrNull()
+    }
+
+    /** 本地代理端点调用 jar 的 Proxy.proxy(params)；jar 尚未加载时按声明配置按需加载后重试一次。 */
+    fun invokeProxy(params: Map<String, String>): Array<Any?>? {
+        val current = loader ?: return null
+        // 对齐 FongMi BaseLoader.proxy：带 siteKey 时走该站点 Spider.proxy(params)；
+        // do=js 时委派给 JS 运行时（drpy2 的 proxyParse 契约）。
+        val siteKey = params["siteKey"].orEmpty()
+        if (siteKey.isNotBlank()) {
+            runCatching { current.proxyBySiteKey(siteKey, params) }.getOrNull()?.let { return it }
+            JsSpiderRuntime.proxy(params)?.let { return it }
+        }
+        if (params["do"].equals("js", ignoreCase = true)) {
+            JsSpiderRuntime.proxy(params)?.let { return it }
+        }
+        val first = runCatching { current.proxy(params) }
+            .onFailure { TLog.w(TAG) { "spider 代理调用失败：${it.message}" } }
+            .getOrNull()
+        if (first != null) return first
+        ensureDeclaredJarsLoaded()
+        if (siteKey.isNotBlank()) {
+            runCatching { current.proxyBySiteKey(siteKey, params) }.getOrNull()?.let { return it }
+            JsSpiderRuntime.proxy(params)?.let { return it }
+        }
+        if (params["do"].equals("js", ignoreCase = true)) {
+            JsSpiderRuntime.proxy(params)?.let { return it }
+        }
+        return runCatching { current.proxy(params) }
+            .onFailure { TLog.w(TAG) { "spider 代理重试失败：${it.message}" } }
+            .getOrNull()
+    }
+
+    /**
+     * 确保导入配置声明的 jar（全局 spider + 各站点 jar）已加载且信任锚点已登记。
+     * 用于播放历史里残留的 proxy:// 地址或聚合解析：此时站点可能尚未触发过 apiFor。
+     */
+    private fun ensureDeclaredJarsLoaded() {
+        val current = loader ?: return
+        val ctx = appContext ?: return
+        val now = System.currentTimeMillis()
+        if (now - declaredJarsAttemptAtMs < DECLARED_JARS_RETRY_MS && declaredJarsAttemptAtMs > 0L) return
+        synchronized(this) {
+            val retryNow = System.currentTimeMillis()
+            if (retryNow - declaredJarsAttemptAtMs < DECLARED_JARS_RETRY_MS && declaredJarsAttemptAtMs > 0L) return
+            declaredJarsAttemptAtMs = retryNow
+            val config = runCatching { WebTvConfigStore(ctx).config() }.getOrNull() ?: return
+            val jars = buildList {
+                if (config.spider.isNotBlank()) add(config.spider)
+                config.sites.forEach { site -> if (site.jar.isNotBlank()) add(site.jar) }
+            }.distinct()
+            jars.forEach { jar ->
+                registerJar(jar)
+                runCatching { current.parseJar(null, jar) }
+                    .onFailure { TLog.w(TAG) { "按需加载声明 jar 失败：${it.message}" } }
+            }
+        }
+    }
+
+    /** 只清空已加载的 jar ClassLoader/spider 实例缓存（切订阅/重新导入 webtv 配置时用），保留信任锚点。 */
+    fun invalidateLoaders() {
+        loader?.clear()
+        declaredJarsAttemptAtMs = 0L
+    }
+
     /** 清除所有已加载的 spider/ClassLoader（切换配置源、恢复出厂时调用）。 */
     fun clear() {
         loader?.clear()
         JsSpiderRuntime.clear()
         trustedJars.clear()
+        declaredJarsAttemptAtMs = 0L
     }
 
     /** 供信任对话框展示 jar 体积。 */
