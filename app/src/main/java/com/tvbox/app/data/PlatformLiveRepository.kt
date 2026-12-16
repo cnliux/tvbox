@@ -12,6 +12,7 @@ import com.tvbox.app.domain.PlatformLiveSite
 import com.tvbox.app.domain.PlatformLiveStreamCandidate
 import com.tvbox.app.domain.ResolvedPlatformLiveStream
 import com.tvbox.app.platformlive.PlSites
+import com.tvbox.app.util.TLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -141,13 +142,21 @@ class EmbeddedPlatformLiveRepository(
         if (repaired.isEmpty()) {
             throw IOException("解析服务未返回有效播放地址")
         }
-        // 并发测各线路首字节延迟（TTFB），供线路列表显示「AL · 220ms」副标题。
-        // 只读约 2KB 就断开，对 CDN 与流量几乎无成本；失败记 -1，UI 不显示副标题。
-        val latencies = LiveLineLatency.measure(
-            repaired.map { (_, _, url) ->
-                url to LiveLineNormalizer.headersFor(room.site, url, baseHeaders)
-            },
-        )
+        // 并发测各线路延迟（持续读满 32KB 的耗时），供线路列表显示「AL · 220ms」副标题。
+        // 读满即断开，对 CDN 与流量成本极低；失败记 -1，UI 不显示副标题。
+        // 斗鱼签名地址近似一次性：探测读过一次后，播放器再用同一地址只会拿到 403 或
+        // 约 4 秒残流（READY 后 ENDED）——因此斗鱼跳过探测（latencyMs 全为 -1）。
+        val latencies = if (adapter.probeBeforePlay) {
+            LiveLineLatency.measure(
+                repaired.map { (_, _, url) ->
+                    url to LiveLineNormalizer.headersFor(room.site, url, baseHeaders)
+                },
+            )
+        } else {
+            List(repaired.size) { -1 }
+        }
+        // 探测延迟只用于展示/参考，**不作为硬过滤**（与 pure_live 一致保留全部候选）：
+        // 候选顺序由平台适配器的优先级决定（斗鱼非 scdn 边缘优先），失败后由恢复逻辑快速轮换。
         val candidates = repaired.mapIndexed { index, (cdn, protocol, url) ->
             PlatformLiveStreamCandidate(
                 cdn = cdn,
@@ -155,6 +164,12 @@ class EmbeddedPlatformLiveRepository(
                 url = url,
                 latencyMs = latencies.getOrElse(index) { -1 },
             )
+        }
+        // 脱敏取证：只打印 cdn 名与探测延迟(ms, -1=不可用)，不打印 url/token。
+        TLog.d(LOG_TAG) {
+            "【候选探测】site=${room.site}, room=${room.roomId}, " +
+                "候选=${candidates.size}, " +
+                "延迟=" + candidates.mapIndexed { i, c -> "${c.cdn}:${latencies.getOrElse(i) { -1 }}" }.joinToString(",")
         }
         ResolvedPlatformLiveStream(
             channelId = room.id,
@@ -174,6 +189,7 @@ class EmbeddedPlatformLiveRepository(
 
     private companion object {
         const val CATALOG_ASSET_NAME = "platform_live_catalog.json"
+        const val LOG_TAG = "TVBoxPlatformLive"
     }
 }
 

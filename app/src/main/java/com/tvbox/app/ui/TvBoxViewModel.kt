@@ -4583,7 +4583,9 @@ class TvBoxViewModel(
      * - [LiveLineFallbackReason.Ended]：虎牙等平台的 FLV 带签名有效期（约 125 秒）会被服务端**正常关闭**，
      *   这不是 CDN 故障。此前把它当作换线路触发条件，导致候选线路被逐条轮询、用尽后再 forceRefresh，
      *   形成"每隔两分钟自动切线路"的循环。现改为**保持当前候选**重新解析拿新的签名地址。
-     * - [LiveLineFallbackReason.Stall]：先原地重连同一条候选，用完次数再换候选。
+     * - [LiveLineFallbackReason.Stall]：看门狗判定的卡死/首帧超时，直接换下一条候选
+     *   （贴近 pure_live「失败即换线」，不再原地重试空耗两轮看门狗窗口）；仅单候选时
+     *   退回同线退避重解析。
      * - [LiveLineFallbackReason.Error]：CDN/地址确实不可用，直接换下一条候选。
      *
      * 同时加限次与退避：一个时间窗内恢复次数超过上限后停止自动恢复并提示用户，
@@ -4616,19 +4618,19 @@ class TvBoxViewModel(
         platformLiveRecoveryInProgress = true
         TLog.w(VM_LIVE_LOG_TAG) { "【平台恢复】reason=$reason, attempt=$platformLiveRecoveryWindowAttempts/$PLATFORM_LIVE_RECOVERY_MAX_ATTEMPTS, active=${stream.safeActiveCandidateIndex}, total=${stream.candidates.size}, cdn=${stream.activeCandidateOrNull?.cdn.orEmpty()}, protocol=${stream.activeCandidateOrNull?.protocol.orEmpty()}" }
         when (reason) {
-            LiveLineFallbackReason.Ended, LiveLineFallbackReason.Stall -> {
-                // 服务端正常关流 / 卡死：优先沿用当前候选重新解析（换地址不换 CDN）。
-                if (platformLiveSameLineRetries < PLATFORM_LIVE_SAME_LINE_RETRY_MAX) {
-                    platformLiveSameLineRetries++
-                    TLog.i(VM_LIVE_LOG_TAG) { "【平台恢复】保持候选 ${stream.activeCandidateIndex} 重新解析地址（第 $platformLiveSameLineRetries 次）" }
-                    // 任务2/3：退避交给 RecoveryBackoff 策略（按 reason 差异化基线 + 指数 + 抖动）。
-                    val delayMs = platformLiveBackoff.nextDelayMs(reason, platformLiveSameLineRetries)
-                    schedulePlatformLiveReResolve(delayMs = delayMs)
-                    return
+            LiveLineFallbackReason.Ended -> {
+                // 服务端正常关流（虎牙等 FLV 签名到期）：优先沿用当前候选重新解析（换地址不换 CDN）。
+                recoverPlatformLiveSameLineOrRotate(reason, stream)
+            }
+            LiveLineFallbackReason.Stall -> {
+                // 看门狗判定卡死/首帧超时：不原地重试消耗两轮看门狗窗口，
+                // 直接换下一条候选（贴近 pure_live「失败即换线」）；仅单候选时退回同线重试。
+                if (stream.candidates.size > 1) {
+                    platformLiveSameLineRetries = 0
+                    rotatePlatformLiveCandidate(stream)
+                } else {
+                    recoverPlatformLiveSameLineOrRotate(reason, stream)
                 }
-                TLog.w(VM_LIVE_LOG_TAG) { "【平台恢复】当前候选重连已用尽，改为切换下一条候选" }
-                platformLiveSameLineRetries = 0
-                rotatePlatformLiveCandidate(stream)
             }
             LiveLineFallbackReason.Error -> {
                 val fallback = platformLiveManualFallbackIndex
@@ -4651,6 +4653,24 @@ class TvBoxViewModel(
                 rotatePlatformLiveCandidate(stream)
             }
         }
+    }
+
+    /** 优先沿用当前候选退避重解析；同线重试次数用尽后切下一条候选。 */
+    private fun recoverPlatformLiveSameLineOrRotate(
+        reason: LiveLineFallbackReason,
+        stream: ResolvedPlatformLiveStream,
+    ) {
+        if (platformLiveSameLineRetries < PLATFORM_LIVE_SAME_LINE_RETRY_MAX) {
+            platformLiveSameLineRetries++
+            TLog.i(VM_LIVE_LOG_TAG) { "【平台恢复】保持候选 ${stream.activeCandidateIndex} 重新解析地址（第 $platformLiveSameLineRetries 次）" }
+            // 任务2/3：退避交给 RecoveryBackoff 策略（按 reason 差异化基线 + 指数 + 抖动）。
+            val delayMs = platformLiveBackoff.nextDelayMs(reason, platformLiveSameLineRetries)
+            schedulePlatformLiveReResolve(delayMs = delayMs)
+            return
+        }
+        TLog.w(VM_LIVE_LOG_TAG) { "【平台恢复】当前候选重连已用尽，改为切换下一条候选" }
+        platformLiveSameLineRetries = 0
+        rotatePlatformLiveCandidate(stream)
     }
 
     /** 候选轮换身份：房间 + 候选 URL 列表；仅切换 activeIndex 不改变身份。 */
@@ -7434,8 +7454,9 @@ private const val LIVE_STALL_RETRY_BEFORE_SWITCH = 2
 // 平台直播恢复熔断：该时间窗内最多自动恢复次数（虎牙 FLV 约 125s 关流一次，正常播放不该触顶）。
 private const val PLATFORM_LIVE_RECOVERY_WINDOW_MS = 120_000L
 private const val PLATFORM_LIVE_RECOVERY_MAX_ATTEMPTS = 6
-// 平台直播：同一条候选线路原地重连（重新解析地址）的最大次数，超过后换 CDN。
-private const val PLATFORM_LIVE_SAME_LINE_RETRY_MAX = 2
+// 平台直播：同一条候选线路原地重连（重新解析地址）的最大次数（仅 Ended / 单候选 Stall 会用到），
+// 超过后换 CDN；从 2 降为 1，缩短失败线路的等待时间。
+private const val PLATFORM_LIVE_SAME_LINE_RETRY_MAX = 1
 
 /** READY 后持续稳定多久才把「同线路重连计数」清零（防止 READY 秒断的死循环）。 */
 private const val PLATFORM_LIVE_STABLE_RESET_MS = 15_000L

@@ -21,6 +21,9 @@ internal class PlDouyuSite : PlSite {
     override val name: String = "斗鱼直播"
     override val description: String = "斗鱼网页端分类/房间与 H5 取流签名"
 
+    /** 斗鱼签名地址近似一次性，探测会消耗地址导致播放拿到残流/403，见 [PlSite.probeBeforePlay]。 */
+    override val probeBeforePlay: Boolean = false
+
     /** 会话级设备号：签名与 Cookie 必须使用同一个 did，否则斗鱼边缘直接 403。 */
     private val deviceId: String = generateDeviceId()
 
@@ -106,7 +109,9 @@ internal class PlDouyuSite : PlSite {
         if (!detail.live) throw IOException("该房间当前未开播")
         if (forceRefresh) encKey = null
         val playData = requestPlayData(roomId, rate = -1, cdn = "")
-        val cdns = parseCdnCodes(playData)
+        // pure_live getPlayQualites：非 scdn 边缘（hw-h5 / hs-h5 等）优先、scdn* 排后，
+        // 避免起播首条就撞上 scdn 边缘（实机出现能探测通过但播放立即 Stalled）。
+        val cdns = orderCdnsForPlayback(parseCdnCodes(playData))
         val qualities = parseQualities(playData)
         val quality = qualities.firstOrNull() ?: throw IOException("斗鱼未返回清晰度")
 
@@ -314,6 +319,13 @@ internal class PlDouyuSite : PlSite {
     }
 
     companion object {
+        /**
+         * pure_live `getPlayQualites` 的 CDN 排序：非 `scdn` 边缘（`hw-h5` / `hs-h5` 等）优先，
+         * `scdn*` 统一排到最后；其余保持原相对顺序（`sortedBy` 稳定排序），与 pure_live 行为一致。
+         */
+        internal fun orderCdnsForPlayback(cdns: List<String>): List<String> =
+            cdns.sortedBy { cdn -> if (cdn.startsWith("scdn")) 1 else 0 }
+
         private const val CATE_URL = "https://m.douyu.com/api/cate/list"
         private const val ROOM_LIST_URL = "https://www.douyu.com/gapi/rkc/directory/mixList"
         private const val BETARD_URL = "https://www.douyu.com/betard"

@@ -86,6 +86,15 @@ internal interface PlSite {
     val name: String
     val description: String
 
+    /**
+     * 是否允许在起播前对该站的签名流地址做字节探测（仅延迟展示用）。
+     *
+     * 斗鱼 CDN 的 wsAuth/token 地址近似「一次性」：探测先读过一次后，播放器再用同一
+     * 地址会拿到 403 或仅够约 4 秒播放的残流（ExoPlayer 表现为 READY 后约 4 秒 ENDED）。
+     * 此类站点必须关闭探测；延迟显示为 -1。
+     */
+    val probeBeforePlay: Boolean get() = true
+
     suspend fun categories(): List<PlCategory>
 
     suspend fun rooms(areaId: String, page: Int): PlRoomsPage
