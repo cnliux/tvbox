@@ -213,47 +213,6 @@ data class ResolvedPlatformLiveStream(
     }
 }
 
-/**
- * 把第三方代理解析候选插到官方解析候选之前：第三方在前按配置顺序互为备用，
- * 官方候选整体后移退为兜底。第三方代理候选标记 cdn=「第三方」，protocol=flv。
- *
- * 多平台：按 A 方案分组配置（`# 站点名` 分组）取该平台的模板，以房间号为主键展开。
- * 未启用、站点不受支持或该平台未配置有效模板时原样返回，绝不改动官方候选。
- *
- * 默认兜底（mursor 单模板）仅对 huya/douyu 生效——内置默认模板 `{site}` 占位
- * 只在这两家有已知可用的第三方写法；其它平台必须由用户显式配置，避免凭空生成无效候选。
- */
-fun ResolvedPlatformLiveStream.withThirdPartyProxyPrepended(
-    site: String,
-    roomId: String,
-    enabled: Boolean,
-    templatesRaw: String,
-): ResolvedPlatformLiveStream {
-    if (!enabled) return this
-    val templates = ThirdPartyLiveProxy.templatesForSite(templatesRaw, site)
-        .ifEmpty {
-            // 该平台无分组配置时的兜底：仅 huya/douyu 用内置默认模板（向后兼容旧全局配置）。
-            if (site.trim().lowercase() in setOf("huya", "douyu")) {
-                ThirdPartyLiveProxy.defaultTemplates
-            } else {
-                emptyList()
-            }
-        }
-    val thirdPartyUrls = ThirdPartyLiveProxy.candidateUrls(templates, site, roomId)
-    if (thirdPartyUrls.isEmpty()) return this
-    val officialUrls = candidates.map { it.url }.toSet()
-    // 防御：若某个第三方地址与官方候选重复，不重复插入。
-    val thirdPartyCandidates = thirdPartyUrls
-        .filterNot { it in officialUrls }
-        .map { url ->
-            // 协议相对地址（`//host/...`）补全 https 前缀：第三方模板/兜底可能产出
-            // `//cfss.cc/...` 这类无 scheme 地址，直接进播放器/代理会因「无 scheme」崩溃。
-            val schemeFixed = if (url.startsWith("//")) "https:$url" else url
-            PlatformLiveStreamCandidate(cdn = "第三方", protocol = "flv", url = schemeFixed)
-        }
-    if (thirdPartyCandidates.isEmpty()) return this
-    return copy(candidates = thirdPartyCandidates + candidates)
-}
 
 @Immutable
 data class AppUpdate(

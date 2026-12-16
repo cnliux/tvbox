@@ -97,8 +97,6 @@ import coil.compose.AsyncImage
 import com.tvbox.app.BuildConfig
 import com.tvbox.app.crash.CrashHandler
 import com.tvbox.app.data.FlvContinuityProxy
-import com.tvbox.app.data.PacerDebugPrefs
-import com.tvbox.app.data.LiveTuningDebugPrefs
 import androidx.compose.runtime.mutableLongStateOf
 import com.tvbox.app.domain.PlaybackWatchdog
 import com.tvbox.app.domain.PlaybackFailureKind
@@ -1506,75 +1504,6 @@ private fun PlatformLivePlayerScreen(
     LaunchedEffect(showRoomList, showLineControl) {
         chrome.holdVisible = showRoomList || showLineControl
     }
-    // 调试监控：把续流代理统计与播放器解码计数以可读文本实时叠在画面上，
-    // 用于现场定位虎牙/斗鱼“重复取流/画面卡死”的根因。仅在开启时轮询，1s 刷新。
-    var showDebugMonitor by remember { mutableStateOf(false) }
-    // pacer 目标缓冲调试：循环切换 2s/5s/8s/关闭，仅持久化（Go 代理已移除，不再有全局写回）。
-    var pacerBufferMs by rememberSaveable { mutableLongStateOf(PacerDebugPrefs.loadPacerBufferMs(context)) }
-    val cyclePacerBuffer: () -> Unit = {
-        val next = PacerDebugPrefs.nextPreset(pacerBufferMs)
-        pacerBufferMs = next
-        PacerDebugPrefs.savePacerBufferMs(context, next)
-        chrome.bump()
-    }
-    // 「一起看」重连调优档位（斗鱼/虎牙）：循环切换 稳健/默认/耐心，即时写回 Go 并持久化。
-    var douyuTuningIndex by rememberSaveable { mutableIntStateOf(LiveTuningDebugPrefs.loadProfileIndex(context, LiveTuningDebugPrefs.Site.DOUYU)) }
-    var huyaTuningIndex by rememberSaveable { mutableIntStateOf(LiveTuningDebugPrefs.loadProfileIndex(context, LiveTuningDebugPrefs.Site.HUYA)) }
-    val cycleDouyuTuning: () -> Unit = {
-        val site = LiveTuningDebugPrefs.Site.DOUYU
-        val next = LiveTuningDebugPrefs.nextProfileIndex(site, douyuTuningIndex)
-        douyuTuningIndex = next
-        LiveTuningDebugPrefs.saveProfileIndex(context, site, next)
-        LiveTuningDebugPrefs.applyToBridge(context, site)
-        chrome.bump()
-    }
-    val cycleHuyaTuning: () -> Unit = {
-        val site = LiveTuningDebugPrefs.Site.HUYA
-        val next = LiveTuningDebugPrefs.nextProfileIndex(site, huyaTuningIndex)
-        huyaTuningIndex = next
-        LiveTuningDebugPrefs.saveProfileIndex(context, site, next)
-        LiveTuningDebugPrefs.applyToBridge(context, site)
-        chrome.bump()
-    }
-    var debugMonitorText by remember { mutableStateOf("") }
-    LaunchedEffect(showDebugMonitor, continuityProxy, player) {
-        if (!showDebugMonitor) {
-            debugMonitorText = ""
-            return@LaunchedEffect
-        }
-        while (true) {
-            delay(1_000L)
-            val sb = StringBuilder()
-            LiveTuningDebugPrefs.siteOf(room.site)?.let { site ->
-                sb.appendLine("${site.name.lowercase()}重连档位: ${LiveTuningDebugPrefs.summary(context, site)}")
-            }
-            continuityProxy?.stats()?.let { json ->
-                try {
-                    val o = org.json.JSONObject(json)
-                    sb.appendLine("运行时长: ${o.opt("uptimeSec")}s  上游会话: ${o.opt("upstreamSessions")}  重连: ${o.opt("reconnects")}  换线: ${o.opt("candidateSwitches")}")
-                    sb.appendLine("段首源Ts落差: ${o.opt("segGap")}  归零重置: ${o.opt("segReset")}")
-                    sb.appendLine("视频转发: ${o.opt("videoForwarded")}  丢(回放): ${o.opt("videoDroppedReplay")}  丢(关键帧): ${o.opt("videoDroppedAwaitKey")}")
-                    sb.appendLine("音频转发: ${o.opt("audioForwarded")}  丢(回放): ${o.opt("audioDroppedReplay")}")
-                    sb.appendLine("距上次视频转发: ${o.opt("lastVideoForwardedAgoMs")}ms  距上次音频: ${o.opt("lastAudioForwardedAgoMs")}ms")
-                    sb.appendLine("回放丢弃中: ${o.opt("dropReplayActive")}  指纹守卫中: ${o.opt("guardActiveNow")}  段内回退: ${o.opt("videoBackwardInSeg")}")
-                    sb.appendLine("双轨拒绝: 视频 ${o.opt("tsRejectedVideo")} / 音频 ${o.opt("tsRejectedAudio")}  pacer等待: ${o.opt("pacerWaitMs")}ms")
-                    sb.appendLine("末错误: ${o.opt("lastError")}")
-                    val ev = o.optJSONArray("recentEvents")
-                    if (ev != null) {
-                        for (i in 0 until ev.length()) sb.appendLine("  事件: ${ev.opt(i)}")
-                    }
-                } catch (e: Exception) {
-                    sb.appendLine(json)
-                }
-            } ?: sb.appendLine("（无续流代理：直连线路）")
-            player?.let { p ->
-                val size = p.videoSize
-                val c = p.videoDecoderCounters
-                sb.appendLine("播放器: ${size.width}x${size.height}  rendered=${c?.renderedOutputBufferCount ?: -1}  dropped=${c?.droppedBufferCount ?: -1}  bufferedMs=${(p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)}  playWhenReady=${p.playWhenReady}")
-            }
-            debugMonitorText = sb.toString()
-        }
-    }
     // 返回键逐层收起页面浮层：节目列表 → URL 浮层 → 候选线路浮层 → 调试面板 → 退出；
     // 不额外增加“先隐藏控件”一层。节目列表是最上层，必须排第一。
     PlayerChromeBackHandler(
@@ -1593,14 +1522,6 @@ private fun PlatformLivePlayerScreen(
             {
                 if (showLineControl) {
                     showLineControl = false
-                    true
-                } else {
-                    false
-                }
-            },
-            {
-                if (showDebugMonitor) {
-                    showDebugMonitor = false
                     true
                 } else {
                     false
@@ -1626,17 +1547,6 @@ private fun PlatformLivePlayerScreen(
                     label = if (danmakuEnabled) "弹幕·开" else "弹幕",
                     primary = danmakuEnabled,
                     onClick = { danmakuEnabled = !danmakuEnabled; chrome.bump() },
-                )
-            )
-        }
-        // 电视端调试监控：只出现在调试包，正式版里它是纯干扰项。
-        // 手机端不进 actions（竖屏会被精简裁掉），改由 capabilities 的专用调试按钮注入。
-        if (BuildConfig.DEBUG && !isMobile) {
-            add(
-                PlayerChromeAction(
-                    label = if (showDebugMonitor) "监控·开" else "监控",
-                    primary = showDebugMonitor,
-                    onClick = { showDebugMonitor = !showDebugMonitor; chrome.bump() },
                 )
             )
         }
@@ -1721,7 +1631,7 @@ private fun PlatformLivePlayerScreen(
                     true
                 }
 
-                // 确认键改为打开「节目列表」（当前分类房间，带封面图）；线路改由按钮触发。
+                // 确认键打开「节目列表」；线路用左右键直接切换。
                 is UnifiedRemoteKeyRouter.Action.OpenRoomList -> {
                     if (session.interrupted && player != null) {
                         session.play(player)
@@ -1900,23 +1810,6 @@ private fun PlatformLivePlayerScreen(
                     castLabel = castController.castLabel,
                     castActive = castController.castingDevice != null,
                     actions = liveActions,
-                    // 手机端不再提供「缓冲档位」按钮，改为一个竖屏也保留的调试入口：
-                    // 点击打开与电视端相同的实时播放健康/续流统计浮层。
-                    debugActive = showDebugMonitor,
-                    onToggleDebug = { showDebugMonitor = !showDebugMonitor; chrome.bump() },
-                    // 「一起看」重连调优按钮（斗鱼/虎牙）：仅对应房间显示，竖屏也保留，方便现场调参。
-                    tuningLabel = LiveTuningDebugPrefs.siteOf(room.site)?.let { site ->
-                        val idx = when (site) {
-                            LiveTuningDebugPrefs.Site.DOUYU -> douyuTuningIndex
-                            LiveTuningDebugPrefs.Site.HUYA -> huyaTuningIndex
-                        }
-                        "重连:${LiveTuningDebugPrefs.profileLabel(site, idx)}"
-                    },
-                    onCycleTuning = when (LiveTuningDebugPrefs.siteOf(room.site)) {
-                        LiveTuningDebugPrefs.Site.DOUYU -> cycleDouyuTuning
-                        LiveTuningDebugPrefs.Site.HUYA -> cycleHuyaTuning
-                        else -> null
-                    },
                 ),
                 hiddenControls = state.appSettings.playerHiddenControls,
                 hiddenControlsBySurface = state.appSettings.playerHiddenControlsBySurface,
@@ -2189,19 +2082,6 @@ private fun PlatformLivePlayerScreen(
                         primary = action.primary,
                     )
                 }
-                // 电视端保留 pacer 目标缓冲档位按钮；手机端已改为调试入口。
-                ControlButton(pacerBufferLabel(pacerBufferMs), cyclePacerBuffer)
-                // 「一起看」重连档位按钮（斗鱼/虎牙）：仅对应房间显示，现场一键切换调优组合。
-                LiveTuningDebugPrefs.siteOf(room.site)?.let { site ->
-                    val idx = when (site) {
-                        LiveTuningDebugPrefs.Site.DOUYU -> douyuTuningIndex
-                        LiveTuningDebugPrefs.Site.HUYA -> huyaTuningIndex
-                    }
-                    ControlButton(
-                        text = "重连档位:${LiveTuningDebugPrefs.profileLabel(site, idx)}",
-                        onClick = if (site == LiveTuningDebugPrefs.Site.DOUYU) cycleDouyuTuning else cycleHuyaTuning,
-                    )
-                }
             }
         }
 
@@ -2227,31 +2107,6 @@ private fun PlatformLivePlayerScreen(
             )
         }
 
-        // 节目列表浮层盖住左下角时，调试面板让位，避免两层文字叠在一起。
-        // 调试信息固定在**顶部**：底部是播放控制条与进度条的位置，压在下面会挡住
-        // 操作并被误触；顶部也符合"看指标先看最上面"的阅读顺序。
-        if (showDebugMonitor && !showRoomList && debugMonitorText.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    // 手机竖屏太窄，0.62f 会把续流统计折成多行；调试面板按屏宽自适应。
-                    .fillMaxWidth(if (isMobile) 0.9f else 0.46f)
-                    // 高度压制到 30%：调试信息只做参考，不能盖住画面主体与控制条。
-                    .fillMaxHeight(if (isMobile) 0.3f else 0.34f)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(12.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .background(Color(0xCC000000))
-                    .padding(10.dp)
-            ) {
-                Text(
-                    text = debugMonitorText,
-                    color = TvColors.Success,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
-            }
-        }
     }
 }
 

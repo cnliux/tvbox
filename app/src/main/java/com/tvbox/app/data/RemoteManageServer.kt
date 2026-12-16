@@ -68,9 +68,6 @@ data class RemoteManageSnapshot(
     /** 网页最近一次“获取分类”的视频源；为空表示尚未获取。 */
     val categorySourceId: String = "",
     val categorySourceName: String = "",
-    /** 平台直播第三方代理：开关状态与用户模板原文（空=使用内置默认模板）。 */
-    val proxyEnabled: Boolean = true,
-    val proxyTemplates: String = "",
     /** 当前电视所在页面，供手机端遥控面板确认指令会落到哪里。 */
     val remoteScreenLabel: String = "",
     /** 收藏/历史同步端点的 JSON 原文（由 ViewModel 序列化后注入）。 */
@@ -547,31 +544,6 @@ class RemoteManageServer(
                           )
                       }
                   }}
-                  <div class="divider"></div>
-                  <p class="sub">第三方代理解析</p>
-                  <p class="lead">平台直播优先用第三方地址加载，多条模板互为备用；模板留空则使用内置默认。
-                    占位符：<code>{room}</code> 房间号、<code>{site}</code> 站点全名、<code>{siteAlias}</code> 短码；
-                    用 <code># 站点名</code> 行分组（如 <code># douyu</code>），分组前的行对所有平台兜底。</p>
-                  <div class="form-row">
-                    ${toggleForm(
-                        action = "proxy-toggle",
-                        id = "",
-                        value = if (data.proxyEnabled) "off" else "on",
-                        label = if (data.proxyEnabled) "关闭第三方代理" else "开启第三方代理",
-                        valueName = "value",
-                    )}
-                  </div>
-                  <p class="url">内置默认模板：</p>
-                  <pre class="tpl">${com.tvbox.app.domain.ThirdPartyLiveProxy.defaultTemplates.joinToString("\n")}</pre>
-                  <form method="post">
-                    <input type="hidden" name="action" value="proxy-templates-save" />
-                    <textarea class="text" id="proxytpl" name="content" rows="7" placeholder="自定义模板留空即使用内置默认">${data.proxyTemplates.htmlEscape()}</textarea>
-                    <div class="form-row">
-                      <button>保存模板</button>
-                      <button class="ghost" type="button" onclick="fillStdTpl()">填入标准模板</button>
-                      <button class="danger" name="content" value="">恢复内置默认</button>
-                    </div>
-                  </form>
                 </section>
 
                 <!-- ═══════════ 视频源（点播 / MacCms 接口）— 订阅输入在上、接口列表在底部 ═══════════ -->
@@ -642,19 +614,6 @@ class RemoteManageServer(
                     }, 4000);
                   }
                 })();
-                // 平台直播第三方代理「标准模板」：默认组兜底 + 主流平台专属分组示例。
-                function fillStdTpl() {
-                  var box = document.getElementById('proxytpl');
-                  if (!box) return;
-                  box.value = [
-                    'https://mursor.ottiptv.cc/{site}/{room}',
-                    '# douyu',
-                    'https://mursor.ottiptv.cc/douyu/{room}',
-                    '# huya',
-                    'https://mursor.ottiptv.cc/huya/{room}',
-                  ].join('\\n');
-                  box.focus();
-                }
               </script>
             </body>
             </html>

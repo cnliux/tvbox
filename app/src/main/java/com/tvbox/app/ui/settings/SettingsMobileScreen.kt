@@ -104,7 +104,6 @@ import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.StartupPhase
 import com.tvbox.app.domain.ThemeAccent
 import com.tvbox.app.domain.UpdateChannel
-import com.tvbox.app.domain.ThirdPartyLiveProxy
 import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.RemoteKeyAction
 import com.tvbox.app.domain.RemoteKeyBindings
@@ -548,8 +547,6 @@ private fun categoryDeviationCount(category: MobileSettingCategory, settings: Ap
             settings.epgOutOfRangePolicy != d.epgOutOfRangePolicy,
             settings.platformDefaultQuality != d.platformDefaultQuality,
             settings.flvProxyMode != d.flvProxyMode,
-            settings.platformThirdPartyProxyEnabled != d.platformThirdPartyProxyEnabled,
-            settings.platformThirdPartyProxyTemplates != d.platformThirdPartyProxyTemplates,
             settings.lanResolverEnabled != d.lanResolverEnabled,
             settings.lanResolverConfirmed != d.lanResolverConfirmed,
         ).count { it }
@@ -1182,66 +1179,6 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             checked = state.appSettings.lanResolverEnabled,
             onCheckedChange = {
                 actions.updateAppSettings { s -> s.copy(lanResolverEnabled = it, lanResolverConfirmed = it || s.lanResolverConfirmed) }
-            },
-        )
-    }
-    SettingsGroupGap()
-    ASection("第三方代理") {
-        ASwitchRow(
-            title = "第三方代理解析",
-            subtitle = "各平台优先用第三方地址加载，多个第三方互为备用",
-            checked = state.appSettings.platformThirdPartyProxyEnabled,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(platformThirdPartyProxyEnabled = it) } },
-        )
-        SettingsGroupDivider()
-        // 地址框始终展开显示，不随开关折叠；内置默认地址直接呈现，避免用户看不到实际生效的默认值。
-        AStackedRow(
-            title = "第三方代理地址",
-            subtitle = "用 # 站点名 分组（如 # douyu / # 虎牙），组内每行一条模板；未分组的行对所有平台兜底。占位符 {site} 站点、{siteAlias} 短码、{room} 房间号",
-            trailing = {
-                val current = state.appSettings.platformThirdPartyProxyTemplates
-                val draft = remember(current) { mutableStateOf(current) }
-                // 保存反馈：保存后按钮行下方短暂显示「模板已保存」。
-                var tplSaved by remember { mutableStateOf(false) }
-                TextField(
-                    value = draft.value,
-                    onValueChange = { draft.value = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 4,
-                    maxLines = 10,
-                    placeholder = { Text(ThirdPartyLiveProxy.defaultTemplates.joinToString("\n")) },
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (draft.value != current) {
-                        TextButton(onClick = { draft.value = current }) { Text("还原") }
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Button(onClick = {
-                        actions.updateAppSettings { it.copy(platformThirdPartyProxyTemplates = draft.value) }
-                        tplSaved = true
-                    }) { Text("保存") }
-                    if (tplSaved) {
-                        Spacer(Modifier.width(8.dp))
-                        Text("模板已保存", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                LaunchedEffect(tplSaved) {
-                    if (tplSaved) {
-                        kotlinx.coroutines.delay(2_000L)
-                        tplSaved = false
-                    }
-                }
-                if (current.isBlank()) {
-                    Text(
-                        "留空＝使用内置默认（上方灰色示例地址）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             },
         )
     }

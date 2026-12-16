@@ -1142,10 +1142,6 @@ private fun PlayerChromeTouch(
     }
 }
 
-/** pacer 目标缓冲按钮文案：0 表示关闭（严格实时），否则显示秒数。 */
-internal fun pacerBufferLabel(ms: Long): String =
-    if (ms <= 0L) "缓冲·关" else "缓冲${ms / 1000}s"
-
 private data class ChromeFeature(
     val label: String,
     val selected: Boolean = false,

@@ -91,7 +91,6 @@ import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.RemoteKeyAction
 import com.tvbox.app.domain.RemoteKeyBindings
-import com.tvbox.app.domain.ThirdPartyLiveProxy
 import com.tvbox.app.domain.keepOnly
 import com.tvbox.app.domain.learnKey
 import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
@@ -874,65 +873,6 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
     TvSettingsGroupGap()
-    // 小节 3：第三方代理解析（平台直播）：开关 + 模板编辑，与手机端设置页同一组配置字段。
-    val thirdPartyContext = LocalContext.current
-    var showThirdPartyEditor by remember { mutableStateOf(false) }
-    val thirdPartyFocus = rememberDialogReturnFocus(showThirdPartyEditor)
-    val templateCount = state.appSettings.platformThirdPartyProxyTemplates
-        .lines()
-        .count { it.contains("{") }
-    TvASection("第三方代理") {
-        TvASwitchRow(
-            title = "第三方代理解析",
-            subtitle = "各平台优先用第三方地址加载，多个第三方互为备用",
-            checked = state.appSettings.platformThirdPartyProxyEnabled,
-            onCheckedChange = actions::updatePlatformThirdPartyProxyEnabled,
-        )
-        SettingsGroupDivider()
-        TvAButtonRow(
-            title = "第三方地址模板",
-            subtitle = if (templateCount > 0) "$templateCount 条模板 · 支持按站点覆盖" else "未自定义 · 使用内置默认模板",
-            text = "编辑",
-            modifier = Modifier.focusRequester(thirdPartyFocus),
-            onClick = { showThirdPartyEditor = true },
-        )
-    }
-    if (showThirdPartyEditor) {
-        val current = state.appSettings.platformThirdPartyProxyTemplates
-        var draft by remember(current) { mutableStateOf(current) }
-        AlertDialog(
-            onDismissRequest = { showThirdPartyEditor = false },
-            title = { Text("第三方地址模板") },
-            text = {
-                Column {
-                    Text(
-                        text = "每行一条，支持 {site}/{room} 占位符（另有 {siteAlias} 短码）；留空使用内置默认。",
-                        color = TvColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    TextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        minLines = 5,
-                        maxLines = 10,
-                        placeholder = { Text(ThirdPartyLiveProxy.defaultTemplates.joinToString("\n")) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    actions.updatePlatformThirdPartyProxyTemplates(draft)
-                    showThirdPartyEditor = false
-                    android.widget.Toast.makeText(thirdPartyContext, "第三方模板已保存", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Text("保存", color = TvColors.Accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showThirdPartyEditor = false }) { Text("取消") }
-            },
-        )
-    }
     // T6-42 少儿锁 PIN 设置/更换：两次输入一致才把摘要落盘；关闭弹窗不影响开关状态。
     if (showKidsLockSetup) {
         PinPadDialog(

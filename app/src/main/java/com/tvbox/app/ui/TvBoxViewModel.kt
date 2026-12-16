@@ -47,7 +47,6 @@ import com.tvbox.app.domain.SourceHealthSetting
 import com.tvbox.app.domain.UserAgentSetting
 import com.tvbox.app.domain.measureSourceLatencies
 import com.tvbox.app.domain.withFallbackUserAgent
-import com.tvbox.app.domain.withThirdPartyProxyPrepended
 import com.tvbox.app.domain.StartupPhase
 import com.tvbox.app.domain.StartupTimeline
 import com.tvbox.app.domain.lastWatchedLabel
@@ -1784,8 +1783,6 @@ class TvBoxViewModel(
             categorySourceId = remoteCategorySourceId,
             categorySourceName = current.allSourceLines
                 .firstOrNull { it.id == remoteCategorySourceId }?.name.orEmpty(),
-            proxyEnabled = settings.platformThirdPartyProxyEnabled,
-            proxyTemplates = settings.platformThirdPartyProxyTemplates,
             remoteScreenLabel = remoteScreenLabel(current.screen),
             favoritesJson = kotlinx.serialization.json.Json.encodeToString(current.followEntries),
             historyJson = kotlinx.serialization.json.Json.encodeToString(current.historyItems),
@@ -1979,16 +1976,6 @@ class TvBoxViewModel(
                     _state.update { it.copy(remoteManageDialogVisible = false) }
                     "已提交搜索：$keyword，结果已显示在电视上。"
                 }
-            }
-            "proxy-toggle" -> {
-                val enabled = request.value.trim() == "on"
-                updatePlatformThirdPartyProxyEnabled(enabled)
-                if (enabled) "已开启第三方代理解析。" else "已关闭第三方代理解析。"
-            }
-            "proxy-templates-save" -> {
-                val content = request.content.trim()
-                updatePlatformThirdPartyProxyTemplates(content)
-                if (content.isBlank()) "已恢复内置默认第三方代理模板。" else "已保存第三方代理模板。"
             }
             "remote-play" -> {
                 val current = _state.value
@@ -3335,18 +3322,6 @@ class TvBoxViewModel(
         commitSettings(settings)
     }
 
-    /** 虎牙/斗鱼第三方代理解析开关：开启后存在候选时优先用第三方地址加载直播。 */
-    fun updatePlatformThirdPartyProxyEnabled(enabled: Boolean) {
-        val settings = _state.value.appSettings.copy(platformThirdPartyProxyEnabled = enabled)
-        commitSettings(settings)
-    }
-
-    /** 第三方代理地址模板（每行一条，{room} 占位房间号、{site} 占位站点）。 */
-    fun updatePlatformThirdPartyProxyTemplates(value: String) {
-        val settings = _state.value.appSettings.copy(platformThirdPartyProxyTemplates = value)
-        commitSettings(settings)
-    }
-
     /** 更新视频源健康管理开关；打开后立即触发一次后台体检，不必等下一个周期。 */
     fun updateSourceHealthCheckEnabled(enabled: Boolean) {
         val settings = _state.value.appSettings.copy(sourceHealthCheckEnabled = enabled)
@@ -3558,7 +3533,7 @@ class TvBoxViewModel(
                 uaForWebView = d.uaForWebView,
                 uaExportRedacted = d.uaExportRedacted,
             )
-            // 直播：EPG / 平台直播清晰度 / FLV 代理 / 第三方代理 / 局域网解析。
+            // 直播：EPG / 平台直播清晰度 / 局域网解析。
             "Live" -> current.copy(
                 epgCacheHours = d.epgCacheHours,
                 epgTimezone = d.epgTimezone,
@@ -3566,8 +3541,6 @@ class TvBoxViewModel(
                 epgOutOfRangePolicy = d.epgOutOfRangePolicy,
                 platformDefaultQuality = d.platformDefaultQuality,
                 flvProxyMode = d.flvProxyMode,
-                platformThirdPartyProxyEnabled = d.platformThirdPartyProxyEnabled,
-                platformThirdPartyProxyTemplates = d.platformThirdPartyProxyTemplates,
                 lanResolverEnabled = d.lanResolverEnabled,
                 lanResolverConfirmed = d.lanResolverConfirmed,
             )
@@ -4556,7 +4529,6 @@ class TvBoxViewModel(
         huyaLastDowngradeAtMs = now
         TLog.w(VM_LIVE_LOG_TAG) { "【解码降档】丢帧率=${"%.0f".format(dropRatio * 100)}% 持续${HUYA_DOWNGRADE_STREAK}个样本，码率上限 $currentCap→$nextCap，触发重解析" }
         com.tvbox.app.data.LiveTuningDebugPrefs.saveHuyaMaxBitRate(appContext, nextCap)
-        com.tvbox.app.data.LiveTuningDebugPrefs.applyToBridge(appContext, com.tvbox.app.data.LiveTuningDebugPrefs.Site.HUYA)
         _state.update {
             it.copy(platformLive = it.platformLive.copy(
                 notice = "解码跟不上，已自动切换到${com.tvbox.app.data.LiveTuningDebugPrefs.huyaBitRateLabel(nextCap)}画质",
@@ -7345,14 +7317,8 @@ class TvBoxViewModel(
             }
             runCatching { platformLiveRepository.resolve(room, forceRefresh) }
                 .onSuccess { resolved ->
-                    // 虎牙/斗鱼：若启用并配置了第三方代理，把第三方候选排在官方解析候选之前，
-                    // 播放时优先用第三方地址加载；多个第三方按配置顺序互为备用，官方候选退为兜底。
-                    val stream = resolved.withThirdPartyProxyPrepended(
-                        site = room.site,
-                        roomId = room.roomId,
-                        enabled = state.appSettings.platformThirdPartyProxyEnabled,
-                        templatesRaw = state.appSettings.platformThirdPartyProxyTemplates,
-                    )
+                    // 纯 Kotlin 官方解析直连；不再插入第三方代理候选。
+                    val stream = resolved
                     _state.update {
                         if (it.platformLive.destination != PlatformLiveDestination.Player ||
                             it.platformLive.selectedSite?.id != siteId ||

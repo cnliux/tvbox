@@ -395,25 +395,44 @@ internal class UnifiedRemoteKeyRouter(
             callbacks.onAction(Action.OpenRoomList)
             return true
         }
-        if (chrome.visible) return false
+        if (chrome.visible) {
+            // 平台直播：底部控制栏（按确认键弹出）可见时，左右键仍切换线路，
+            // 否则「弹了菜单就切不了线路」；功能面板（设置/信息/地址等）打开时
+            // 才把方向键交回焦点链，保证按钮可用。
+            if (chrome.panel == PlayerPanel.None) {
+                when (action) {
+                    RemoteKeyAction.DirectionLeft -> {
+                        callbacks.onAction(Action.PreviousCandidate)
+                        return true
+                    }
+                    RemoteKeyAction.DirectionRight -> {
+                        callbacks.onAction(Action.NextCandidate)
+                        return true
+                    }
+                    else -> Unit
+                }
+            }
+            return false
+        }
+        // 平台直播：左右切线路（同一房间的候选 CDN），上下切房间。
         return when (action) {
             RemoteKeyAction.DirectionLeft -> {
-                callbacks.onAction(Action.PreviousRoom)
-                true
-            }
-
-            RemoteKeyAction.DirectionRight -> {
-                callbacks.onAction(Action.NextRoom)
-                true
-            }
-
-            RemoteKeyAction.DirectionUp -> {
                 callbacks.onAction(Action.PreviousCandidate)
                 true
             }
 
-            RemoteKeyAction.DirectionDown -> {
+            RemoteKeyAction.DirectionRight -> {
                 callbacks.onAction(Action.NextCandidate)
+                true
+            }
+
+            RemoteKeyAction.DirectionUp -> {
+                callbacks.onAction(Action.PreviousRoom)
+                true
+            }
+
+            RemoteKeyAction.DirectionDown -> {
+                callbacks.onAction(Action.NextRoom)
                 true
             }
 
