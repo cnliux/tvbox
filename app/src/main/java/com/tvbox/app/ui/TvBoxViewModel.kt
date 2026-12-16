@@ -4556,14 +4556,22 @@ class TvBoxViewModel(
      * 虎牙 FLV 每 ~125 秒被服务端正常关闭一次，属于常态而非线路故障。若不清零，
      * 连续两次关流就会把健康房间切到别的 CDN，制造"隔几分钟自动换线路"的现象。
      */
+    /** 上次 READY 的时刻：区分「真稳定」与「READY 后秒断」（斗鱼部分 CDN 就是后者）。 */
+    private var platformLiveReadyAtMs: Long = 0L
+
     fun notifyPlatformLivePlaybackReady() {
-        if (platformLiveSameLineRetries != 0) {
-            TLog.d(VM_LIVE_LOG_TAG) { "【平台恢复】画面就绪，清零同线路重连计数（原 $platformLiveSameLineRetries）" }
+        val now = System.currentTimeMillis()
+        // 只有距上次 READY 超过稳定窗口，才认为上一条线路真的稳定：
+        // 否则「READY 后 5 秒又 ENDED」会把重试计数清零，永远卡在同一条坏 CDN 上。
+        val stable = platformLiveReadyAtMs > 0L && now - platformLiveReadyAtMs >= PLATFORM_LIVE_STABLE_RESET_MS
+        platformLiveReadyAtMs = now
+        if (platformLiveSameLineRetries != 0 && stable) {
+            TLog.d(VM_LIVE_LOG_TAG) { "【平台恢复】画面稳定 ${PLATFORM_LIVE_STABLE_RESET_MS / 1000}s，清零同线路重连计数（原 $platformLiveSameLineRetries）" }
             platformLiveSameLineRetries = 0
         }
-        // #60：画面就绪说明手动切换的线路稳定，清除失败回退记录。
-        if (platformLiveManualFallbackIndex != null) {
-            TLog.d(VM_LIVE_LOG_TAG) { "【平台恢复】画面就绪，清除手动切换回退记录" }
+        // #60：稳定播放才清除手动切换回退记录。
+        if (platformLiveManualFallbackIndex != null && stable) {
+            TLog.d(VM_LIVE_LOG_TAG) { "【平台恢复】画面稳定，清除手动切换回退记录" }
             platformLiveManualFallbackIndex = null
         }
     }
@@ -7428,6 +7436,9 @@ private const val PLATFORM_LIVE_RECOVERY_WINDOW_MS = 120_000L
 private const val PLATFORM_LIVE_RECOVERY_MAX_ATTEMPTS = 6
 // 平台直播：同一条候选线路原地重连（重新解析地址）的最大次数，超过后换 CDN。
 private const val PLATFORM_LIVE_SAME_LINE_RETRY_MAX = 2
+
+/** READY 后持续稳定多久才把「同线路重连计数」清零（防止 READY 秒断的死循环）。 */
+private const val PLATFORM_LIVE_STABLE_RESET_MS = 15_000L
 private const val VM_LIVE_LOG_TAG = "TVBoxLiveVM"
 
 /** 详情加载诊断日志：只输出影片 id 与异常类型，不输出任何源地址。 */
