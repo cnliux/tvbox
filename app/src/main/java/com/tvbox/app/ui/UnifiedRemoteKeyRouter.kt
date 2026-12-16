@@ -81,6 +81,8 @@ internal class UnifiedRemoteKeyRouter(
         val isOverlayVisible: () -> Boolean = { false },
         /** 直播/电视页特有：失败卡在场时 OK 不消费，让焦点按钮自己拿到。 */
         val isBlockingCardVisible: () -> Boolean = { false },
+        /** 平台直播特有：左右键是否用于切换线路（节目列表/线路浮层打开时也要生效）。 */
+        val isCandidateKeyAllowed: () -> Boolean = { false },
     )
 
     /** 长按连发状态（点播快进快退用）。 */
@@ -383,6 +385,17 @@ internal class UnifiedRemoteKeyRouter(
         chrome: PlayerChromeState,
     ): Boolean {
         if (!isKeyUp) return false
+        // 平台直播：节目列表/线路浮层打开时，左右键仍切线路（上下键留给浮层选房间/选线路），
+        // 否则「按确认弹出菜单后就不能切线路」。功能面板打开时 isCandidateKeyAllowed=false，
+        // 方向键照旧交给焦点链。
+        if ((action == RemoteKeyAction.DirectionLeft || action == RemoteKeyAction.DirectionRight) &&
+            callbacks.isCandidateKeyAllowed()
+        ) {
+            callbacks.onAction(
+                if (action == RemoteKeyAction.DirectionLeft) Action.PreviousCandidate else Action.NextCandidate,
+            )
+            return true
+        }
         // 已有面板/浮层（节目列表/线路/功能面板）打开时，OK 等键交给浮层焦点链处理。
         if (callbacks.isOverlayVisible()) return false
         // v1.0.64：OK(确认)键始终打开「节目列表」，即使底部控制条（chrome.visible）可见也生效；

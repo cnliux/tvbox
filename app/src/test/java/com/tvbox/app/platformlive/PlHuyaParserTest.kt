@@ -22,7 +22,7 @@ class PlHuyaParserTest {
         <html><script>
         var TT_ROOM_DATA = {"state":"$state","isReplay":$isReplay};
         </script><script>
-        stream: {"data":[{"gameLiveInfo":{"introduction":"测试标题","nick":"主播A","screenshot":"https://x/cover.jpg","gameFullName":"网游","totalCount":123},"gameStreamInfoList":[$streamInfo]}],"vMultiStreamInfo":[$multiStream]
+        stream: {"data":[{"gameLiveInfo":{"introduction":"测试标题","nick":"主播A","screenshot":"https://x/cover.jpg","gameFullName":"网游","totalCount":123},"gameStreamInfoList":[$streamInfo]}],"vMultiStreamInfo":[$multiStream]}
         }
         </script></html>
     """.trimIndent()

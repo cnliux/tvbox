@@ -2,6 +2,9 @@ package com.tvbox.app.platformlive
 
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import com.tvbox.app.util.TLog
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * 虎牙站点适配器——按 pure_live `lib/shared/platforms/huya/huya_site.dart` 迁移：
@@ -17,6 +20,13 @@ internal class PlHuyaSite : PlSite {
     override val id: String = "huya"
     override val name: String = "虎牙直播"
     override val description: String = "虎牙网页端分类/房间与 anti-code 签名"
+
+    /** WUP 长租约缓存：streamName → (token, 获取时刻)。 */
+    private val nativeTokenCache = ConcurrentHashMap<String, Pair<PlHuyaWup.Token, Long>>()
+
+    /** 匿名观看者 uid：pure_live 用 anonymousLogin 拿真实 uid，失败才用 14 位随机兜底。 */
+    @Volatile
+    private var cachedViewerUid: Long = 0L
 
     /** 房间详情短缓存：resolve 连点/切清晰度时复用，forceRefresh 时清空。 */
     private val detailCache = ConcurrentHashMap<String, CachedDetail>()
@@ -84,10 +94,18 @@ internal class PlHuyaSite : PlSite {
         val detail = detailCache[roomId]?.detail ?: loadDetail(roomId)
         if (!detail.live) throw IOException("该房间当前未开播")
         val quality = detail.qualities.firstOrNull() ?: PlQuality(label = "原画", rate = 0)
+        val viewerUid = resolveViewerUid()
         val urls = LinkedHashSet<String>()
         val streams = ArrayList<PlStream>()
-        for (line in detail.lines) {
-            val url = PlHuyaParser.buildPlayUrl(line, quality.rate, nowMillis) ?: continue
+        // FLV 走 WUP 长租约（expire≈300s），实测比 HLS 稳；HLS 的页面 anti-code 约 2 分钟
+        // 就会被 CDN 判失效（Error/Stall）。因此 FLV 优先，HLS 只作兜底。
+        val orderedLines = detail.lines.sortedBy { if (it.protocol == "flv") 0 else 1 }
+        for (line in orderedLines) {
+            // FLV 优先用 WUP 长租约（CDN 对网页 anti-code 的会话约 125 秒就会关闭）；
+            // HLS 没有 WUP 契约，继续用页面 sHlsAntiCode。
+            val nativeAntiCode = nativeTokenFor(line)
+            val effectiveLine = if (nativeAntiCode != null) line.copy(antiCode = nativeAntiCode) else line
+            val url = PlHuyaParser.buildPlayUrl(effectiveLine, quality.rate, nowMillis, viewerUid) ?: continue
             if (!urls.add(url)) continue
             streams += PlStream(cdn = line.cdn.ifBlank { "默认" }, protocol = line.protocol, url = url)
         }
@@ -100,6 +118,49 @@ internal class PlHuyaSite : PlSite {
             headers = emptyMap(),
             streams = streams,
         )
+    }
+
+    /**
+     * 真实匿名 uid：`anonymousLogin` 返回的 uid 参与 wsSecret 计算，固定假 uid 会被
+     * CDN 拒绝（403/秒断）。请求失败时退回 14 位随机兜底，并缓存本次进程结果。
+     */
+    /**
+     * WUP 长租约 anti-code：按 streamName 缓存 5 分钟，失败返回 null 让调用方回退页面 anti-code。
+     */
+    private suspend fun nativeTokenFor(line: PlLine): String? {
+        if (line.protocol != "flv" || line.streamName.isBlank()) return null
+        val now = System.currentTimeMillis()
+        val cached = nativeTokenCache[line.streamName]
+        if (cached != null && now - cached.second < NATIVE_TOKEN_TTL_MS) return cached.first.antiCode
+        val token = runCatching { PlHuyaWup.fetchToken(line.streamName, SDK_UA) }.getOrNull()
+        if (token == null) {
+            TLog.d(LOG_TAG) { "【虎牙WUP】未取到长租约，回退网页 anti-code: ${line.streamName}" }
+            return null
+        }
+        TLog.d(LOG_TAG) { "【虎牙WUP】长租约 ok: stream=${line.streamName}, expire=${token.expireSeconds}s, cdn=${line.cdn}" }
+        nativeTokenCache[line.streamName] = token to now
+        return token.antiCode
+    }
+
+    private suspend fun resolveViewerUid(): Long {
+        cachedViewerUid.takeIf { it > 0 }?.let { return it }
+        val fetched = runCatching {
+            val body = PlHttp.postJson(
+                ANONYMOUS_LOGIN_URL,
+                """{"appId":5002,"byPass":3,"context":"","version":"2.4","data":{}}""",
+                mapOf(
+                    "user-agent" to WEB_UA,
+                    "Accept" to "*/*",
+                    "Origin" to BASE_URL,
+                    "Referer" to "$BASE_URL/",
+                ),
+            )
+            val json = Json.parseToJsonElement(body) as? JsonObject
+            json?.objectOrNull("data")?.text("uid")?.toLongOrNull()
+        }.getOrNull()
+        val resolved = fetched?.takeIf { it > 0 } ?: PlSigning.fallbackViewerUid
+        cachedViewerUid = resolved
+        return resolved
     }
 
     private suspend fun loadDetail(roomId: String): PlRoomDetail {
@@ -115,6 +176,9 @@ internal class PlHuyaSite : PlSite {
         const val BUSS_LIVE_URL = "https://live.cdn.huya.com/liveconfig/game/bussLive"
         const val LIVE_LIST_URL = "https://www.huya.com/cache.php"
         const val DETAIL_CACHE_TTL_MS = 30_000L
+        const val ANONYMOUS_LOGIN_URL = "https://udblgn.huya.com/web/anonymousLogin"
+        const val NATIVE_TOKEN_TTL_MS = 5 * 60 * 1000L
+        const val LOG_TAG = "TVBoxPlatformLive"
         const val WEB_UA =
             "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36 Edg/117.0.0.0"

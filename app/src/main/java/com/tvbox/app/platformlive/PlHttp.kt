@@ -12,8 +12,10 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /**
@@ -63,6 +65,36 @@ internal object PlHttp {
         client.executeCancellable(builder.build()).use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.body.string()
+        }
+    }
+
+    /** JSON POST（虎牙 anonymousLogin 等接口用）。 */
+    suspend fun postJson(
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+    ): String = withContext(Dispatchers.IO) {
+        val requestBody = body.toRequestBody("application/json; charset=utf-8".toMediaType())
+        val builder = Request.Builder().url(url).post(requestBody)
+        headers.forEach { (name, value) -> if (name.isNotBlank() && value.isNotBlank()) builder.header(name, value) }
+        client.executeCancellable(builder.build()).use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            response.body.string()
+        }
+    }
+
+    /** 二进制 POST（虎牙 WUP 用 application/x-wup）。 */
+    suspend fun postBytes(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String> = emptyMap(),
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url).post(body.toRequestBody(contentType.toMediaType()))
+        headers.forEach { (name, value) -> if (name.isNotBlank() && value.isNotBlank()) builder.header(name, value) }
+        client.executeCancellable(builder.build()).use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            response.body.bytes()
         }
     }
 

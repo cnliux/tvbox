@@ -172,6 +172,7 @@ internal object PlSigning {
     private const val HEX = "0123456789abcdef"
     /** pure_live 匿名观看者 uid 兜底（HuyaSite._fallbackViewerUid）；由运行时可覆盖。 */
     @Volatile
-    var fallbackViewerUid: Long = 100_000L
+    var fallbackViewerUid: Long = 1_400_000_000_000L + (java.util.Random().nextInt(1_000_000) * 100_000L) +
+        java.util.Random().nextInt(100_000)
     private val FALLBACK_VIEWER_UID: Long get() = fallbackViewerUid
 }

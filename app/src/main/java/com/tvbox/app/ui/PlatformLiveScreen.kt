@@ -1605,6 +1605,8 @@ private fun PlatformLivePlayerScreen(
                 chrome = chrome,
                 // 功能面板（设置/信息/地址）与页面浮层同属「浮层态」：打开期间路由惰性，按键交给焦点链。
                 isOverlayVisible = { showLineControl || showRoomList || chrome.panel != PlayerPanel.None },
+                // 节目列表/线路浮层打开时左右键仍切线路；只有功能面板打开时才让给焦点。
+                isCandidateKeyAllowed = { showRoomList || showLineControl || chrome.panel == PlayerPanel.None },
             ),
         )
     }
@@ -1682,6 +1684,7 @@ private fun PlatformLivePlayerScreen(
         },
         chrome = chrome,
         isOverlayVisible = { showLineControl || showRoomList || chrome.panel != PlayerPanel.None },
+        isCandidateKeyAllowed = { showRoomList || showLineControl || chrome.panel == PlayerPanel.None },
     )
 
     Box(

@@ -23,7 +23,12 @@ internal object PlHuyaParser {
     fun parseDetail(html: String): PlRoomDetail {
         val roomJson = ROOM_DATA_REGEX.find(html)?.groupValues?.getOrNull(1)?.let(::parseObjectOrNull)
             ?: throw java.io.IOException("虎牙房间信息解析失败")
-        val streamJson = STREAM_REGEX.find(html)?.groupValues?.getOrNull(1)?.let(::parseObjectOrNull)
+        // 正则捕获组会连结尾的换行收尾大括号一起带上；pure_live 用 split('\n')[0]
+        // 只取第一行，这里同样截断后再解析。
+        val streamJson = STREAM_REGEX.find(html)?.groupValues?.getOrNull(1)
+            ?.substringBefore('\n')
+            ?.trim()
+            ?.let(::parseObjectOrNull)
         val streamData = streamJson?.arrayOrNull("data")?.firstOrNull()?.objOrNull()
         val info = streamData?.objectOrNull("gameLiveInfo")
         val state = roomJson.text("state")
@@ -89,12 +94,12 @@ internal object PlHuyaParser {
      * fm 模板存在时按 pure_live 现签；签名失败（租约过期/模板不完整）回退原 antiCode，
      * 与 Dart 的 legacy static token 分支一致。缺 antiCode 的线路返回 null。
      */
-    fun buildPlayUrl(line: PlLine, rate: Int, nowMillis: Long): String? {
+    fun buildPlayUrl(line: PlLine, rate: Int, nowMillis: Long, viewerUid: Long = 0L): String? {
         var antiCode = line.antiCode.trim()
         if (antiCode.isEmpty()) return null
         if (FM_REGEX.containsMatchIn(antiCode)) {
             antiCode = runCatching {
-                PlSigning.buildHuyaAntiCode(line.streamName, 0L, antiCode, nowMillis)
+                PlSigning.buildHuyaAntiCode(line.streamName, viewerUid, antiCode, nowMillis)
             }.getOrDefault(antiCode)
         }
         if (antiCode.isEmpty()) return null
