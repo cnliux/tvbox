@@ -62,6 +62,7 @@ import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.AppUpdate
 import com.tvbox.app.domain.Category
+import com.tvbox.app.domain.CategoryFilterGroup
 import com.tvbox.app.domain.CustomVideoApiLine
 import com.tvbox.app.domain.dryRunLiveSource
 import com.tvbox.app.domain.DoubanHotItem
@@ -270,6 +271,8 @@ data class TvBoxUiState(
     val homeFeedMode: HomeFeedMode = HomeFeedMode.DoubanHot,
     val selectedParentCategoryId: Int? = null,
     val selectedCategoryId: Int? = null,
+    /** 分类筛选选中值（组 key → 提交值）；切分类/切源时清空。 */
+    val categoryFilterSelections: Map<String, String> = emptyMap(),
     val movies: List<Movie> = emptyList(),
     val doubanHotMovies: List<DoubanHotItem> = emptyList(),
     val doubanHotFallbackActive: Boolean = false,
@@ -960,6 +963,7 @@ class TvBoxViewModel(
                 homeFeedMode = HomeFeedMode.Catalog,
                 selectedParentCategoryId = parentCategoryId,
                 selectedCategoryId = categoryId,
+                categoryFilterSelections = emptyMap(),
                 movies = emptyList(),
                 doubanHotFallbackActive = false,
                 homeNotice = null,
@@ -969,6 +973,27 @@ class TvBoxViewModel(
             )
         }
         loadHomePage(reset = true)
+    }
+
+    /** 当前选中分类声明的筛选组（无分类/无筛选时为空，UI 据此决定是否渲染筛选行）。 */
+    fun selectedCategoryFilterGroups(): List<CategoryFilterGroup> {
+        val current = _state.value
+        val categoryId = current.selectedCategoryId ?: return emptyList()
+        return current.categories.firstOrNull { it.id == categoryId }?.filters.orEmpty()
+    }
+
+    /**
+     * 选择一个筛选值（同组再点已选值 = 取消该组）。选中后立即重拉当前分类第 1 页，
+     * extend 随 getMovies 透传给 spider/普通源。
+     */
+    fun selectCategoryFilter(groupKey: String, value: String?) {
+        val current = _state.value
+        if (current.selectedCategoryId == null) return
+        val selections = current.categoryFilterSelections.toMutableMap()
+        if (value.isNullOrBlank()) selections.remove(groupKey) else selections[groupKey] = value
+        if (selections == current.categoryFilterSelections) return
+        _state.update { it.copy(categoryFilterSelections = selections, movies = emptyList(), page = 1, pageCount = 1, total = 0) }
+        launchCatalogHomePage(reset = true)
     }
 
     fun selectApiLine(apiLineId: String) {
@@ -988,6 +1013,7 @@ class TvBoxViewModel(
                 selectedApiLineId = apiLineId,
                 selectedParentCategoryId = null,
                 selectedCategoryId = null,
+                categoryFilterSelections = emptyMap(),
                 categories = emptyList(),
                 movies = emptyList(),
                 doubanHotMovies = emptyList(),
@@ -4975,6 +5001,7 @@ class TvBoxViewModel(
                 selectedApiLineId = apiLineId,
                 selectedParentCategoryId = null,
                 selectedCategoryId = null,
+                categoryFilterSelections = emptyMap(),
                 categories = emptyList(),
                 movies = emptyList(),
                 doubanHotMovies = emptyList(),
@@ -6559,6 +6586,7 @@ class TvBoxViewModel(
                         apiLineId = latest.selectedApiLineId,
                         page = nextPage,
                         typeId = selectedTypeId,
+                        extend = latest.categoryFilterSelections,
                     )
                     parentTypeIds.isNotEmpty() -> repository.getMoviesByTypeIds(
                         apiLineId = latest.selectedApiLineId,

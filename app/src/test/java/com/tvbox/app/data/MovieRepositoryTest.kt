@@ -515,6 +515,7 @@ class MovieRepositoryTest {
                 keyword: String?,
                 hours: Int?,
                 ids: String?,
+                extend: Map<String, String>,
             ): MacCmsResponse = handler(action, page, typeId, keyword, hours, ids)
         }
     }

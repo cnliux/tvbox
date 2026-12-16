@@ -79,10 +79,36 @@ internal class SpiderApi(
         if (parsed.list.isEmpty() && parsed.categories.isEmpty()) {
             TLog.w("SpiderApi") { "spider 返回空数据: ${raw.take(300)}" }
         }
-        return parsed
+        return normalizePics(parsed)
     }
 
-    private fun extMap(): LinkedHashMap<String, String> = LinkedHashMap()
+    /**
+     * spider 源图片规范化（否则海报加载必败）：
+     * - `proxy://...` → 本地代理端点真实地址（Coil 不认 proxy scheme）；
+     * - 站内相对路径（`/upload/x.jpg`）→ 补站点 api 的 scheme://host。
+     */
+    private fun normalizePics(resp: MacCmsResponse): MacCmsResponse {
+        if (resp.list.isEmpty()) return resp
+        val siteRoot = siteRoot()
+        var changed = false
+        val updated = resp.list.map { vod ->
+            val pic = vod.vodPic
+            if (pic.isBlank()) return@map vod
+            val fixed = SpiderProxyServer.resolveIfProxy(pic.trim())
+            val final = if (fixed.startsWith("/") && siteRoot.isNotEmpty()) siteRoot + fixed else fixed
+            if (final == pic) vod else { changed = true; vod.copy(vodPic = final) }
+        }
+        return if (changed) resp.copy(list = updated) else resp
+    }
+
+    /** 站点 api 的 scheme://host 根（图片相对路径的拼接基准）；api 非法时返回空。 */
+    private fun siteRoot(): String = runCatching {
+        val uri = java.net.URI(source.api.trim())
+        if (uri.scheme != null && uri.host != null) "${uri.scheme}://${uri.host}" else ""
+    }.getOrDefault("")
+
+    /** 分类筛选 extend 转 catvod 要求的 LinkedHashMap（保序，站点按声明顺序拼接参数）。 */
+    private fun extMap(extend: Map<String, String>): LinkedHashMap<String, String> = LinkedHashMap(extend)
 
     /** 从 homeContent 原始 JSON 里记住 class[].type_id 的原文，供 categoryContent 还原参数。 */
     private fun rememberTypeIds(raw: String?) {
@@ -107,6 +133,7 @@ internal class SpiderApi(
         keyword: String?,
         hours: Int?,
         ids: String?,
+        extend: Map<String, String>,
     ): MacCmsResponse = withContext(Dispatchers.IO) {
         val spider = spider() ?: return@withContext MacCmsResponse()
         val pg = (page ?: 1).coerceAtLeast(1).toString()
@@ -134,7 +161,7 @@ internal class SpiderApi(
                 }
                 typeId != null && typeId > 0 -> {
                     val typeKey = rawTypeIds[typeId] ?: typeId.toString()
-                    parse(spider.categoryContent(typeKey, pg, true, extMap()))
+                    parse(spider.categoryContent(typeKey, pg, true, extMap(extend)))
                 }
                 else -> {
                     // 首页：homeContent 提供分类 + 影片，homeVideoContent 追加首屏影片。

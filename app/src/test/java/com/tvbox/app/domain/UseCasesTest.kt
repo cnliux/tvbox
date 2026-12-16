@@ -48,6 +48,7 @@ class UseCasesTest {
             page: Int,
             typeId: Int?,
             keyword: String?,
+            extend: Map<String, String>,
         ): PagedMovies = result
 
         override suspend fun getMoviesByTypeIds(

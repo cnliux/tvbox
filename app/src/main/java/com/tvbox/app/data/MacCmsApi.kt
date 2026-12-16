@@ -11,6 +11,10 @@ import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
 
 interface MacCmsApi {
+    /**
+     * @param extend 分类筛选选中值（组 key → 提交值，对齐 TVBox 生态 categoryContent 的 extend）；
+     * 普通 MacCMS 源按生态约定拼成 `f` 查询参数（各值以 `+` 连接）。
+     */
     suspend fun getVod(
         action: String,
         page: Int? = null,
@@ -18,6 +22,7 @@ interface MacCmsApi {
         keyword: String? = null,
         hours: Int? = null,
         ids: String? = null,
+        extend: Map<String, String> = emptyMap(),
     ): MacCmsResponse
 }
 
@@ -58,6 +63,7 @@ object MacCmsNetwork {
                     keyword: String?,
                     hours: Int?,
                     ids: String?,
+                    extend: Map<String, String>,
                 ): MacCmsResponse {
                     val url = endpoint.newBuilder().apply {
                         addQueryParameter("ac", action)
@@ -66,6 +72,10 @@ object MacCmsNetwork {
                         keyword?.takeIf { it.isNotBlank() }?.let { addQueryParameter("wd", it) }
                         hours?.let { addQueryParameter("h", it.toString()) }
                         ids?.takeIf { it.isNotBlank() }?.let { addQueryParameter("ids", it) }
+                        // 生态约定：普通 MacCMS 源筛选值以 `+` 连接进 `f` 参数（如 喜剧+大陆+2024）。
+                        if (extend.isNotEmpty()) {
+                            addQueryParameter("f", extend.values.joinToString("+"))
+                        }
                     }.build()
                     val request = Request.Builder().url(url).get().apply {
                         // 站点级 header（Referer/Cookie/UA 等）优先，部分源缺它会 403/空数据。

@@ -46,7 +46,7 @@ interface MovieRepository {
     fun setSourceCircuitBreakerEnabled(enabled: Boolean) {}
     suspend fun testSpeed(apiLineId: String): Long?
     suspend fun getCategories(apiLineId: String): List<Category>
-    suspend fun getMovies(apiLineId: String, page: Int, typeId: Int? = null, keyword: String? = null): PagedMovies
+    suspend fun getMovies(apiLineId: String, page: Int, typeId: Int? = null, keyword: String? = null, extend: Map<String, String> = emptyMap()): PagedMovies
     suspend fun getMoviesByTypeIds(apiLineId: String, page: Int, typeIds: List<Int>): PagedMovies
     suspend fun getDetail(apiLineId: String, id: Int): Movie?
     suspend fun getResumeDetail(apiLineId: String, id: Int): Movie? = getDetail(apiLineId, id)

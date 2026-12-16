@@ -57,6 +57,22 @@ object JsSpiderRuntime {
     @Volatile
     private var recent: SpiderJs? = null
 
+    /**
+     * 配置声明的 JS 站点（siteKey → source）：站点尚未被进入时 `/proxy?do=js&siteKey=`
+     * 也能惰性创建实例，消除「先进站点才能代理」的时序边界。
+     */
+    private val declared = ConcurrentHashMap<String, SpiderSource>()
+
+    fun registerDeclared(source: SpiderSource) {
+        if (source.siteKey.isNotBlank() && SpiderSource.isJsApi(source.api)) {
+            declared[source.siteKey] = source
+        }
+    }
+
+    fun clearDeclared() {
+        declared.clear()
+    }
+
     fun init(context: Context) {
         appContext = context.applicationContext
     }
@@ -97,7 +113,11 @@ object JsSpiderRuntime {
     fun proxy(params: Map<String, String>): Array<Any?>? {
         val siteKey = params["siteKey"].orEmpty()
         val target = when {
-            siteKey.isNotBlank() -> bySiteKey[siteKey] ?: recent
+            siteKey.isNotBlank() ->
+                bySiteKey[siteKey]
+                    // 声明过但未进入过的站点：惰性创建（脚本下载+初始化较重，仅一次）。
+                    ?: declared[siteKey]?.let { getSpider(it) as? SpiderJs }
+                    ?: recent
             else -> recent ?: bySiteKey.values.firstOrNull()
         }
         return target?.proxy(params)
@@ -117,6 +137,7 @@ object JsSpiderRuntime {
         spiders.values.forEach { it.destroy() }
         spiders.clear()
         bySiteKey.clear()
+        declared.clear()
         recent = null
     }
 
@@ -234,7 +255,10 @@ internal class SpiderJs(
      * - `for (let x of arr)` / `for (const x in obj)` → 下标循环/var。
      */
     private fun transpileRhinoCompat(input: String): String {
-        var text = CONST_LET_REGEX.replace(input, "var")
+        // 先把字符串/模板字面量换成占位符：正则降级只作用于代码文本，
+        // 防止字符串里出现 `const `/`for (`/`{` 时被误改写。
+        val (guarded, literals) = protectStringLiterals(input)
+        var text = CONST_LET_REGEX.replace(guarded, "var")
         text = SHORTHAND_METHOD_REGEX.replace(text) { match ->
             val name = match.groupValues[2]
             if (name in RESERVED_METHOD_NAMES) {
@@ -305,7 +329,47 @@ internal class SpiderJs(
         // for (let x of expr) { -> for (var i=0, a=expr; i<a.length; i++) { var x=a[i];
         text = transformForOf(text) { ++ofCounter }
         text = FOR_IN_HEAD_REGEX.replace(text, "for (var ")
-        return text
+        return restoreStringLiterals(text, literals)
+    }
+
+    /** 把 `'…'` / `"…"` / `` `…` `` 字面量替换为 `\u0001<idx>\u0001` 占位符（含转义符处理）。 */
+    private fun protectStringLiterals(input: String): Pair<String, MutableList<String>> {
+        val literals = ArrayList<String>()
+        val out = StringBuilder(input.length)
+        var i = 0
+        while (i < input.length) {
+            val c = input[i]
+            if (c == '"' || c == '\'' || c == '`') {
+                val start = i
+                i++
+                while (i < input.length) {
+                    val d = input[i]
+                    if (d == '\\') {
+                        i += 2
+                        continue
+                    }
+                    if (d == c) {
+                        i++
+                        break
+                    }
+                    i++
+                }
+                literals.add(input.substring(start, i.coerceAtMost(input.length)))
+                out.append('\u0001').append(literals.size - 1).append('\u0001')
+                continue
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString() to literals
+    }
+
+    /** 还原 [protectStringLiterals] 的占位符；越界占位符原样保留（不应出现）。 */
+    private fun restoreStringLiterals(text: String, literals: List<String>): String {
+        if (literals.isEmpty()) return text
+        return LITERAL_PLACEHOLDER_REGEX.replace(text) { match ->
+            literals.getOrNull(match.groupValues[1].toIntOrNull() ?: -1) ?: match.value
+        }
     }
 
     private fun transformForOf(text: String, nextId: () -> Int): String {
@@ -664,6 +728,8 @@ internal class SpiderJs(
         val EXPORT_LINE_REGEX = Regex("""(?m)^(\s*)export\s+""")
         val AS_KEYWORD_REGEX = Regex("""\s+as\s+""")
         val CONST_LET_REGEX = Regex("""\b(?:const|let)\b""")
+        // 字符串字面量占位符：\u0001<序号>\u0001（脚本正文不会出现 \u0001）。
+        val LITERAL_PLACEHOLDER_REGEX = Regex("\u0001(\\d+)\u0001")
         val SHORTHAND_METHOD_REGEX = Regex("""(?m)^(\s*)([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*\{\s*\n""")
         val RESERVED_METHOD_NAMES = setOf(
             "if", "for", "while", "switch", "catch", "with", "function",
@@ -691,16 +757,98 @@ internal fun parseSpiderSiteHeader(headerJson: String): Map<String, String> {
     }.getOrDefault(emptyMap())
 }
 
-/** Rhino 类访问兜底：阻断脚本直接操作进程/文件系统/网络套接字的 Java 类（网络统一走 req 助手）。 */
+/**
+ * JS 沙箱类访问边界：**白名单**策略。
+ *
+ * 脚本（第三方来源，可能不可信）只能访问下方 [allow] 明确列出的无害基础 Java 类，
+ * 其余一律拒绝——包括网络、文件、进程、反射、类加载、Android 系统组件、加密/安全库等。
+ * 这样脚本无法绕过宿主注入的 req/pdfh 等助手直接访问本机能力或外泄数据。
+ *
+ * 网络/解析等一切外部能力统一经宿主注入的 [JsEnv] 助手提供，脚本自身不需要碰 java.*。
+ * 白名单仅放行纯 JS 生态（MacCMS/drpy2）可能直接引用的字符串/数值/集合/日期/正则类。
+ * 时间戳统一用 JS 内建 `Date.now()`，因此不放行 `java.lang.System`（其 exit/getenv 危险）。
+ */
 private object JsClassShutter : ClassShutter {
-    private val denyPrefixes = listOf(
-        "java.lang.Runtime", "java.lang.ProcessBuilder", "java.io.File",
-        "java.io.FileInputStream", "java.io.FileOutputStream", "java.net.Socket",
-        "java.net.ServerSocket", "dalvik.", "android.app.",
+    override fun visibleToScripts(fullClassName: String): Boolean = jsClassGateVisible(fullClassName)
+}
+
+/**
+ * JS 沙箱类访问门禁：白名单 + 黑名单兜底（顶层函数便于单元测试锁定判定行为）。
+ * 见 [JsClassShutter]。危险面（网络/文件/进程/反射/类加载/系统/Android）即使未来放宽白名单也必拦。
+ */
+internal fun jsClassGateVisible(className: String): Boolean {
+
+    /** 白名单：脚本可直接访问的无害基础 Java 类（精确类或其子包/子类）。 */
+    val allow = listOf(
+        "java.lang.Object",
+        "java.lang.String",
+        "java.lang.CharSequence",
+        "java.lang.Number",
+        "java.lang.Boolean",
+        "java.lang.Byte",
+        "java.lang.Short",
+        "java.lang.Integer",
+        "java.lang.Long",
+        "java.lang.Float",
+        "java.lang.Double",
+        "java.lang.Character",
+        "java.lang.Math",
+        "java.lang.StringBuilder",
+        "java.lang.StringBuffer",
+        "java.util.Date",
+        "java.util.Calendar",
+        "java.util.Collection",
+        "java.util.List",
+        "java.util.ArrayList",
+        "java.util.LinkedList",
+        "java.util.Set",
+        "java.util.HashSet",
+        "java.util.LinkedHashSet",
+        "java.util.Map",
+        "java.util.HashMap",
+        "java.util.LinkedHashMap",
+        "java.util.Iterator",
+        "java.util.regex.Pattern",
+        "java.util.regex.Matcher",
     )
 
-    override fun visibleToScripts(fullClassName: String): Boolean =
-        denyPrefixes.none { fullClassName.startsWith(it) }
+    /** 高风险类前缀：即使未来往 [allow] 放宽也一律阻断（网络/文件/进程/反射/类加载/系统/Android）。 */
+    val deny = listOf(
+        "java.lang.Runtime",
+        "java.lang.Process",
+        "java.lang.ProcessBuilder",
+        "java.lang.System",
+        "java.lang.Class",
+        "java.lang.ClassLoader",
+        "java.lang.reflect.",
+        "java.lang.Thread",
+        "java.lang.ThreadGroup",
+        "java.net.",
+        "java.io.",
+        "java.nio.",
+        "java.util.concurrent.",
+        "java.util.jar.",
+        "java.util.zip.",
+        "java.util.UUID",
+        "javax.",
+        "java.security.",
+        "java.rmi.",
+        "java.sql.",
+        "java.beans.",
+        "dalvik.",
+        "android.",
+        "kotlin.",
+        "sun.",
+        "com.",
+        "org.",
+        "groovy.",
+        "scala.",
+    )
+
+    // 内部类按外层类判断，避免误放行/误拦截内部类。
+    val base = className.substringBefore('$')
+    if (deny.any { base == it || base.startsWith(it) }) return false
+    return allow.any { base == it || base.startsWith("$it.") }
 }
 
 /** req 助手的返回：属性 + json() 方法（Rhino 按 bean 规则直接访问）。 */

@@ -370,11 +370,11 @@ fun PlayerScreen(
     suspend fun resolveVodTarget(index: Int, rawUrl: String): PlaybackTarget? {
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
         if (decoded == null) {
-            return PlaybackTarget(url = com.tvbox.app.spider.SpiderProxyServer.resolveIfProxy(rawUrl), headers = emptyMap())
+            return PlaybackTarget(url = com.tvbox.app.spider.SpiderProxyServer.normalizePlaybackUrl(rawUrl), headers = emptyMap())
         }
         if (!decoded.needsSniff) {
             return PlaybackTarget(
-                url = com.tvbox.app.spider.SpiderProxyServer.resolveIfProxy(decoded.url),
+                url = com.tvbox.app.spider.SpiderProxyServer.normalizePlaybackUrl(decoded.url),
                 headers = decoded.headers,
             )
         }

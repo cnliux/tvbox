@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStream
@@ -40,6 +41,8 @@ internal object SpiderProxyServer {
     private const val CLIENT_READ_TIMEOUT_MS = 15_000
     private const val MAX_HEADER_LINES = 100
     private const val MAX_HEADER_LINE_CHARS = 8_192
+    // m3u8 播放列表上限 2MB：贴片剔除只需文本，超大列表直接回源。
+    private const val MAX_M3U8_BYTES = 2 * 1024 * 1024
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeClients = AtomicInteger(0)
@@ -49,6 +52,14 @@ internal object SpiderProxyServer {
 
     @Volatile
     private var boundPort: Int = -1
+
+    /**
+     * `/m3u8` 端点访问令牌（启动时随机生成）：该端点会代请求任意源站播放列表，
+     * 必须防止本机其他进程把它当开放代理滥用。`/proxy` 不加 token 是为兼容
+     * 生态 jar 内硬编码 `127.0.0.1:9978/proxy` 的 spider（威胁面仅限回环）。
+     */
+    @Volatile
+    private var m3u8Token: String = ""
 
     val currentPort: Int get() = boundPort
 
@@ -70,6 +81,9 @@ internal object SpiderProxyServer {
             }
             serverSocket = socket
             boundPort = candidate
+            if (m3u8Token.isEmpty()) {
+                m3u8Token = java.util.UUID.randomUUID().toString().replace("-", "")
+            }
             runCatching { com.github.catvod.Proxy.set(candidate) }
             scope.launch { acceptLoop(socket) }
             TLog.i(TAG) { "本地 spider 代理已启动：$HOST:$candidate" }
@@ -100,6 +114,20 @@ internal object SpiderProxyServer {
     /** 供 JsEnv.getProxyUrl 等调用：返回不带问号的本地代理地址前缀。 */
     fun jsProxyUrl(): String = baseUrl()
 
+    /**
+     * 播放直链统一规范化：先解 `proxy://`，再把 m3u8 直链套上本地 `/m3u8` 去广告端点。
+     * 端点内检测不到贴片会 302 回源，正常源零影响；服务起不来时原样返回。
+     */
+    fun normalizePlaybackUrl(url: String): String {
+        val resolved = resolveIfProxy(url)
+        if (!resolved.contains("m3u8", ignoreCase = true)) return resolved
+        if (!resolved.startsWith("http://", true) && !resolved.startsWith("https://", true)) return resolved
+        val port = ensureStarted()
+        if (port <= 0) return resolved
+        val encoded = java.net.URLEncoder.encode(resolved, "UTF-8")
+        return "http://$HOST:$port/m3u8?t=$m3u8Token&u=$encoded"
+    }
+
     private suspend fun acceptLoop(socket: ServerSocket) {
         while (!socket.isClosed) {
             val client = runCatching { socket.accept() }.getOrNull() ?: break
@@ -126,6 +154,10 @@ internal object SpiderProxyServer {
         val parts = requestLine.split(" ")
         if (parts.size < 2) return
         val target = parts[1]
+        if (target.startsWith("/m3u8")) {
+            handleM3u8(client, target)
+            return
+        }
         if (!target.startsWith("/proxy")) {
             writeSimple(client, 404, "Not Found", "text/plain; charset=utf-8", "Not Found".toByteArray())
             return
@@ -165,6 +197,78 @@ internal object SpiderProxyServer {
             return
         }
         writeProxyResponse(client, result)
+    }
+
+    /**
+     * `/m3u8?u=<源地址>`：拉取源播放列表 → [M3u8AdFilter] 剔贴片 → 回写重打包结果。
+     * 未检出广告 / 拉取失败一律 302 回源，保证「去广告」永不劣化原始播放链路。
+     */
+    private fun handleM3u8(client: Socket, target: String) {
+        val params = LinkedHashMap<String, String>()
+        parseQuery(if (target.contains('?')) target.substringAfter('?') else "", params)
+        // 令牌校验：/m3u8 会代请求任意 http(s) 源，只有本进程拼出的地址才持有 token。
+        if (m3u8Token.isEmpty() || params["t"] != m3u8Token) {
+            writeSimple(client, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden".toByteArray())
+            return
+        }
+        val source = params["u"].orEmpty()
+        val httpUrl = source.toHttpUrlOrNull()
+        if (httpUrl == null) {
+            writeSimple(client, 400, "Bad Request", "text/plain; charset=utf-8", "Bad m3u8 url".toByteArray())
+            return
+        }
+        val text = runCatching {
+            val request = okhttp3.Request.Builder()
+                .url(httpUrl)
+                .header(
+                    "User-Agent",
+                    com.tvbox.app.data.network.GlobalUserAgent.valueForHost(httpUrl.host)
+                        .ifBlank { com.tvbox.app.domain.UserAgentSetting.Default },
+                )
+                .header("Referer", "${httpUrl.scheme}://${httpUrl.host}/")
+                .build()
+            com.tvbox.app.data.network.HttpClients.default.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null
+                else response.body?.let { body ->
+                    val bytes = readLimited(body.byteStream(), MAX_M3U8_BYTES)
+                    String(bytes, StandardCharsets.UTF_8)
+                }
+            }
+        }.onFailure { TLog.w(TAG) { "m3u8 拉取失败：${it.message}" } }.getOrNull()
+        val filtered = text?.let { M3u8AdFilter.stripAds(it, source) }
+        if (filtered == null) {
+            writeRedirect(client, source)
+            return
+        }
+        TLog.i(TAG) { "m3u8 贴片已剔除 host=${httpUrl.host}" }
+        writeSimple(client, 200, "OK", "application/vnd.apple.mpegurl", filtered.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun readLimited(stream: InputStream, limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (total < limit) {
+            val read = stream.read(buffer, 0, minOf(buffer.size, limit - total))
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            total += read
+        }
+        return out.toByteArray()
+    }
+
+    private fun writeRedirect(client: Socket, location: String) {
+        runCatching {
+            val out = BufferedOutputStream(client.getOutputStream())
+            val head = (
+                "HTTP/1.1 302 Found\r\n" +
+                    "Location: $location\r\n" +
+                    "Content-Length: 0\r\n" +
+                    "Connection: close\r\n\r\n"
+                ).toByteArray(StandardCharsets.UTF_8)
+            out.write(head)
+            out.flush()
+        }.onFailure { TLog.w(TAG) { "m3u8 回源重定向写出失败：${it.message}" } }
     }
 
     @Suppress("UNCHECKED_CAST")

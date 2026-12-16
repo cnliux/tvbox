@@ -103,6 +103,17 @@ object SpiderRuntime {
         if (config.spider.isNotBlank()) registerJar(config.spider)
         config.sites.forEach { site ->
             if (site.jar.isNotBlank()) registerJar(site.jar)
+            // JS 站点预登记：/proxy?do=js&siteKey= 在站点被进入前也能惰性建实例。
+            if (site.type == 4 || SpiderSource.isJsApi(site.api)) {
+                JsSpiderRuntime.registerDeclared(
+                    SpiderSource(
+                        api = site.api,
+                        siteKey = site.key,
+                        ext = site.extAsString(),
+                        jar = site.jar,
+                    ),
+                )
+            }
         }
     }
 

@@ -750,6 +750,7 @@ private fun HomeScreen(
                         onHot = actions::selectDoubanHot,
                         onParent = actions::selectParentCategory,
                         onChild = actions::selectChildCategory,
+                        onFilterSelect = actions::selectCategoryFilter,
                         hotCategoryModifier = Modifier.focusRequester(allCategoryFocusRequester),
                     )
                     Spacer(modifier = Modifier.height(20.dp))
@@ -1423,6 +1424,7 @@ private fun HomeCategoryRows(
     onHot: () -> Unit,
     onParent: (Int) -> Unit,
     onChild: (Int) -> Unit,
+    onFilterSelect: (String, String?) -> Unit,
     hotCategoryModifier: Modifier = Modifier,
 ) {
     val parentCategories = state.categories.filter { it.parentId == 0 }
@@ -1465,6 +1467,44 @@ private fun HomeCategoryRows(
                         selected = state.selectedCategoryId == category.id,
                         onClick = { onChild(category.id) },
                     )
+                }
+            }
+        }
+        // 分类筛选行（MacCMS class[].filters）：选中子分类且该分类声明了筛选才渲染。
+        val filterGroups = state.selectedCategoryId
+            ?.let { id -> state.categories.firstOrNull { it.id == id }?.filters }
+            .orEmpty()
+        if (filterGroups.isNotEmpty()) {
+            filterGroups.forEach { group ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TvColors.TextSecondary,
+                        maxLines = 1,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            CategoryPill(
+                                label = "全部",
+                                selected = state.categoryFilterSelections[group.key] == null,
+                                onClick = { onFilterSelect(group.key, null) },
+                            )
+                        }
+                        items(group.values, key = { "${group.key}:${it.value}" }) { option ->
+                            CategoryPill(
+                                label = option.label,
+                                selected = state.categoryFilterSelections[group.key] == option.value,
+                                onClick = {
+                                    val selected = state.categoryFilterSelections[group.key] == option.value
+                                    onFilterSelect(group.key, if (selected) null else option.value)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

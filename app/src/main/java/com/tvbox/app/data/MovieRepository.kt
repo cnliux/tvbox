@@ -182,9 +182,9 @@ class DefaultMovieRepository(
         categories
     }
 
-    override suspend fun getMovies(apiLineId: String, page: Int, typeId: Int?, keyword: String?): PagedMovies = withContext(Dispatchers.IO) {
+    override suspend fun getMovies(apiLineId: String, page: Int, typeId: Int?, keyword: String?, extend: Map<String, String>): PagedMovies = withContext(Dispatchers.IO) {
         val line = requireLine(apiLineId)
-        loadMovies(line = line, page = page, typeId = typeId, keyword = keyword)
+        loadMovies(line = line, page = page, typeId = typeId, keyword = keyword, extend = extend)
     }
 
     override suspend fun getMoviesByTypeIds(apiLineId: String, page: Int, typeIds: List<Int>): PagedMovies = withContext(Dispatchers.IO) {
@@ -751,9 +751,12 @@ class DefaultMovieRepository(
         typeId: Int? = null,
         keyword: String? = null,
         budgetMs: Long = 0L,
+        extend: Map<String, String> = emptyMap(),
     ): PagedMovies {
         val normalizedKeyword = keyword?.trim().orEmpty()
-        val key = "movies:${line.id}:${page.coerceAtLeast(1)}:${typeId ?: "all"}:$normalizedKeyword"
+        // 筛选选中值参与缓存 key：不同筛选组合互不串页。
+        val extendKey = if (extend.isEmpty()) "" else extend.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value}" }
+        val key = "movies:${line.id}:${page.coerceAtLeast(1)}:${typeId ?: "all"}:$normalizedKeyword:$extendKey"
         moviesCache.get(key, nowMs())?.let { return it }
         val result = withFallback(line, budgetMs = budgetMs) { api ->
             api.getVod(
@@ -761,6 +764,7 @@ class DefaultMovieRepository(
                 page = page.coerceAtLeast(1),
                 typeId = typeId,
                 keyword = normalizedKeyword.takeIf { it.isNotBlank() },
+                extend = extend,
             ).toPagedMovies(line)
         }
         moviesCache.put(key, result, nowMs() + MOVIES_CACHE_TTL_MS)

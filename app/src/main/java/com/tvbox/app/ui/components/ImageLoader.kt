@@ -8,6 +8,9 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.tvbox.app.data.network.HttpClients
+import okhttp3.Interceptor
+import okhttp3.Response
 
 /**
  * 为 TV 设备优化的 Coil ImageLoader，限制内存与磁盘缓存上限，
@@ -37,7 +40,13 @@ private object TvImageLoaderHolder {
     }
 
     private fun buildTvImageLoader(context: Context): ImageLoader {
+        // 爬虫源图片 CDN 普遍校验 UA + 防盗链 Referer：沿用全局 OkHttp 口径并统一注入请求头，
+        // 否则默认 okhttp/x.y UA 会被大量站点图床 403（表现为「源能出数据但海报全灰」）。
+        val client = HttpClients.default.newBuilder()
+            .addInterceptor(ImageHeaderInterceptor)
+            .build()
         return ImageLoader.Builder(context)
+            .callFactory(client)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .memoryCache {
                 // S5-28：内存缓存降到可用内存的 15%（硬上限 64MB），TV 盒子 2~4GB 时
@@ -63,4 +72,30 @@ private object TvImageLoaderHolder {
 /** #118：低内存回调（onTrimMemory）时清空 Coil 图片内存缓存；未初始化时不创建实例。 */
 fun trimTvImageMemoryCache() {
     TvImageLoaderHolder.clearMemoryCache()
+}
+
+/**
+ * 图片请求头拦截器：统一注入 UA 与 Referer。
+ *
+ * - UA 走 [com.tvbox.app.data.network.GlobalUserAgent] 的按域口径（与业务接口一致）；
+ * - Referer 取图片自身站点根路径——爬虫图源防盗链普遍只校验「referer 同源」，
+ *   这是生态客户端（FongMi Glide 配置）的通行做法；
+ * - 调用方已显式设置请求头（如豆瓣特判、spider header 白名单）时不覆盖。
+ */
+private object ImageHeaderInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val url = request.url
+        var builder = request.newBuilder()
+        if (request.header("User-Agent") == null) {
+            // 设置未推入前 GlobalUserAgent 可能为空：空 UA 会被图床直接拒，回退内置默认。
+            val ua = com.tvbox.app.data.network.GlobalUserAgent.valueForHost(url.host)
+                .ifBlank { com.tvbox.app.domain.UserAgentSetting.Default }
+            builder = builder.header("User-Agent", ua)
+        }
+        if (request.header("Referer") == null) {
+            builder = builder.header("Referer", "${url.scheme}://${url.host}/")
+        }
+        return chain.proceed(builder.build())
+    }
 }

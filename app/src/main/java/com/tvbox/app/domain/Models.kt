@@ -7,6 +7,22 @@ data class Category(
     val id: Int,
     val parentId: Int,
     val name: String,
+    /** 分类筛选声明（MacCMS class[].filters）；空表示该分类无筛选能力。 */
+    val filters: List<CategoryFilterGroup> = emptyList(),
+)
+
+/** 一组分类筛选（类型/地区/年份/排序…）：提交时以 key → 选中 value 进 extend。 */
+@Immutable
+data class CategoryFilterGroup(
+    val name: String,
+    val key: String,
+    val values: List<CategoryFilterValue>,
+)
+
+@Immutable
+data class CategoryFilterValue(
+    val label: String,
+    val value: String,
 )
 
 @Immutable

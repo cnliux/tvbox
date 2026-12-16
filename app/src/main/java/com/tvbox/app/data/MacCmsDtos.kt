@@ -74,13 +74,48 @@ data class CategoryDto(
     val typePid: Int = 0,
     @SerialName("type_name")
     val typeName: String = "",
+    // MacCMS/spider 生态的分类筛选声明（class[].filters）：类型/地区/年份/排序等。
+    val filters: List<FilterGroupDto> = emptyList(),
 ) {
     fun toDomainOrNull(): Category? {
         if (typeId <= 0 || typeName.isBlank()) return null
         if (typeId in hiddenCategoryIds) return null
         val name = cleanHtml(typeName)
         if (isBlockedContent(name)) return null
-        return Category(id = typeId, parentId = typePid.coerceAtLeast(0), name = name)
+        return Category(
+            id = typeId,
+            parentId = typePid.coerceAtLeast(0),
+            name = name,
+            filters = filters.mapNotNull { it.toDomainOrNull() },
+        )
+    }
+}
+
+/** class[].filters[] 分组：`{name, key, value[]}`（word/class 类无 key 的输入项跳过）。 */
+@Serializable
+data class FilterGroupDto(
+    val name: String = "",
+    val key: String = "",
+    val value: List<FilterValueDto> = emptyList(),
+) {
+    fun toDomainOrNull(): com.tvbox.app.domain.CategoryFilterGroup? {
+        if (name.isBlank() || key.isBlank() || value.isEmpty()) return null
+        val values = value.mapNotNull { it.toDomainOrNull() }
+        if (values.isEmpty()) return null
+        return com.tvbox.app.domain.CategoryFilterGroup(name = name.trim(), key = key.trim(), values = values)
+    }
+}
+
+/** filters[].value[] 选项：`{n: 显示名, v: 提交值}`（n 兼容数字/字符串）。 */
+@Serializable
+data class FilterValueDto(
+    val n: JsonElement? = null,
+    val v: String = "",
+) {
+    fun toDomainOrNull(): com.tvbox.app.domain.CategoryFilterValue? {
+        if (v.isBlank()) return null
+        val label = n?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { v.trim() }
+        return com.tvbox.app.domain.CategoryFilterValue(label = label, value = v.trim())
     }
 }
 

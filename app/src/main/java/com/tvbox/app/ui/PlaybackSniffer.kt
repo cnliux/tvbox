@@ -37,10 +37,10 @@ internal suspend fun resolvePlaybackTarget(
     if (rawUrl.isBlank()) return null
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded == null) {
-        return PlaybackTarget(url = SpiderProxyServer.resolveIfProxy(rawUrl), headers = emptyMap())
+        return PlaybackTarget(url = SpiderProxyServer.normalizePlaybackUrl(rawUrl), headers = emptyMap())
     }
     if (!decoded.needsSniff) {
-        return PlaybackTarget(url = SpiderProxyServer.resolveIfProxy(decoded.url), headers = decoded.headers)
+        return PlaybackTarget(url = SpiderProxyServer.normalizePlaybackUrl(decoded.url), headers = decoded.headers)
     }
     if (!allowSniff) return null
     // 全局 parses/jx 解析接口优先：JSON 接口直出直链；失败再走 WebView 嗅探兜底。
@@ -53,7 +53,7 @@ internal suspend fun resolvePlaybackTarget(
     )
     if (resolved.direct != null) {
         return PlaybackTarget(
-            url = SpiderProxyServer.resolveIfProxy(resolved.direct.url),
+            url = SpiderProxyServer.normalizePlaybackUrl(resolved.direct.url),
             headers = resolved.direct.headers,
         )
     }
@@ -77,7 +77,7 @@ internal suspend fun resolvePlaybackTarget(
             key.equals("User-Agent", ignoreCase = true)
     }
     return PlaybackTarget(
-        url = SpiderProxyServer.resolveIfProxy(sniffed.url),
+        url = SpiderProxyServer.normalizePlaybackUrl(sniffed.url),
         headers = decoded.headers + sniffHeaders,
     )
 }
