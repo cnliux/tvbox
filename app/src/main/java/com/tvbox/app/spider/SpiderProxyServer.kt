@@ -41,9 +41,7 @@ internal object SpiderProxyServer {
     private const val CLIENT_READ_TIMEOUT_MS = 15_000
     private const val MAX_HEADER_LINES = 100
     private const val MAX_HEADER_LINE_CHARS = 8_192
-    // m3u8 播放列表上限 2MB：贴片剔除只需文本，超大列表直接回源。
-    private const val MAX_M3U8_BYTES = 2 * 1024 * 1024
-    // 去广告端点路径必须带点号扩展名（见 normalizePlaybackUrl 注释）；/m3u8 为旧路径兼容。
+    // 去广告已移除：端点仅保留为 302 回源兜底（旧版本链接 / spider 直接吐出的地址）。
     private const val M3U8_PATH = "/ads.m3u8"
     private const val LEGACY_M3U8_PATH = "/m3u8"
 
@@ -57,7 +55,7 @@ internal object SpiderProxyServer {
     private var boundPort: Int = -1
 
     /**
-     * `/ads.m3u8` 端点访问令牌（启动时随机生成）：该端点会代请求任意源站播放列表，
+     * `/ads.m3u8` 端点访问令牌（启动时随机生成）：该端点会 302 跳转任意源站地址，
      * 必须防止本机其他进程把它当开放代理滥用。`/proxy` 不加 token 是为兼容
      * 生态 jar 内硬编码 `127.0.0.1:9978/proxy` 的 spider（威胁面仅限回环）。
      */
@@ -118,23 +116,11 @@ internal object SpiderProxyServer {
     fun jsProxyUrl(): String = baseUrl()
 
     /**
-     * 播放直链统一规范化：先解 `proxy://`，再把 m3u8 直链套上本地 `/ads.m3u8` 去广告端点。
-     * 端点内检测不到贴片会 302 回源，正常源零影响；服务起不来时原样返回。
+     * 播放直链统一规范化：仅解 `proxy://`，其余原样返回。
+     * 已移除 m3u8 去广告包装：贴片剔除的启发式会误伤个别线路（重写后的播放列表
+     * 播放器解析失败，表现为 E-301「容器/编码不支持」），直链交由播放器按源站原始内容播放。
      */
-    fun normalizePlaybackUrl(url: String): String {
-        val resolved = resolveIfProxy(url)
-        // 已是本代理的 m3u8 端点地址（如 spider 直接吐出）：不再套一层，避免自引用重定向环。
-        if (resolved.startsWith("http://$HOST:", true) && resolved.contains(M3U8_PATH + "?")) return resolved
-        if (!resolved.contains("m3u8", ignoreCase = true)) return resolved
-        if (!resolved.startsWith("http://", true) && !resolved.startsWith("https://", true)) return resolved
-        val port = ensureStarted()
-        if (port <= 0) return resolved
-        val encoded = java.net.URLEncoder.encode(resolved, "UTF-8")
-        // 端点路径必须带「.m3u8」点号扩展名：Media3 Util.inferContentType 按 lastPathSegment
-        // 的最后一个 '.' 之后的扩展名判定 HLS；裸 `/m3u8`（无点）会被判为普通 progressive 流，
-        // 播放器把 m3u8 文本当容器嗅探失败，直接报 E-301（所有 m3u8 内容无法播放）。
-        return "http://$HOST:$port$M3U8_PATH?t=$m3u8Token&u=$encoded"
-    }
+    fun normalizePlaybackUrl(url: String): String = resolveIfProxy(url)
 
     private suspend fun acceptLoop(socket: ServerSocket) {
         while (!socket.isClosed) {
@@ -208,61 +194,23 @@ internal object SpiderProxyServer {
     }
 
     /**
-     * `/ads.m3u8?u=<源地址>`：拉取源播放列表 → [M3u8AdFilter] 剔贴片 → 回写重打包结果。
-     * 未检出广告 / 拉取失败一律 302 回源，保证「去广告」永不劣化原始播放链路。
+     * `/ads.m3u8?u=<源地址>`（含旧路径 `/m3u8`）：去广告已移除，统一 302 回源。
+     * 保留端点是为了兜底旧版本播放链接与个别 spider 直接吐出的该端点地址，不劣化原始链路。
      */
     private fun handleM3u8(client: Socket, target: String) {
         val params = LinkedHashMap<String, String>()
         parseQuery(if (target.contains('?')) target.substringAfter('?') else "", params)
-        // 令牌校验：/m3u8 会代请求任意 http(s) 源，只有本进程拼出的地址才持有 token。
+        // 令牌校验：端点会跳转任意 http(s) 源，只有本进程拼出的地址才持有 token。
         if (m3u8Token.isEmpty() || params["t"] != m3u8Token) {
             writeSimple(client, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden".toByteArray())
             return
         }
         val source = params["u"].orEmpty()
-        val httpUrl = source.toHttpUrlOrNull()
-        if (httpUrl == null) {
+        if (source.toHttpUrlOrNull() == null) {
             writeSimple(client, 400, "Bad Request", "text/plain; charset=utf-8", "Bad m3u8 url".toByteArray())
             return
         }
-        val text = runCatching {
-            val request = okhttp3.Request.Builder()
-                .url(httpUrl)
-                .header(
-                    "User-Agent",
-                    com.tvbox.app.data.network.GlobalUserAgent.valueForHost(httpUrl.host)
-                        .ifBlank { com.tvbox.app.domain.UserAgentSetting.Default },
-                )
-                .header("Referer", "${httpUrl.scheme}://${httpUrl.host}/")
-                .build()
-            com.tvbox.app.data.network.HttpClients.default.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null
-                else response.body?.let { body ->
-                    val bytes = readLimited(body.byteStream(), MAX_M3U8_BYTES)
-                    String(bytes, StandardCharsets.UTF_8)
-                }
-            }
-        }.onFailure { TLog.w(TAG) { "m3u8 拉取失败：${it.message}" } }.getOrNull()
-        val filtered = text?.let { M3u8AdFilter.stripAds(it, source) }
-        if (filtered == null) {
-            writeRedirect(client, source)
-            return
-        }
-        TLog.i(TAG) { "m3u8 贴片已剔除 host=${httpUrl.host}" }
-        writeSimple(client, 200, "OK", "application/vnd.apple.mpegurl", filtered.toByteArray(StandardCharsets.UTF_8))
-    }
-
-    private fun readLimited(stream: InputStream, limit: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(16 * 1024)
-        var total = 0
-        while (total < limit) {
-            val read = stream.read(buffer, 0, minOf(buffer.size, limit - total))
-            if (read < 0) break
-            out.write(buffer, 0, read)
-            total += read
-        }
-        return out.toByteArray()
+        writeRedirect(client, source)
     }
 
     private fun writeRedirect(client: Socket, location: String) {
