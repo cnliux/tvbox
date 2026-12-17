@@ -57,6 +57,8 @@ internal fun PlayerSurface(
     modifier: Modifier = Modifier,
 ) {
     var firstFrameRendered by remember(player) { mutableStateOf(false) }
+    // 是否为纯音频流（音乐类）：视频尺寸 0x0 即无画面。为 true 时背景持续显示封面。
+    var isAudioOnly by remember(player) { mutableStateOf(false) }
     // #149/#364：读取字幕样式状态；变更时 AndroidView 的 update 会重新应用到 SubtitleView。
     val subtitleStyle = SubtitleStyleController.style
     DisposableEffect(player) {
@@ -67,10 +69,13 @@ internal fun PlayerSurface(
 
             // 纯音频流（音乐类）：没有视频轨，onRenderedFirstFrame 永远不会触发，首帧标记
             // 恒为 false，会让上方加载态一直盖住封面。视频尺寸为 0x0 即代表无画面，此时
-            // 直接视为"首帧已出"——保住封面、停掉转圈。
+            // 直接视为"首帧已出"——停掉转圈；同时标记 isAudioOnly，让背景持续显示封面。
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width == 0 && videoSize.height == 0) {
+                    isAudioOnly = true
                     firstFrameRendered = true
+                } else {
+                    isAudioOnly = false
                 }
             }
         }
@@ -111,7 +116,8 @@ internal fun PlayerSurface(
         },
             modifier = Modifier.fillMaxSize(),
         )
-        if (posterUrl != null && !firstFrameRendered) {
+        // 纯音频（音乐）或画面未渲染时，把封面作为背景展示；音乐类无视频轨时永久显示。
+        if (posterUrl != null && (isAudioOnly || !firstFrameRendered)) {
             AsyncImage(
                 model = posterUrl,
                 contentDescription = null,

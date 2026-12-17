@@ -141,6 +141,7 @@ internal object SettingsStorageKeys {
     const val UA_FOR_PLAYBACK = "ua_for_playback"
     const val UA_FOR_WEBVIEW = "ua_for_webview"
     const val UA_EXPORT_REDACTED = "ua_export_redacted"
+    const val MUSIC_POSTER_API = "music_poster_api"
     const val SEEK_COOLING_MS = "seek_cooling_ms"
     const val EPG_CACHE_HOURS = "epg_cache_hours"
     const val EPG_TIMEZONE = "epg_timezone"
@@ -319,6 +320,7 @@ internal fun readLegacySettings(
         uaForEpg = UserAgentSetting.sanitize(string(SettingsStorageKeys.UA_FOR_EPG, "")),
         uaForPlayback = UserAgentSetting.sanitize(string(SettingsStorageKeys.UA_FOR_PLAYBACK, "")),
         uaForWebView = UserAgentSetting.sanitize(string(SettingsStorageKeys.UA_FOR_WEBVIEW, "")),
+        musicPosterApi = string(SettingsStorageKeys.MUSIC_POSTER_API, ""),
         uaExportRedacted = boolean(SettingsStorageKeys.UA_EXPORT_REDACTED, true),
         seekCoolingMs = long(SettingsStorageKeys.SEEK_COOLING_MS, 2_500L),
         epgCacheHours = int(SettingsStorageKeys.EPG_CACHE_HOURS, 12).coerceIn(1, 168),

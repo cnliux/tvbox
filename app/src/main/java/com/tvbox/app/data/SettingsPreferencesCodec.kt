@@ -164,6 +164,7 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putString(SettingsStorageKeys.UA_FOR_EPG, settings.uaForEpg)
     putString(SettingsStorageKeys.UA_FOR_PLAYBACK, settings.uaForPlayback)
     putString(SettingsStorageKeys.UA_FOR_WEBVIEW, settings.uaForWebView)
+    putString(SettingsStorageKeys.MUSIC_POSTER_API, settings.musicPosterApi)
     putBoolean(SettingsStorageKeys.UA_EXPORT_REDACTED, settings.uaExportRedacted)
     putLong(SettingsStorageKeys.SEEK_COOLING_MS, settings.seekCoolingMs)
     putInt(SettingsStorageKeys.EPG_CACHE_HOURS, settings.epgCacheHours)

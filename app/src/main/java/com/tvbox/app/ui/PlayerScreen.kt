@@ -730,6 +730,19 @@ fun PlayerScreen(
                 autoReconnectTried = 0
             }
 
+            // 纯音频流（音乐类）：没有视频轨，onRenderedFirstFrame 永不触发，转圈遮罩会一直
+            // 盖住画面。视频尺寸为 0x0 即代表无画面，此时视为"首帧已出"——停掉转圈。
+            // 与 PlayerSurface 的同类处理保持一致。
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width == 0 && videoSize.height == 0) {
+                    if (!firstFrameRendered) {
+                        firstFrameRendered = true
+                        firstFrameFailure = null
+                        playbackWatchdog.onFirstFrameRendered(System.currentTimeMillis())
+                    }
+                }
+            }
+
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo,
                 newPosition: Player.PositionInfo,
@@ -1410,11 +1423,19 @@ fun PlayerScreen(
             .playerKeyInput(seekKeyMap, chrome)
             .focusable(),
     ) {
+        val effectivePosterUrl = if (state.appSettings.musicPosterApi.isNotBlank()) {
+            // 设置了音乐封面 API：用 URL 模板替换占位符后取封面，作为纯音频/加载时的背景。
+            state.appSettings.musicPosterApi
+                .replace("{name}", movie.name)
+                .replace(" ", "%20")
+        } else {
+            movie.posterUrl
+        }
         PlayerSurface(
             player = player,
             resizeMode = videoScaleMode,
             showBuffering = false,
-            posterUrl = movie.posterUrl,
+            posterUrl = effectivePosterUrl,
             configure = { view ->
                 // 电视模式或关闭播放器手势时不挂触摸监听：误触/触摸板不会意外改亮度、音量或进度。
                 if (!isTelevision && gesturesEnabled) {

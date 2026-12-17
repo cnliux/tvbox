@@ -909,6 +909,15 @@ private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onSave = actions::updateCustomUserAgent,
         )
         SettingsGroupDivider()
+        TvATextEditorRow(
+            title = "音乐封面 API",
+            subtitle = state.appSettings.musicPosterApi.ifBlank {
+                "播放音乐时背景封面 URL 模板；支持 {name} 歌曲名占位；留空用站点封面"
+            },
+            value = state.appSettings.musicPosterApi,
+            onSave = actions::updateMusicPosterApi,
+        )
+        SettingsGroupDivider()
         // 网络参数合并为三值 display-only 行（方案 A：TV 上少 3 次焦点移动；手机端可调）。
         TvAValueRow(
             title = "源探测超时 · 多源并发数 · 失败熔断",

@@ -1044,6 +1044,19 @@ private fun SourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             },
         )
         SettingsGroupDivider()
+        AStackedRow(
+            title = "音乐封面 API",
+            subtitle = state.appSettings.musicPosterApi.ifBlank {
+                "播放音乐时的背景封面 URL 模板；支持 {name} 歌曲名占位；留空用站点封面"
+            },
+            trailing = {
+                TextValueEditor(
+                    value = state.appSettings.musicPosterApi,
+                    onSave = actions::updateMusicPosterApi,
+                )
+            },
+        )
+        SettingsGroupDivider()
         AChoiceChipsRow(
             title = "源探测超时",
             subtitle = if (state.appSettings.perSourceTimeoutMs == PerSourceTimeout.DefaultMs) {

@@ -73,8 +73,7 @@ object SourceConfigCodec {
             when (root) {
                 is JsonArray -> parseSourcesArray(root)
                 is JsonObject -> {
-                    // webtv/motao123 config.json：sites 全为 type:3 的 csp_ spider 站点，
-                    // 且带 spider/parses/doh 等段。优先走专用解析，普通 TVBox 订阅不受影响。
+                    // webtv config.json（含 spider 站点）优先；否则按普通 TVBox / sources 处理。
                     if (isWebTvConfig(root)) parseWebTvConfig(text, root)
                     else parseObject(root)
                 }

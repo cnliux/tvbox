@@ -3387,6 +3387,12 @@ class TvBoxViewModel(
         commitSettings(settings)
     }
 
+    /** 更新音乐封面 API：播放音乐（纯音频）时的背景封面 URL 模板，支持 {name} 等占位符。 */
+    fun updateMusicPosterApi(value: String) {
+        val settings = _state.value.appSettings.copy(musicPosterApi = value.trim())
+        commitSettings(settings)
+    }
+
     /** 更新视频源健康管理开关；打开后立即触发一次后台体检，不必等下一个周期。 */
     fun updateSourceHealthCheckEnabled(enabled: Boolean) {
         val settings = _state.value.appSettings.copy(sourceHealthCheckEnabled = enabled)

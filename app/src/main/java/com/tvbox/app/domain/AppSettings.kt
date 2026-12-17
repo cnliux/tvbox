@@ -172,6 +172,11 @@ data class AppSettings(
     val uaForEpg: String = "",
     val uaForPlayback: String = "",
     val uaForWebView: String = "",
+    /**
+     * 音乐封面 API：播放音乐（纯音频无视频轨）时的背景封面来源，URL 模板。
+     * 支持占位符 {name}（歌曲名）等，播放时替换后加载；为空则回退使用站点返回的封面。
+     */
+    val musicPosterApi: String = "",
     /** 导出设置时 UA 默认脱敏。 */
     val uaExportRedacted: Boolean = true,
     /** 手动拖动后的卡顿统计冷却窗口。 */
