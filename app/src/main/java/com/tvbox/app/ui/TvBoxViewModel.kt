@@ -502,7 +502,7 @@ class TvBoxViewModel(
 
     init {
         // S1-04：无 key 构建直接隐藏 AI 入口，不展示「点了就报错」的死按钮。
-        _state.value = _state.value.copy(aiSearchAvailable = aiSearchRepository.apiKeyConfigured)
+        _state.update { it.copy(aiSearchAvailable = aiSearchRepository.apiKeyConfigured) }
     }
 
     /** 追更/收藏存储懒创建：JVM 单测无 Android Context 时不触发。 */

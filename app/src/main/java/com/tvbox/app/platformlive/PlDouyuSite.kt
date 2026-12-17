@@ -4,6 +4,8 @@ import com.tvbox.app.util.TLog
 import java.io.IOException
 import java.net.URI
 import java.security.SecureRandom
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -27,8 +29,19 @@ internal class PlDouyuSite : PlSite {
     /** 会话级设备号：签名与 Cookie 必须使用同一个 did，否则斗鱼边缘直接 403。 */
     private val deviceId: String = generateDeviceId()
 
+    @Volatile
     private var encKey: EncKey? = null
+
+    @Volatile
     private var encFetchedAtSeconds: Long = 0L
+
+    /**
+     * encKey/encFetchedAtSeconds 的「读缓存→判过期→请求→写缓存」是复合操作，必须整段互斥，
+     * 否则并发会重复请求 getEncryption 且可能读到不完整状态。注意 [PlHttp] 的挂起调用会经
+     * withContext 切换线程，synchronized 监视器会在非持有线程上释放并抛
+     * IllegalMonitorStateException，故用协程 [Mutex] 等价实现互斥。
+     */
+    private val encKeyMutex = Mutex()
 
     private data class EncKey(
         val key: String,
@@ -107,7 +120,7 @@ internal class PlDouyuSite : PlSite {
     override suspend fun resolve(roomId: String, forceRefresh: Boolean): PlResolved {
         val detail = detail(roomId)
         if (!detail.live) throw IOException("该房间当前未开播")
-        if (forceRefresh) encKey = null
+        if (forceRefresh) encKeyMutex.withLock { encKey = null }
         val playData = requestPlayData(roomId, rate = -1, cdn = "")
         // pure_live getPlayQualites：非 scdn 边缘（hw-h5 / hs-h5 等）优先、scdn* 排后，
         // 避免起播首条就撞上 scdn 边缘（实机出现能探测通过但播放立即 Stalled）。
@@ -176,10 +189,10 @@ internal class PlDouyuSite : PlSite {
         return json.objectOrNull("data") ?: throw IOException("斗鱼取流接口缺少 data")
     }
 
-    private suspend fun ensureEncKey(force: Boolean): EncKey {
+    private suspend fun ensureEncKey(force: Boolean): EncKey = encKeyMutex.withLock {
         val nowSeconds = System.currentTimeMillis() / 1000L
         val cached = encKey
-        if (!force && cached != null && nowSeconds - encFetchedAtSeconds < ENC_KEY_TTL_SECONDS) return cached
+        if (!force && cached != null && nowSeconds - encFetchedAtSeconds < ENC_KEY_TTL_SECONDS) return@withLock cached
         val json = PlHttp.getJson("$ENC_URL?did=$deviceId", requestHeaders(""))
         val data = json.objectOrNull("data") ?: throw IOException("斗鱼加密参数获取失败")
         val key = data.text("key")
@@ -198,7 +211,7 @@ internal class PlDouyuSite : PlSite {
         )
         encKey = parsed
         encFetchedAtSeconds = nowSeconds
-        return parsed
+        parsed
     }
 
     /** pure_live `buildSignedData`：rand_str 迭代 MD5 enc_time 次，再混入 key 与 salt。 */

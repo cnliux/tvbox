@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.tvbox.app.domain.EpgProgram
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.ui.theme.TvColors
+import com.tvbox.app.util.formatClock
 import androidx.compose.ui.input.key.Key as ComposeKey
 
 /**
@@ -496,7 +497,7 @@ private fun LiveEpgSidePanel(
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = if (current != null) "正在播出 ${formatGuideTime(current.startMs)} - ${formatGuideTime(current.stopMs)}" else "正在播出",
+                            text = if (current != null) "正在播出 ${formatClock(current.startMs)} - ${formatClock(current.stopMs)}" else "正在播出",
                             color = LiveTvAccent,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
@@ -543,7 +544,7 @@ private fun LiveEpgSidePanel(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = formatGuideTime(p.startMs),
+                                text = formatClock(p.startMs),
                                 color = Color.White.copy(alpha = 0.6f),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
@@ -564,8 +565,6 @@ private fun LiveEpgSidePanel(
         }
     }
 }
-
-private fun formatGuideTime(ms: Long): String = com.tvbox.app.util.formatClock(ms)
 
 /**
  * 浮层频道行（44dp）：操作焦点行左侧 3dp 红竖条 + 红 0.12 底 + 亮边；

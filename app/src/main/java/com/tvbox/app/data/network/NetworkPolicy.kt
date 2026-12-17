@@ -8,6 +8,14 @@ import okhttp3.EventListener
 import okhttp3.OkHttpClient
 
 /**
+ * T1-01：连接池默认值唯一口径（5 空余 / keepAlive 300 秒）。
+ * 主链路 [HttpClients] 与本策略类共用同一对常量，避免两套数值各自漂移；
+ * 超时档位仍是两套体系：主链路走 Timeouts/applyBudget，独立 client 走本策略数值。
+ */
+internal const val DEFAULT_MAX_IDLE_CONNECTIONS = 5
+internal const val DEFAULT_KEEP_ALIVE_SECONDS = 300L
+
+/**
  * 网络出口统一口径（对应《聚合视频TVBox全项目优化方案》P36）：
  * 集中收敛 connect/read/write/call 超时、连接池空闲连接数与 keepAlive、
  * 响应体大小上限以及 DNS 缓存 TTL。各仓库通过 [applyPolicy] 套用，
@@ -21,8 +29,8 @@ data class NetworkPolicy(
     val readTimeoutMs: Long = 15_000,
     val writeTimeoutMs: Long = 15_000,
     val callTimeoutMs: Long = 30_000,
-    val maxIdleConnections: Int = 5,
-    val keepAliveSeconds: Long = 300,
+    val maxIdleConnections: Int = DEFAULT_MAX_IDLE_CONNECTIONS,
+    val keepAliveSeconds: Long = DEFAULT_KEEP_ALIVE_SECONDS,
     /** 响应体大小上限，默认 20 MiB；超过应由调用方按流式/分片策略处理。 */
     val maxBodyBytes: Long = 20L * 1024 * 1024,
     /** DNS 解析结果缓存 TTL，供 Dns 实现参考。 */
@@ -82,6 +90,10 @@ object NetworkPolicies {
 /**
  * 将 [NetworkPolicy] 统一套用到 OkHttpClient.Builder：覆盖连接/读/写/整次调用
  * 超时，并替换为按 policy 构建的 [ConnectionPool]，保证全项目连接复用口径一致。
+ *
+ * 分工：主链路一律经 [HttpClients] + [Timeouts]（applyBudget）出口，不走本函数；
+ * 本函数仅供不经 [HttpClients] 派生的独立 client（如 ParallelDns 的 DoH client 这类
+ * 自建 OkHttpClient.Builder 的场景）套用统一连接池/超时口径。
  */
 fun OkHttpClient.Builder.applyPolicy(policy: NetworkPolicy): OkHttpClient.Builder =
     connectTimeout(policy.connectTimeoutMs, TimeUnit.MILLISECONDS)

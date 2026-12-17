@@ -3,6 +3,8 @@ package com.tvbox.app.platformlive
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import com.tvbox.app.util.TLog
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -24,12 +26,18 @@ internal class PlHuyaSite : PlSite {
     /** WUP 长租约缓存：streamName → (token, 获取时刻)。 */
     private val nativeTokenCache = ConcurrentHashMap<String, Pair<PlHuyaWup.Token, Long>>()
 
-    /** 匿名观看者 uid：pure_live 用 anonymousLogin 拿真实 uid，失败才用 14 位随机兜底。 */
+    /** per-key 互斥：nativeTokenCache 的「检查缓存→请求→写缓存」复合段按 streamName 串行，防击穿。 */
+    private val nativeTokenLocks = ConcurrentHashMap<String, Mutex>()
+
+    /** [resolveViewerUid] 结果的进程级缓存；0 表示尚未解析。 */
     @Volatile
     private var cachedViewerUid: Long = 0L
 
-    /** 房间详情短缓存：resolve 连点/切清晰度时复用，forceRefresh 时清空。 */
+    /** 房间详情短缓存：resolve 连点/切清晰度时复用，forceRefresh 时强制刷新。 */
     private val detailCache = ConcurrentHashMap<String, CachedDetail>()
+
+    /** per-key 互斥：detailCache 的复合段按 roomId 串行，防并发同房间重复拉详情。 */
+    private val detailLocks = ConcurrentHashMap<String, Mutex>()
 
     private data class CachedDetail(val detail: PlRoomDetail, val fetchedAtMs: Long)
 
@@ -87,11 +95,18 @@ internal class PlHuyaSite : PlSite {
 
     override suspend fun resolve(roomId: String, forceRefresh: Boolean): PlResolved {
         val nowMillis = System.currentTimeMillis()
-        val cached = detailCache[roomId]
-        if (forceRefresh || cached == null || nowMillis - cached.fetchedAtMs > DETAIL_CACHE_TTL_MS) {
-            detailCache[roomId] = CachedDetail(loadDetail(roomId), nowMillis)
+        // per-key 锁内完成「检查缓存→拉取→写缓存」，避免并发同房间重复请求详情（缓存击穿）。
+        // 锁内只调 loadDetail，不会再进入本 key 的锁，无嵌套风险。
+        val detail = detailLocks.computeIfAbsent(roomId) { Mutex() }.withLock {
+            val cached = detailCache[roomId]
+            if (forceRefresh || cached == null || nowMillis - cached.fetchedAtMs > DETAIL_CACHE_TTL_MS) {
+                val fresh = CachedDetail(loadDetail(roomId), nowMillis)
+                detailCache[roomId] = fresh
+                fresh.detail
+            } else {
+                cached.detail
+            }
         }
-        val detail = detailCache[roomId]?.detail ?: loadDetail(roomId)
         if (!detail.live) throw IOException("该房间当前未开播")
         val quality = detail.qualities.firstOrNull() ?: PlQuality(label = "原画", rate = 0)
         val viewerUid = resolveViewerUid()
@@ -121,27 +136,31 @@ internal class PlHuyaSite : PlSite {
     }
 
     /**
-     * 真实匿名 uid：`anonymousLogin` 返回的 uid 参与 wsSecret 计算，固定假 uid 会被
-     * CDN 拒绝（403/秒断）。请求失败时退回 14 位随机兜底，并缓存本次进程结果。
-     */
-    /**
      * WUP 长租约 anti-code：按 streamName 缓存 5 分钟，失败返回 null 让调用方回退页面 anti-code。
      */
     private suspend fun nativeTokenFor(line: PlLine): String? {
         if (line.protocol != "flv" || line.streamName.isBlank()) return null
-        val now = System.currentTimeMillis()
-        val cached = nativeTokenCache[line.streamName]
-        if (cached != null && now - cached.second < NATIVE_TOKEN_TTL_MS) return cached.first.antiCode
-        val token = runCatching { PlHuyaWup.fetchToken(line.streamName, SDK_UA) }.getOrNull()
-        if (token == null) {
-            TLog.d(LOG_TAG) { "【虎牙WUP】未取到长租约，回退网页 anti-code: ${line.streamName}" }
-            return null
+        // per-key 锁内完成「检查缓存→请求→写缓存」，避免并发同流名重复打 WUP（缓存击穿）。
+        // 锁内只调 PlHuyaWup.fetchToken，不会再进入本 key 的锁，无嵌套风险。
+        return nativeTokenLocks.computeIfAbsent(line.streamName) { Mutex() }.withLock {
+            val now = System.currentTimeMillis()
+            val cached = nativeTokenCache[line.streamName]
+            if (cached != null && now - cached.second < NATIVE_TOKEN_TTL_MS) return@withLock cached.first.antiCode
+            val token = runCatching { PlHuyaWup.fetchToken(line.streamName, SDK_UA) }.getOrNull()
+            if (token == null) {
+                TLog.d(LOG_TAG) { "【虎牙WUP】未取到长租约，回退网页 anti-code: ${line.streamName}" }
+                return@withLock null
+            }
+            TLog.d(LOG_TAG) { "【虎牙WUP】长租约 ok: stream=${line.streamName}, expire=${token.expireSeconds}s, cdn=${line.cdn}" }
+            nativeTokenCache[line.streamName] = token to now
+            token.antiCode
         }
-        TLog.d(LOG_TAG) { "【虎牙WUP】长租约 ok: stream=${line.streamName}, expire=${token.expireSeconds}s, cdn=${line.cdn}" }
-        nativeTokenCache[line.streamName] = token to now
-        return token.antiCode
     }
 
+    /**
+     * 真实匿名 uid：`anonymousLogin` 返回的 uid 参与 wsSecret 计算，固定假 uid 会被
+     * CDN 拒绝（403/秒断）。请求失败时退回 14 位随机兜底，并缓存本次进程结果。
+     */
     private suspend fun resolveViewerUid(): Long {
         cachedViewerUid.takeIf { it > 0 }?.let { return it }
         val fetched = runCatching {

@@ -107,6 +107,7 @@ import com.tvbox.app.domain.resolveVideoScaleMode
 import com.tvbox.app.domain.liveVideoScaleKey
 import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.probeLiveLineMimeType
+import com.tvbox.app.util.formatClock
 import com.tvbox.app.util.logSafeUrl
 import kotlinx.coroutines.delay
 
@@ -1512,7 +1513,7 @@ private fun MobileLivePlayerScreen(
                     // 整行合并成一条播报：时间 + 节目名 + 时长，当前节目补「正在播放」，
                     // 避免读屏把三个文本节点逐条朗读、也避免听不出哪一条是当前节目。
                     val epgLabel = buildString {
-                        append(formatMobileLiveClock(program.startMs)).append(' ')
+                        append(formatClock(program.startMs)).append(' ')
                         append(program.title)
                         if (minutes > 0) append("，").append(minutes).append("分钟")
                         if (isCurrent) append("，正在播放")
@@ -1536,7 +1537,7 @@ private fun MobileLivePlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = formatMobileLiveClock(program.startMs),
+                                text = formatClock(program.startMs),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (isCurrent) LiveAccent else Color.White.copy(alpha = 0.7f),
@@ -1830,8 +1831,6 @@ private fun MobileLivePlayerSurface(
         controls()
     }
 }
-
-private fun formatMobileLiveClock(ms: Long): String = com.tvbox.app.util.formatClock(ms)
 
 /** 手机端调试浮层：竖屏播放区高度有限，正文限高且可滚动，不遮挡整块画面。 */
 @Composable

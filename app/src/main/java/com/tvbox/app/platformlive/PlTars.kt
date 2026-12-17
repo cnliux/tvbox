@@ -1,6 +1,7 @@
 package com.tvbox.app.platformlive
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 /**
  * 精简 TARS 编解码（只覆盖虎牙 WUP `getCdnTokenInfoEx` 需要的类型）。
@@ -252,9 +253,7 @@ internal object PlTars {
                 else -> throw IllegalArgumentException("tag $tag 不是字符串（type=$type）")
             }
             if (size <= 0) return ""
-            val bytes = data.copyOfRange(pos, pos + size)
-            pos += size
-            return bytes.toString(Charsets.UTF_8)
+            return takeBytes(size).toString(Charsets.UTF_8)
         }
 
         fun readBytes(tag: Int): ByteArray? {
@@ -264,9 +263,7 @@ internal object PlTars {
             if (type != TYPE_SIMPLE_LIST) throw IllegalArgumentException("tag $tag 不是字节数组（type=$type）")
             readHead() // element type = BYTE
             val size = readIntValue()
-            val bytes = data.copyOfRange(pos, pos + size)
-            pos += size
-            return bytes
+            return takeBytes(size)
         }
 
         /** 读 map<string, byte[]>（TUP3 的 sBuffer：key "tRsp" → TARS 字节）。 */
@@ -283,17 +280,27 @@ internal object PlTars {
                     throw IllegalArgumentException("map key 不是字符串（type=$keyType）")
                 }
                 val keyLen = if (keyType == TYPE_STRING1) readByte() else readSigned(4).toInt()
-                val key = data.copyOfRange(pos, pos + keyLen).toString(Charsets.UTF_8)
-                pos += keyLen
+                val key = takeBytes(keyLen).toString(Charsets.UTF_8)
                 val valueType = readHead()
                 if (valueType != TYPE_SIMPLE_LIST) throw IllegalArgumentException("map value 不是字节数组")
                 readHead()
                 val valueLen = readIntValue()
-                val value = data.copyOfRange(pos, pos + valueLen)
-                pos += valueLen
+                val value = takeBytes(valueLen)
                 result[key] = value
             }
             return result
+        }
+
+        /**
+         * 读取 [size] 字节并前移游标：畸形响应（长度为负或越过数据末尾）统一抛
+         * [IOException]，避免 copyOfRange 抛 ArrayIndexOutOfBoundsException 外泄语义。
+         */
+        private fun takeBytes(size: Int): ByteArray {
+            // 用减法比较避免 pos + size 整型溢出；pos 越界（skip 可能推过末尾）时右侧为负同样抛错。
+            if (size < 0 || size > data.size - pos) throw IOException("TARS 响应越界")
+            val bytes = data.copyOfRange(pos, pos + size)
+            pos += size
+            return bytes
         }
 
         private fun skip(count: Int) {

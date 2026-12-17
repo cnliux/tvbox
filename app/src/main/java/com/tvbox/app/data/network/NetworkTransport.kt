@@ -43,6 +43,10 @@ object GlobalUserAgent {
 /**
  * 全局 OkHttpClient 出口：统一连接/读/写/整次调用超时口径，避免各仓库各写一套。
  * 需要特殊口径时用 [default.newBuilder] 派生，不要直接 new Builder。
+ *
+ * 分工：本对象 + [Timeouts]（applyBudget）是主链路的唯一网络出口；
+ * [NetworkPolicy.applyPolicy] 只服务不经本对象构建的独立 client（如 ParallelDns.dohClient），
+ * 两者仅共用连接池默认常量（[DEFAULT_MAX_IDLE_CONNECTIONS] / [DEFAULT_KEEP_ALIVE_SECONDS]），超时数值体系各自独立。
  */
 object HttpClients {
     /**
@@ -81,7 +85,8 @@ object HttpClients {
             // 与接线前行为一致；用户开启 DoH/竞速后由 ParallelDns 接管。
             .dns(ParallelDns(NetworkPolicies.default))
             // T1-01：显式限定连接池（5 空余 / 5 分钟），避免多 client 各自建池把弱盒 FD/内存吃满。
-            .connectionPool(okhttp3.ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_SECONDS, TimeUnit.SECONDS))
+            // 常量与 NetworkPolicy 共用同一来源（见 NetworkPolicy.kt），防止两套口径漂移。
+            .connectionPool(okhttp3.ConnectionPool(DEFAULT_MAX_IDLE_CONNECTIONS, DEFAULT_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS))
             .applyBudget(Timeouts.forScenario(Timeouts.Scenario.DETAIL))
             .build()
     }
@@ -140,9 +145,6 @@ object HttpClients {
             .readTimeout(budget.readMs, TimeUnit.MILLISECONDS)
             .writeTimeout(budget.readMs, TimeUnit.MILLISECONDS)
             .callTimeout(budget.totalMs, TimeUnit.MILLISECONDS)
-
-    private const val MAX_IDLE_CONNECTIONS = 5
-    private const val KEEP_ALIVE_SECONDS = 300L
 }
 
 /** 网络错误分类；均继承 [IOException]，兼容既有的 catch/runCatching 逻辑。 */
@@ -211,6 +213,10 @@ suspend fun OkHttpClient.executeCancellable(
             val retryable = error.statusCode == 429 || error.statusCode in 500..599
             if (!retryable || attempt >= retryPolicy.maxRetries) throw error
         } catch (error: IOException) {
+            // T1-02：策略拒绝（如内置域名明文 HTTP）重试不会改变结论——立即抛出，
+            // 既不白烧 retryPolicy 次数，也不占用 RetryArbiter 全局预算。
+            // executeOnce 已把原始异常包进 NetworkException.Io 的 cause 链，这里沿链识别。
+            if (error.hasPolicyRejection()) throw error.toNetworkException(request.url.toString())
             if (attempt >= retryPolicy.maxRetries) throw error.toNetworkException(request.url.toString())
         }
         // 单次重试次数上限由 retryPolicy 控制；跨调用、跨模块的全局预算由 arbiter 控制。
@@ -277,6 +283,16 @@ private fun IOException.toNetworkException(url: String): NetworkException = when
         NetworkException.Io(message ?: "网络请求失败：$url", this)
     }
     else -> NetworkException.Io(message ?: "网络请求失败：$url", this)
+}
+
+/** 异常自身或 cause 链上是否带 [PolicyRejectException]（策略拒绝一律不可重试）。 */
+private fun Throwable.hasPolicyRejection(): Boolean {
+    var current: Throwable? = this
+    while (current != null) {
+        if (current is PolicyRejectException) return true
+        current = current.cause
+    }
+    return false
 }
 
 private fun isCertificateError(error: Throwable): Boolean {

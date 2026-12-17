@@ -62,6 +62,13 @@ object CleartextPolicy {
 data class CleartextStats(val cleartext: Int, val tls: Int, val blocked: Int)
 
 /**
+ * T1-02：策略拒绝异常——「内置域名禁止明文 HTTP」这类确定性拒绝，重试不可能改变结论。
+ * [executeCancellable] 沿 cause 链识别本类型后立即抛出，不再白白重试、不消耗 [RetryArbiter] 预算。
+ * 继承 [IOException] 保持 OkHttp 与既有 catch 语义不变；对外仍以 NetworkException.Io 呈现同一文案。
+ */
+internal class PolicyRejectException(message: String) : IOException(message)
+
+/**
  * 网络出口守卫：拒绝内置域名的明文请求，并对明/密请求计数。
  * 挂在 [HttpClients.default] / [HttpClients.probe] 上，所有仓库共用。
  */
@@ -77,7 +84,9 @@ class CleartextGuard : Interceptor {
             request.url.scheme.equals("http", ignoreCase = true) -> {
                 if (CleartextPolicy.isBuiltinHost(host)) {
                     blockedCount.incrementAndGet()
-                    throw IOException("内置域名禁止明文 HTTP：$host（T1-02）")
+                    // 抛策略拒绝而非普通 IOException：executeCancellable 据此跳过重试，
+                    // 避免对必然失败的请求白烧 2 次重试与全局预算。
+                    throw PolicyRejectException("内置域名禁止明文 HTTP：$host（T1-02）")
                 }
                 cleartextCount.incrementAndGet()
             }

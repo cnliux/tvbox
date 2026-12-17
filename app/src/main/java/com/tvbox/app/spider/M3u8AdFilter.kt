@@ -98,7 +98,7 @@ internal object M3u8AdFilter {
                 }
                 else -> {
                     pendingExtinf = null
-                    out.appendLine(line)
+                    out.appendLine(absolutizeTagUri(line, baseUrl))
                 }
             }
         }
@@ -108,4 +108,30 @@ internal object M3u8AdFilter {
     /** 分片相对地址按播放列表 URL 解析为绝对地址。 */
     private fun absoluteUri(uri: String, baseUrl: String): String =
         runCatching { URI(baseUrl).resolve(uri).toString() }.getOrDefault(uri)
+
+    /**
+     * `#EXT-X-KEY` / `#EXT-X-MAP` / `#EXT-X-MEDIA` 标签里的 `URI="..."` 转绝对地址：
+     * 重写后的列表由本地代理回包，播放器按代理地址解析相对引用会 404（密钥/初始化段取不到）。
+     */
+    private fun absolutizeTagUri(line: String, baseUrl: String): String {
+        val trimmed = line.trim()
+        if (!trimmed.startsWith("#EXT-X-KEY") &&
+            !trimmed.startsWith("#EXT-X-MAP") &&
+            !trimmed.startsWith("#EXT-X-MEDIA")
+        ) {
+            return line
+        }
+        val attrStart = trimmed.indexOf("URI=\"")
+        if (attrStart < 0) return line
+        val valueStart = attrStart + 5
+        val valueEnd = trimmed.indexOf('"', valueStart)
+        if (valueEnd < 0) return line
+        val value = trimmed.substring(valueStart, valueEnd)
+        if (value.startsWith("http://", true) || value.startsWith("https://", true) ||
+            value.startsWith("data:", true)
+        ) {
+            return trimmed
+        }
+        return trimmed.substring(0, valueStart) + absoluteUri(value, baseUrl) + trimmed.substring(valueEnd)
+    }
 }

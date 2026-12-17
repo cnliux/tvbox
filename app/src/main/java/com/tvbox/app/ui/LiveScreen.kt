@@ -83,6 +83,9 @@ import com.tvbox.app.util.logSafeText
 import com.tvbox.app.util.logSafeUrl
 import kotlinx.coroutines.delay
 
+/** 首帧看门狗轮询节拍：每秒检查一次是否超时未出帧。 */
+private const val LIVE_FIRST_FRAME_WATCHDOG_INTERVAL_MS = 1_000L
+
 /**
  * 电视直播页（电视专用）：DIYP 形态——沉浸式全屏播放，无常驻顶栏/底栏。
  *
@@ -583,7 +586,7 @@ private fun LivePlayerScreen(
     LaunchedEffect(player, currentLine.url, liveLifecycleOwner) {
         liveLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                delay(1_000L)
+                delay(LIVE_FIRST_FRAME_WATCHDOG_INTERVAL_MS)
                 val failure = playbackWatchdog.checkFirstFrame(
                     nowMs = System.currentTimeMillis(),
                     playWhenReady = player.playWhenReady && !session.interrupted,

@@ -43,6 +43,9 @@ internal object SpiderProxyServer {
     private const val MAX_HEADER_LINE_CHARS = 8_192
     // m3u8 播放列表上限 2MB：贴片剔除只需文本，超大列表直接回源。
     private const val MAX_M3U8_BYTES = 2 * 1024 * 1024
+    // 去广告端点路径必须带点号扩展名（见 normalizePlaybackUrl 注释）；/m3u8 为旧路径兼容。
+    private const val M3U8_PATH = "/ads.m3u8"
+    private const val LEGACY_M3U8_PATH = "/m3u8"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeClients = AtomicInteger(0)
@@ -54,7 +57,7 @@ internal object SpiderProxyServer {
     private var boundPort: Int = -1
 
     /**
-     * `/m3u8` 端点访问令牌（启动时随机生成）：该端点会代请求任意源站播放列表，
+     * `/ads.m3u8` 端点访问令牌（启动时随机生成）：该端点会代请求任意源站播放列表，
      * 必须防止本机其他进程把它当开放代理滥用。`/proxy` 不加 token 是为兼容
      * 生态 jar 内硬编码 `127.0.0.1:9978/proxy` 的 spider（威胁面仅限回环）。
      */
@@ -115,17 +118,22 @@ internal object SpiderProxyServer {
     fun jsProxyUrl(): String = baseUrl()
 
     /**
-     * 播放直链统一规范化：先解 `proxy://`，再把 m3u8 直链套上本地 `/m3u8` 去广告端点。
+     * 播放直链统一规范化：先解 `proxy://`，再把 m3u8 直链套上本地 `/ads.m3u8` 去广告端点。
      * 端点内检测不到贴片会 302 回源，正常源零影响；服务起不来时原样返回。
      */
     fun normalizePlaybackUrl(url: String): String {
         val resolved = resolveIfProxy(url)
+        // 已是本代理的 m3u8 端点地址（如 spider 直接吐出）：不再套一层，避免自引用重定向环。
+        if (resolved.startsWith("http://$HOST:", true) && resolved.contains(M3U8_PATH + "?")) return resolved
         if (!resolved.contains("m3u8", ignoreCase = true)) return resolved
         if (!resolved.startsWith("http://", true) && !resolved.startsWith("https://", true)) return resolved
         val port = ensureStarted()
         if (port <= 0) return resolved
         val encoded = java.net.URLEncoder.encode(resolved, "UTF-8")
-        return "http://$HOST:$port/m3u8?t=$m3u8Token&u=$encoded"
+        // 端点路径必须带「.m3u8」点号扩展名：Media3 Util.inferContentType 按 lastPathSegment
+        // 的最后一个 '.' 之后的扩展名判定 HLS；裸 `/m3u8`（无点）会被判为普通 progressive 流，
+        // 播放器把 m3u8 文本当容器嗅探失败，直接报 E-301（所有 m3u8 内容无法播放）。
+        return "http://$HOST:$port$M3U8_PATH?t=$m3u8Token&u=$encoded"
     }
 
     private suspend fun acceptLoop(socket: ServerSocket) {
@@ -154,7 +162,7 @@ internal object SpiderProxyServer {
         val parts = requestLine.split(" ")
         if (parts.size < 2) return
         val target = parts[1]
-        if (target.startsWith("/m3u8")) {
+        if (target.startsWith(M3U8_PATH) || target.startsWith(LEGACY_M3U8_PATH)) {
             handleM3u8(client, target)
             return
         }
@@ -200,7 +208,7 @@ internal object SpiderProxyServer {
     }
 
     /**
-     * `/m3u8?u=<源地址>`：拉取源播放列表 → [M3u8AdFilter] 剔贴片 → 回写重打包结果。
+     * `/ads.m3u8?u=<源地址>`：拉取源播放列表 → [M3u8AdFilter] 剔贴片 → 回写重打包结果。
      * 未检出广告 / 拉取失败一律 302 回源，保证「去广告」永不劣化原始播放链路。
      */
     private fun handleM3u8(client: Socket, target: String) {

@@ -253,6 +253,9 @@ object SpiderRuntime {
         val ext = source.ext.trim()
         if (!ext.startsWith("http://") && !ext.startsWith("https://")) return
         try {
+            // 调用方含非协程入口（apiFor → MacCmsNetwork.api 是同步工厂，作为
+            // DefaultMovieRepository 的 apiFactory 函数类型注入），无法安全转 suspend；
+            // 阻塞点已隔离在 IO 调度器。
             val jars = runBlocking(Dispatchers.IO) {
                 val request = okhttp3.Request.Builder().url(ext).get().build()
                 val raw = HttpClients.content.newCall(request).execute().use { response ->

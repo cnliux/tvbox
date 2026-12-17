@@ -82,6 +82,9 @@ internal object PlHuyaWup {
     }
 
     private fun parseResponse(body: ByteArray): Token? {
+        // 这里只校验「4 字节长度头 + 至少 4 字节包体」的最小长度；后续 readBytes/readString/
+        // readInt 的字段级越界防御统一依赖 [PlTars.Reader] 内部边界校验（畸形响应抛 IOException，
+        // 由调用方 runCatching 兜底），无需在此重复校验。
         if (body.size < 8) return null
         val packet = PlTars.Reader(body, 4)
         val sBuffer = packet.readBytes(7) ?: return null

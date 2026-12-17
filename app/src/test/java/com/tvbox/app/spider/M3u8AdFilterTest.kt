@@ -53,6 +53,49 @@ class M3u8AdFilterTest {
     }
 
     @Test
+    fun `剔除贴片时保留标签的相对 URI 也转绝对`() {
+        // 重写后的列表由本地代理回包：EXT-X-KEY / EXT-X-MAP 的相对 URI 若不转绝对，
+        // 播放器会按代理地址解析导致 404（密钥取不到 → 全片无法解密）。
+        val text = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-TARGETDURATION:20")
+            appendLine("#EXT-X-KEY:METHOD=AES-128,URI=\"key.php?i=1\"")
+            appendLine("#EXT-X-MAP:URI=\"init.mp4\"")
+            appendLine("#EXTINF:3.0,")
+            appendLine("ad1.ts")
+            appendLine("#EXTINF:3.0,")
+            appendLine("ad2.ts")
+            appendLine("#EXT-X-DISCONTINUITY")
+            appendLine("#EXTINF:20.0,")
+            appendLine("main1.ts")
+            appendLine("#EXT-X-ENDLIST")
+        }
+        val result = M3u8AdFilter.stripAds(text, base)
+        org.junit.Assert.assertNotNull(result)
+        assertTrue(result!!.contains("#EXT-X-KEY:METHOD=AES-128,URI=\"https://cdn.example.com/play/key.php?i=1\""))
+        assertTrue(result.contains("#EXT-X-MAP:URI=\"https://cdn.example.com/play/init.mp4\""))
+    }
+
+    @Test
+    fun `已是绝对或 data 的标签 URI 不改写`() {
+        val text = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k.example.com/key\"")
+            appendLine("#EXTINF:3.0,")
+            appendLine("ad1.ts")
+            appendLine("#EXTINF:3.0,")
+            appendLine("ad2.ts")
+            appendLine("#EXT-X-DISCONTINUITY")
+            appendLine("#EXTINF:20.0,")
+            appendLine("main1.ts")
+            appendLine("#EXT-X-ENDLIST")
+        }
+        val result = M3u8AdFilter.stripAds(text, base)
+        org.junit.Assert.assertNotNull(result)
+        assertTrue(result!!.contains("URI=\"https://k.example.com/key\""))
+    }
+
+    @Test
     fun `DISCONTINUITY 存在但块不短碎时不剔除`() {
         // 两块都是正常时长（平均 >6s），没有可判定的贴片。
         val text = buildString {

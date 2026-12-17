@@ -47,6 +47,7 @@ class RetryArbiter(
         val key = normalizeHost(host)
         if (key.isEmpty()) return false
         val now = nowMs()
+        pruneStaleLocked(now)
         val attempt = budget.getOrPut(key) { Attempt(now) }
         if (now - attempt.windowStart > windowMs || now < attempt.windowStart) {
             attempt.windowStart = now
@@ -57,6 +58,21 @@ class RetryArbiter(
         if (used >= limit) return false
         attempt.used[kind] = used + 1
         return true
+    }
+
+    /**
+     * 清理窗口已滚过的过期条目（判定口径与 [permit] 的窗口重置一致：超窗或时钟回拨）。
+     * 这类条目下次访问本就会被重置，提前删除可防止长期切换大量不同 host 时预算表无界增长。
+     * 仅在 [permit] 的 @Synchronized 路径内调用，无需额外加锁。
+     */
+    private fun pruneStaleLocked(now: Long) {
+        val iterator = budget.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now - entry.value.windowStart > windowMs || now < entry.value.windowStart) {
+                iterator.remove()
+            }
+        }
     }
 
     /** 指数退避 + 0..399ms 全抖动；n 被夹在 0..4，避免溢出。 */
