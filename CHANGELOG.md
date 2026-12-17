@@ -1,3 +1,17 @@
+## v1.0.115
+
+### 你会感觉到
+
+- 升级弹窗现在会展示真实更新要点，不再是一片空白。
+- 更新下载走 GitHub 官方源单线路，断点续传保留，下载过程更稳。
+
+### 功能与修复
+
+- OTA 清单修复：release.yml 的「你会感觉到」提取正则此前失配，导致 update.json 的 changelog/release_highlights 恒为空；现修复提取并让两字段同源填充，弹窗优先展示 releaseHighlights、为空时回退 changelog。
+- OTA 下载链路收敛：取消 GitHub 多 CDN 镜像测速（探活/速度排序/健康度持久化/手动线路选择），清单与 APK 统一走官方源；保留断点续传 + ETag 门禁 + 进度闸门 + 停滞检测 + HTTPS 门禁。
+- 清单移除 apkMirrors 字段（老客户端 ignoreUnknownKeys 自动容忍）；网络白名单同步移除 gh-proxy 系 5 个代理域（保留 jsDelivr），NSC 与 BuiltinEndpoints.kt 由 tools/gen_nsc.py 重新生成。
+- 存储空间不足归因文案补充 INSUFFICIENT_STORAGE 匹配，下载/安装失败提示更具体。
+
 ## v1.0.114
 
 ### 你会感觉到
