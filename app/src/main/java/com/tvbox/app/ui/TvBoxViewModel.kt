@@ -53,6 +53,7 @@ import com.tvbox.app.domain.phaseDurations
 import com.tvbox.app.domain.HomeFeedPageState
 import com.tvbox.app.domain.canLoadMoreHomeFeed
 import com.tvbox.app.domain.resolveResumePosition
+import com.tvbox.app.domain.resumePositionForEpisode
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.effectiveMode
 import com.tvbox.app.domain.withContentSubtitleTrack
@@ -340,6 +341,8 @@ data class TvBoxUiState(
     val playerStartPositionMs: Long = 0L,
     val playerSpeed: Float = 1f,
     val playerPlayWhenReady: Boolean = true,
+    /** 手机端详情页顶部是否内嵌竖屏播放器：为真时详情页以 16:9 内嵌展示当前播放。 */
+    val inlinePlayerActive: Boolean = false,
     val live: LiveUiState = LiveUiState(),
     val platformLive: PlatformLiveUiState = PlatformLiveUiState(),
     val update: UpdateUiState = UpdateUiState(),
@@ -2891,6 +2894,46 @@ class TvBoxViewModel(
                 playerEpisodeIndex = selectedEpisodeIndex,
                 playerStartPositionMs = startPositionMs.coerceAtLeast(0L),
                 playerPlayWhenReady = true,
+                inlinePlayerActive = false,
+            )
+        }
+    }
+
+    /**
+     * 详情页顶部内嵌竖屏播放：与 [openPlayer] 同样设置播放线路/集数/起点，
+     * 但不切到全屏 Player 屏，而是留在详情页内嵌展示（detailMovie 不变）。
+     */
+    fun openPlayerEmbedded(sourceIndex: Int, episodeIndex: Int, startPositionMs: Long = 0L) {
+        _state.update { state ->
+            val movie = state.detailMovie
+            val maxSourceIndex = (movie?.playSources?.lastIndex ?: 0).coerceAtLeast(0)
+            val requestedSourceIndex = sourceIndex.coerceIn(0, maxSourceIndex)
+            val requestedSource = movie?.playSources?.getOrNull(requestedSourceIndex)
+            val requestedEpisodeIndex = episodeIndex.coerceIn(
+                0,
+                (requestedSource?.episodes?.lastIndex ?: 0).coerceAtLeast(0),
+            )
+            val selectedSourceIndex = movie?.let {
+                resolveBestPlaybackSourceIndex(
+                    state = state,
+                    movie = it,
+                    requestedSourceIndex = requestedSourceIndex,
+                    episodeIndex = requestedEpisodeIndex,
+                )
+            } ?: requestedSourceIndex
+            val selectedSource = movie?.playSources?.getOrNull(selectedSourceIndex)
+            val selectedEpisodeIndex = requestedEpisodeIndex.coerceIn(
+                0,
+                (selectedSource?.episodes?.lastIndex ?: 0).coerceAtLeast(0),
+            )
+            state.copy(
+                selectedSourceIndex = selectedSourceIndex,
+                selectedEpisodeIndex = selectedEpisodeIndex,
+                playerSourceIndex = selectedSourceIndex,
+                playerEpisodeIndex = selectedEpisodeIndex,
+                playerStartPositionMs = startPositionMs.coerceAtLeast(0L),
+                playerPlayWhenReady = true,
+                inlinePlayerActive = true,
             )
         }
     }
@@ -4908,6 +4951,17 @@ class TvBoxViewModel(
                         screen = TvScreen.Detail,
                         selectedSourceIndex = it.playerSourceIndex,
                         selectedEpisodeIndex = it.playerEpisodeIndex,
+                        // 退出全屏回到详情页时保留内嵌播放：详情页顶部继续以竖屏内嵌方式播放。
+                        inlinePlayerActive = true,
+                        // 内嵌播放器重新挂载时按历史记录续播，避免回详情后从头开始。
+                        playerStartPositionMs = it.detailMovie?.let { movie ->
+                            resumePositionForEpisode(
+                                movie = movie,
+                                historyItems = it.historyItems,
+                                sourceIndex = it.playerSourceIndex,
+                                episodeIndex = it.playerEpisodeIndex,
+                            )
+                        } ?: 0L,
                     )
                 }
                 true
