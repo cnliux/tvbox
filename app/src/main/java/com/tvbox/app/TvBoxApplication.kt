@@ -72,7 +72,7 @@ class TvBoxApplication : Application() {
      * 依次触发三个仓库的读盘预热：
      * - prefsRegistry：[PrefsRegistry.warmUp] 打开「app_settings_migration」（getSettings 每次都读的迁移标记）；
      * - doubanHot：[SharedDoubanHotCache.warmUp] 置入进程级已预热 prefs 实例；
-     * - updateRepo：[DefaultAppUpdateRepository.warmUp] 置入后台更新 / OTA CDN 两个 prefs 实例。
+     * - updateRepo：[DefaultAppUpdateRepository.warmUp] 置入后台更新（background_update）prefs 实例。
      *
      * 各目标独立 try/catch：预热是纯优化，任一失败回落 lazy 消费者的按需读盘路径，绝不向启动主流程传播异常。
      */

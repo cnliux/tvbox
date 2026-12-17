@@ -23,6 +23,8 @@ object CleartextPolicy {
     /**
      * 应用主动请求的内置域名（后缀匹配，含子域）。这些域名不允许明文，
      * 与 `res/xml/network_security_config.xml` 的 domain-config 保持同一份真源口径。
+     * jsDelivr 是用户自导入源常见的高敏宿主（保留）；多 CDN 镜像（gh-proxy 系）
+     * 已随 OTA 单线路官方源改造取消，不再出现在白名单。
      */
     val BUILTIN_HOST_SUFFIXES: List<String> = listOf(
         "douban.com",
@@ -32,9 +34,6 @@ object CleartextPolicy {
         "github.com",
         "githubusercontent.com",
         "jsdelivr.net",
-        "gh-proxy.com",
-        "gh-proxy.org",
-        "ghproxy.net",
     )
 
     /** host 是否属于内置域名（大小写不敏感，尾部点忽略）。 */

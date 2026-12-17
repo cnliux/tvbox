@@ -36,7 +36,6 @@ import com.tvbox.app.data.RemoteManageSnapshot
 import com.tvbox.app.data.RemoteManageVideoSource
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.HistoryPolicy
-import com.tvbox.app.domain.CdnStatusRow
 import com.tvbox.app.domain.LiveInfoBannerDuration
 import com.tvbox.app.domain.DirectTuneTimeout
 import com.tvbox.app.domain.PerSourceTimeout
@@ -559,10 +558,6 @@ class TvBoxViewModel(
     fun rememberPlatformLiveMemory(roomId: String, site: String = "", categoryId: String = "") {
         runCatching { platformLiveMemory.save(site, categoryId, roomId) }
     }
-
-    /** OTA 线路状态行（第 281–290 轮）：只含线路名与计数，不含完整 URL。 */
-    fun cdnStatusRows(nowMs: Long = System.currentTimeMillis()): List<CdnStatusRow> =
-        appUpdateRepository.cdnStatusRows(nowMs)
 
     private var startupTimeline = StartupTimeline()
 

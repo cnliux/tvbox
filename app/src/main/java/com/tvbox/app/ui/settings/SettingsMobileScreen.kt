@@ -1487,8 +1487,6 @@ private fun AboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
     SettingsGroupGap()
-    OtaCdnStatusSection(actions = actions)
-    SettingsGroupGap()
     StartupTimelineSection(actions = actions)
 
     if (showOssNotices) {
@@ -1506,30 +1504,7 @@ private fun AboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
 }
 
-// 第 314–315 轮 · OTA 下载线路状态与启动耗时接入「关于」分组
-@Composable
-private fun OtaCdnStatusSection(actions: TvBoxViewModel) {
-    // cdnStatusRows 内部读 SharedPreferences：必须离开组合线程，且不能用 remember 永久缓存健康度。
-    var rows by remember { mutableStateOf(emptyList<com.tvbox.app.domain.CdnStatusRow>()) }
-    LaunchedEffect(actions) {
-        rows = withContext(Dispatchers.IO) { actions.cdnStatusRows() }
-    }
-    ASection("下载线路状态") {
-        if (rows.isEmpty()) {
-            ARow("暂无数据", "检查更新后生成")
-        } else {
-            rows.forEachIndexed { index, row ->
-                if (index > 0) SettingsGroupDivider()
-                ARow(title = row.label, subtitle = row.status) {
-                    if (row.selected) {
-                        Text("当前", color = TvColors.Accent, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
-    }
-}
-
+// 第 314–315 轮 · 启动耗时接入「关于」分组
 @Composable
 private fun StartupTimelineSection(actions: TvBoxViewModel) {
     val total = actions.startupTotalDurationMs

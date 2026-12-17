@@ -1,13 +1,12 @@
 package com.tvbox.app.domain
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 设置摘要 / 频道列表运行层 / OTA CDN 状态行三组纯函数的回归。 */
+/** 设置摘要 / 频道列表运行层纯函数的回归。 */
 class RuntimeStateTest {
 
     // ------------------------------------------------------------ 设置页
@@ -90,54 +89,5 @@ class RuntimeStateTest {
                 "",
             ).contains("已折叠"),
         )
-    }
-
-    // ------------------------------------------------------------ OTA CDN
-
-    private val candidates = listOf(
-        OtaCdnCandidate("origin", "官方源", "https://github.com/a/b.apk"),
-        OtaCdnCandidate("mirror", "镜像", "https://mirror.test/b.apk"),
-    )
-
-    @Test
-    fun manualPreferenceMovesChosenLineToFrontAndMarksIt() {
-        val rows = buildCdnStatusRows(
-            candidates,
-            health = emptyMap(),
-            preference = CdnPreference(CdnSelectionMode.Manual, "mirror"),
-            nowMs = 1_000L,
-        )
-        assertEquals("mirror", rows.first().id)
-        assertTrue(rows.first().selected)
-        assertFalse(rows[1].selected)
-        assertEquals("未使用", rows[0].status)
-    }
-
-    @Test
-    fun autoPreferenceKeepsDeclaredOrderAndNoSelection() {
-        val rows = buildCdnStatusRows(candidates, emptyMap(), nowMs = 0L)
-        assertEquals(listOf("origin", "mirror"), rows.map { it.id })
-        assertTrue(rows.none { it.selected })
-    }
-
-    @Test
-    fun statusRowShowsFailureCountWithoutUrl() {
-        val rows = buildCdnStatusRows(
-            candidates,
-            mapOf("origin" to OtaCdnHealth(consecutiveFailures = 2)),
-            nowMs = 0L,
-        )
-        assertEquals("连续失败 2 次", rows.first().status)
-        assertTrue(rows.none { it.status.contains("https://") })
-    }
-
-    @Test
-    fun probeSummaryAndCoverageDoNotLeakUrls() {
-        assertEquals("尚未探活", summarizeCdnProbeResults(emptyMap()))
-        assertEquals("探活完成：2/3 条线路可用", summarizeCdnProbeResults(mapOf("a" to true, "b" to false, "c" to true)))
-        val plan = buildCdnProbePlan(candidates, budgetMs = 3_000L)
-        assertEquals(2, plan.size)
-        assertEquals(50, cdnProbeCoverage(listOf("a" to 1L, "b" to 1L), mapOf("a" to true)))
-        assertEquals(100, cdnProbeCoverage(plan, mapOf("origin" to true, "mirror" to false)))
     }
 }

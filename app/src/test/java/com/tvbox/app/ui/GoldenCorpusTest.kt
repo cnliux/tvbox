@@ -40,9 +40,6 @@ class GoldenCorpusTest {
         assertEquals(64, manifest.apkSha256.length)
         assertTrue(manifest.apkSize > 0L)
         assertTrue(manifest.changelog.isNotEmpty())
-        // apkMirrors 中混入的 http 明文地址必须被过滤，只留两条 HTTPS 镜像。
-        assertEquals(2, manifest.apkMirrors.size)
-        assertTrue(manifest.apkMirrors.all { it.startsWith("https://") })
         // minVersionCode/channel 是清单 DTO 的校验字段，不进入领域模型 AppUpdate；
         // 其结构完整性由 tools/check_schema.sh 的 update_manifest_v1.json 门禁覆盖。
         // 领域层只保留会展示给用户的 releaseHighlights。

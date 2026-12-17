@@ -12,9 +12,6 @@ import com.tvbox.app.data.network.executeCancellable
 import com.tvbox.app.data.network.parseNetworkPayload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,30 +19,10 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.AppUpdate
-import com.tvbox.app.domain.CdnStatusRow
 import com.tvbox.app.domain.UaScope
-import com.tvbox.app.domain.OtaCdnAttempt
-import com.tvbox.app.domain.buildCdnStatusRows
-import com.tvbox.app.domain.OtaCdnCandidate
-import com.tvbox.app.domain.OtaCdnFailureKind
-import com.tvbox.app.domain.OtaCdnHealth
-import com.tvbox.app.domain.OtaCdnProbe
 import com.tvbox.app.domain.OtaDownloadProgressGate
-import com.tvbox.app.domain.afterFailure
-import com.tvbox.app.domain.afterSuccess
-import com.tvbox.app.domain.applyCdnPreference
-import com.tvbox.app.domain.buildCdnProbePlan
-import com.tvbox.app.domain.decodeCdnPreference
-import com.tvbox.app.domain.buildOtaApkCandidates
-import com.tvbox.app.domain.buildOtaManifestCandidates
-import com.tvbox.app.domain.classifyOtaDownloadFailure
-import com.tvbox.app.domain.decodeOtaCdnHealth
-import com.tvbox.app.domain.encodeOtaCdnHealth
 import com.tvbox.app.domain.isOtaDownloadStalled
-import com.tvbox.app.domain.otaCdnRetryDelayMs
 import com.tvbox.app.domain.otaFailureReason
-import com.tvbox.app.domain.rankOtaCdnCandidates
-import com.tvbox.app.domain.summarizeOtaCdnFailures
 import com.tvbox.app.util.logSafeText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -88,9 +65,6 @@ interface AppUpdateRepository {
 
     /** 强提醒只读开关：返回值仅供 UI 决定是否采用强提醒样式，不参与任何校验。 */
     suspend fun updateStrongReminderOnly(): Boolean = true
-
-    /** 设置页 OTA 线路状态行；默认实现返回空，不影响未接入 OTA 的占位仓库。 */
-    fun cdnStatusRows(nowMs: Long = System.currentTimeMillis()): List<CdnStatusRow> = emptyList()
 }
 
 class DefaultAppUpdateRepository(
@@ -105,11 +79,6 @@ class DefaultAppUpdateRepository(
         prewarmedDownloadPrefs
             ?: appContext.getSharedPreferences("background_update", Context.MODE_PRIVATE)
     }
-    // OTA 多 CDN 健康度：只记录线路标识与计数/耗时，不存 URL、不写日志。
-    private val cdnPrefs by lazy {
-        prewarmedCdnPrefs
-            ?: appContext.getSharedPreferences("ota_cdn_health", Context.MODE_PRIVATE)
-    }
     private val downloadMutex = Mutex()
     private val downloadManager = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
     private val json = Json {
@@ -122,33 +91,20 @@ class DefaultAppUpdateRepository(
         .followRedirects(false)
         .addInterceptor(OtaCleartextRedirectGuard)
         .build()
-    // 探活专用客户端：短超时，避免对更新检查/下载路径造成长时间阻塞。
-    private val probeClient = HttpClients.default.newBuilder()
-        .followRedirects(false)
-        .addInterceptor(OtaCleartextRedirectGuard)
-        .connectTimeout(CDN_PROBE_CONNECT_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-        .readTimeout(CDN_PROBE_READ_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-        // callTimeout 兜底：整体 withTimeout(4s) 超时后，阻塞中的 execute() 由 OkHttp 自身
-        // 终止，避免子协程继续占用连接/线程到各自 budget 结束。
-        .callTimeout(CDN_PROBE_OVERALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-        .build()
 
     /**
-     * S5-30：预热持有者。Application.onCreate 于 IO 协程调用 [warmUp]，把两个启动路径
+     * S5-30：预热持有者。Application.onCreate 于 IO 协程调用 [warmUp]，把启动路径
      * `by lazy` 会读盘的 SharedPreferences 提前打开并放入进程级框架缓存；
-     * 各实例的 [downloadPrefs]/[cdnPrefs] lazy 初始化时优先直接拿到已预热实例。
+     * 各实例的 [downloadPrefs] lazy 初始化时优先直接拿到已预热实例。
      */
     companion object {
         @Volatile
         private var prewarmedDownloadPrefs: android.content.SharedPreferences? = null
-        @Volatile
-        private var prewarmedCdnPrefs: android.content.SharedPreferences? = null
 
         /** 预热入口——应在后台线程（Application.onCreate 的 IO 协程）调用，幂等可重入。 */
         fun warmUp(context: Context) {
             val appCtx = context.applicationContext
             prewarmedDownloadPrefs = appCtx.getSharedPreferences("background_update", Context.MODE_PRIVATE)
-            prewarmedCdnPrefs = appCtx.getSharedPreferences("ota_cdn_health", Context.MODE_PRIVATE)
         }
     }
 
@@ -157,77 +113,59 @@ class DefaultAppUpdateRepository(
         updateChannel: com.tvbox.app.domain.UpdateChannel,
     ): AppUpdate? = withContext(Dispatchers.IO) {
         val manifestPath = updateChannel.manifestPath ?: return@withContext null
-        val candidates = orderedCandidates(buildOtaManifestCandidates(path = manifestPath))
-        var lastError: Throwable? = null
-        // 问题 40：清单多 CDN 串行逐个试，单源 10s 超时，全挂时最坏 70s+ 才给出结果。
-        // 给整批加总预算：预算耗尽后剩余候选快速跳过（fail fast），
-        // 单源超时动态收缩为 min(单源超时, 剩余预算)，保证整个检查在有限时间内收尾。
-        val budgetExhaustedAtMs = System.currentTimeMillis() + MANIFEST_CHECK_TOTAL_BUDGET_MS
-        for ((index, candidate) in candidates.withIndex()) {
-            val remainingMs = budgetExhaustedAtMs - System.currentTimeMillis()
-            if (remainingMs <= 0L) {
-                lastError = IOException(
-                    "清单检查总预算 ${MANIFEST_CHECK_TOTAL_BUDGET_MS}ms 耗尽，跳过剩余 ${candidates.size - index} 个候选",
-                )
-                break
+        // 更新通道固定走 GitHub 官方源（仓库自带清单路径），不再做多 CDN 镜像与测速：
+        // 镜像可靠性无保证且残缺坏包会污染续传，单线路链路确定、易排查。
+        val manifestUrl = "https://$OTA_RAW_HOST/$OTA_GITHUB_OWNER/$OTA_GITHUB_REPO/$manifestPath"
+        requireSecureOtaUrl(manifestUrl, "更新清单源")
+        val request = Request.Builder()
+            .url(manifestUrl)
+            .header("Cache-Control", "no-cache")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        val raw = try {
+            withTimeout(MANIFEST_CHECK_TIMEOUT_MS) {
+                client.executeCancellable(request, NetworkRetryPolicy.IdempotentGet)
+                    .use { response -> response.body.string() }
             }
-            val startedAtMs = System.currentTimeMillis()
-            try {
-                // 明文清单地址一律拒绝；异常走统一失败处理（记录并尝试下一条线路）。
-                requireSecureOtaUrl(candidate.url, "更新清单源")
-                val request = Request.Builder()
-                    .url(candidate.url)
-                    .header("Cache-Control", "no-cache")
-                    .header("User-Agent", USER_AGENT)
-                    .build()
-                val raw = try {
-                    // 单源整体超时：慢 CDN 快速失败切下一个，避免启动检查被单个挂起连接长时间拖住。
-                    withTimeout(remainingMs.coerceAtMost(MANIFEST_CHECK_TIMEOUT_MS)) {
-                        client.executeCancellable(request, NetworkRetryPolicy.IdempotentGet)
-                            .use { response -> response.body.string() }
-                    }
-                } catch (error: NetworkException.Http) {
-                    throw IOException("更新检查失败：${error.statusCode}", error)
-                }
-                val parsed = parseNetworkPayload {
-                    parseAppUpdateManifest(
-                        raw = raw,
-                        currentVersionCode = currentVersionCode,
-                        json = json,
-                    )
-                }
-                recordCdnSuccess(candidate.id, System.currentTimeMillis() - startedAtMs)
-                if (parsed != null) {
-                    val installedChannel =
-                        if (settingsProvider().updateChannel == com.tvbox.app.domain.UpdateChannel.Stable) {
-                            com.tvbox.app.domain.UpdateChannelPolicy.UpdateChannel.Stable
-                        } else {
-                            com.tvbox.app.domain.UpdateChannelPolicy.UpdateChannel.Canary
-                        }
-                    val blockReason = otaManifestBlockReason(
-                        currentVersionCode = currentVersionCode,
-                        update = parsed,
-                        installedChannel = installedChannel,
-                    )
-                    if (blockReason != null) {
-                        TLog.i("TVBoxUpdate") { "更新清单被策略拦截：${logSafeText(blockReason)}" }
-                        return@withContext null
-                    }
-                }
-                return@withContext parsed
-            } catch (e: TimeoutCancellationException) {
-                lastError = e
-                recordCdnFailure(candidate.id)
-                TLog.w("TVBoxUpdate") { "更新清单源[${candidate.label}]超时，尝试下一个: ${logSafeText(e.message)}" }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                lastError = e
-                recordCdnFailure(candidate.id)
-                TLog.w("TVBoxUpdate") { "更新清单源[${candidate.label}]失败，尝试下一个: ${logSafeText(e.message)}" }
-            }
+        } catch (error: NetworkException.Http) {
+            throw IOException("更新检查失败：${error.statusCode}", error)
+        } catch (error: TimeoutCancellationException) {
+            throw IOException("更新检查超时，请检查网络后重试", error)
+        } catch (error: CancellationException) {
+            throw error
         }
-        throw IOException("更新检查失败，已尝试 ${candidates.size} 个 CDN：${lastError?.message}")
+        try {
+            val parsed = parseNetworkPayload {
+                parseAppUpdateManifest(
+                    raw = raw,
+                    currentVersionCode = currentVersionCode,
+                    json = json,
+                )
+            }
+            if (parsed != null) {
+                val installedChannel =
+                    if (settingsProvider().updateChannel == com.tvbox.app.domain.UpdateChannel.Stable) {
+                        com.tvbox.app.domain.UpdateChannelPolicy.UpdateChannel.Stable
+                    } else {
+                        com.tvbox.app.domain.UpdateChannelPolicy.UpdateChannel.Canary
+                    }
+                val blockReason = otaManifestBlockReason(
+                    currentVersionCode = currentVersionCode,
+                    update = parsed,
+                    installedChannel = installedChannel,
+                )
+                if (blockReason != null) {
+                    TLog.i("TVBoxUpdate") { "更新清单被策略拦截：${logSafeText(blockReason)}" }
+                    return@withContext null
+                }
+            }
+            parsed
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            TLog.w("TVBoxUpdate") { "更新清单解析失败: ${logSafeText(error.message)}" }
+            throw IOException("更新检查失败：${logSafeText(error.message)}", error)
+        }
     }
 
     override suspend fun pendingDownload(): AppUpdate? = withContext(Dispatchers.IO) {
@@ -275,13 +213,13 @@ class DefaultAppUpdateRepository(
 
     /**
      * 下载更新包：优先复用未完成的后台任务（保持原有断点续传语义），
-     * 否则按健康度排序依次尝试多个 CDN 候选。单条线路失败只影响该线路，
-     * 空间不足 / 目录不可写 / 用户取消等不可通过换线路解决的错误立即上抛。
+     * 否则用官方安装包地址新起任务。单线路失败直接走失败清理，
+     * 空间不足 / 目录不可写 / 用户取消等错误立即上抛。
      */
     override suspend fun downloadUpdate(update: AppUpdate, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
         // 回滚包保留期到期后顺手清理过期临时文件；失败不影响本次下载主流程。
         runCatching { purgeExpiredRollbackApks() }
-        // 跨 CDN 切换时新线路从 0% 重新计数，闸门保证 UI 进度单调且 100% 只发一次。
+        // 进度闸门保证 UI 进度单调且 100% 只发一次。
         val progressGate = OtaDownloadProgressGate(onProgress)
         val resumed = downloadMutex.withLock {
             readTask()?.takeIf { matchesPendingTask(it, update) }
@@ -292,51 +230,14 @@ class DefaultAppUpdateRepository(
         }
 
         if (update.apkUrl.isBlank()) throw IOException("安装包地址为空")
-        // 明文 APK/镜像地址一律拒绝，避免 OTA 被中间人替换安装包。
+        // 明文安装包地址一律拒绝，避免 OTA 被中间人替换安装包。
         requireSecureOtaUrl(update.apkUrl, "安装包地址")
-        update.apkMirrors.filter { it.isNotBlank() }
-            .forEach { requireSecureOtaUrl(it, "安装包镜像地址") }
-        // 派生线路也过滤一遍（旧持久化任务可能带明文地址）。
-        val candidates = orderedCandidates(
-            buildOtaApkCandidates(update.apkUrl, update.apkMirrors)
-                .filter { isSecureOtaUrl(it.url) },
-        )
-        if (candidates.isEmpty()) throw IOException("安装包地址必须使用 HTTPS")
-
-        val attempts = mutableListOf<OtaCdnAttempt>()
-        for ((index, candidate) in candidates.withIndex()) {
-            if (index > 0) {
-                delay(otaCdnRetryDelayMs(index - 1))
-                // 切换到备用 CDN：新线路从 0% 重新计数，且重置闸门防止新线路首段进度被旧值吞掉。
-                progressGate.resetForNewCdn()
-                progressGate.onProgress(0)
-            }
-            val startedAtMs = System.currentTimeMillis()
-            val task = prepareTask(update, candidate, index)
-            try {
-                val apk = runDownloadTask(task, update, progressGate::onProgress)
-                recordCdnSuccess(candidate.id, System.currentTimeMillis() - startedAtMs)
-                return@withContext apk
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                recordCdnFailure(candidate.id)
-                attempts += OtaCdnAttempt(candidate.label, error.message)
-                TLog.w("TVBoxUpdate") {
-                    "CDN[${candidate.label}]下载失败: ${logSafeText(error.message)} (${error::class.simpleName})"
-                }
-                if (classifyOtaDownloadFailure(error) == OtaCdnFailureKind.Fatal) throw error
-                if (index == candidates.lastIndex) {
-                    if (attempts.size > 1) throw IOException(summarizeOtaCdnFailures(attempts), error)
-                    throw error
-                }
-            }
-        }
-        throw IOException(summarizeOtaCdnFailures(attempts))
+        val task = prepareTask(update)
+        runDownloadTask(task, update, progressGate::onProgress)
     }
 
     /**
-     * 用户主动取消下载：终止系统下载任务与各线路半成品文件、清除持久化任务记录，
+     * 用户主动取消下载：终止系统下载任务与半成品文件、清除持久化任务记录，
      * 并通知应用内下载服务停止；无进行中的任务时为无害空操作。
      */
     override suspend fun cancelDownload() = withContext(Dispatchers.IO) {
@@ -363,19 +264,16 @@ class DefaultAppUpdateRepository(
         cleanupDownloadFiles(task.filePath)
     }
 
-    /** 为某条 CDN 创建独立的下载任务；不同线路使用不同目标文件，避免失败文件互相污染。 */
+    /** 为官方安装包地址创建下载任务；不同版本使用不同目标文件，避免失败文件互相污染。 */
     private suspend fun prepareTask(
         update: AppUpdate,
-        candidate: OtaCdnCandidate,
-        attemptIndex: Int,
     ): PendingSystemDownload = downloadMutex.withLock {
         val directory = updatesDir() ?: throw IOException("无法创建更新下载目录")
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("无法创建更新下载目录")
-        val suffix = if (attemptIndex == 0) "" else "-cdn$attemptIndex"
-        val target = File(directory, "JuheVideo-${update.versionCode}-${System.currentTimeMillis()}$suffix.apk")
+        val target = File(directory, "JuheVideo-${update.versionCode}-${System.currentTimeMillis()}.apk")
         val id = try {
             val availableManager = downloadManager ?: throw IOException("系统下载组件不可用")
-            availableManager.enqueue(DownloadManager.Request(Uri.parse(candidate.url))
+            availableManager.enqueue(DownloadManager.Request(Uri.parse(update.apkUrl))
                 .setTitle("聚合视频 ${update.versionName}")
                 .setDescription("应用更新正在后台下载")
                 .setMimeType("application/vnd.android.package-archive")
@@ -391,11 +289,10 @@ class DefaultAppUpdateRepository(
             filePath = target.absolutePath,
             manifest = update.toManifestDto(),
             appDownloader = id == 0L,
-            activeUrl = candidate.url,
         ).also(::saveTask)
     }
 
-    /** 执行单条线路的下载与校验；失败时清理该线路的任务（含系统下载任务）。 */
+    /** 执行官方源下载与校验；失败时清理任务（含系统下载任务）与半成品文件。 */
     private suspend fun runDownloadTask(
         task: PendingSystemDownload,
         update: AppUpdate,
@@ -405,8 +302,8 @@ class DefaultAppUpdateRepository(
         try {
             if (currentTask.appDownloader) return downloadInApp(currentTask, onProgress)
             var lastProgress = Int.MIN_VALUE
-            // 假死兜底：字节数持续无变化（含始终为 0）超过阈值即快速失败并切换下一条线路，
-            // 不必等 15 分钟整体截止；status 长期停在 PENDING/RUNNING 的假死在这里被截断。
+            // 假死兜底：字节数持续无变化（含始终为 0）超过阈值即快速失败，
+            // 不必等整体截止；status 长期停在 PENDING/RUNNING 的假死在这里被截断。
             var lastReceived = 0L
             val startedAtMs = System.currentTimeMillis()
             var lastReceivedChangeAtMs = startedAtMs
@@ -633,154 +530,6 @@ class DefaultAppUpdateRepository(
             // T1-10：ETag 变化说明服务端包已变更，旧任务的半成品 .part 不再可续传，不复用。
             task.manifest.apkEtag == update.apkEtag
 
-    // ------------------------------------------------------------ CDN 健康度（本机，仅计数与耗时）
-
-    private fun readCdnHealth(): Map<String, OtaCdnHealth> = cdnPrefs.all
-        .mapNotNull { (key, value) ->
-            if (!key.startsWith(CDN_HEALTH_KEY_PREFIX) || value !is String) null
-            else key.removePrefix(CDN_HEALTH_KEY_PREFIX) to decodeOtaCdnHealth(value)
-        }
-        .toMap()
-
-    private fun writeCdnHealth(id: String, health: OtaCdnHealth) {
-        if (id.isBlank()) return
-        cdnPrefs.edit().putString(CDN_HEALTH_KEY_PREFIX + id, encodeOtaCdnHealth(health)).apply()
-    }
-
-    private fun recordCdnSuccess(id: String, elapsedMs: Long) {
-        val current = readCdnHealth()[id] ?: OtaCdnHealth()
-        writeCdnHealth(id, current.afterSuccess(System.currentTimeMillis(), elapsedMs))
-    }
-
-    private fun recordCdnFailure(id: String) {
-        val current = readCdnHealth()[id] ?: OtaCdnHealth()
-        writeCdnHealth(id, current.afterFailure(System.currentTimeMillis()))
-    }
-
-    /** 设置页展示线路名、最近成功耗时与手动选择标记，不暴露完整 URL。 */
-    override fun cdnStatusRows(nowMs: Long): List<CdnStatusRow> {
-        val health = readCdnHealth()
-        val preference = decodeCdnPreference(cdnPrefs.getString("preference", null))
-        // 用历史最快耗时（bestSuccessMs）作速度信号，让展示顺序与「速度优先」的实际下载顺序一致；
-        // 未使用过的线路没有该数据，保持中性排序，不会被误杀。
-        val latencyMs = health.mapNotNull { (id, record) ->
-            record.bestSuccessMs.takeIf { it > 0L }?.let { id to it }
-        }.toMap()
-        return buildCdnStatusRows(
-            candidates = rankOtaCdnCandidates(
-                candidates = buildOtaManifestCandidates(),
-                health = health,
-                nowMs = nowMs,
-                latencyMs = latencyMs,
-            ),
-            health = health,
-            preference = preference,
-            nowMs = nowMs,
-        )
-    }
-
-    /** 速度优先排序 + 设置页的手动线路选择（默认 Auto，行为与排序结果一致）。 */
-    private suspend fun orderedCandidates(candidates: List<OtaCdnCandidate>): List<OtaCdnCandidate> {
-        // 先探活测速：对前若干候选并发下载固定字节，不可达的重罚置底、快的排前面，
-        // 实现「不写死谁第一，实测谁快用谁」。探活异常/超时安全降级为空（退回中性排序）。
-        val probes = probeCdnAvailability(candidates)
-        val availability = probes.mapValues { (_, probe) -> probe.reachable }
-        val latencyMs = probes.mapValues { (_, probe) -> probe.elapsedMs }
-            .filterValues { it > 0L }
-        return applyCdnPreference(
-            rankOtaCdnCandidates(
-                candidates = candidates,
-                health = readCdnHealth(),
-                nowMs = System.currentTimeMillis(),
-                availability = availability,
-                latencyMs = latencyMs,
-            ),
-            decodeCdnPreference(cdnPrefs.getString("preference", null)),
-        )
-    }
-
-    /**
-     * 对候选 CDN 并发探活测速：只探前 [buildCdnProbePlan] 预算内的若干条，
-     * 每条 Range 下载固定字节并计时，整体受超时约束，避免拖慢更新检查/下载。
-     * 任意异常（网络、超时、解析）都返回空表，让排序退回中性策略，不误杀可用线路。
-     */
-    private suspend fun probeCdnAvailability(candidates: List<OtaCdnCandidate>): Map<String, OtaCdnProbe> {
-        if (candidates.isEmpty()) return emptyMap()
-        val plan = buildCdnProbePlan(
-            candidates,
-            budgetMs = CDN_PROBE_BUDGET_MS,
-            maxProbes = 5,
-            minProbeMs = CDN_PROBE_MIN_MS,
-        )
-        if (plan.isEmpty()) return emptyMap()
-        val budgetBy = plan.toMap()
-        return runCatching {
-            withTimeout(CDN_PROBE_OVERALL_TIMEOUT_MS) {
-                coroutineScope {
-                    candidates.filter { it.id in budgetBy }.map { candidate ->
-                        async {
-                            val probe = probeOne(candidate.url, budgetBy.getValue(candidate.id))
-                            candidate.id to probe
-                        }
-                    }.awaitAll().toMap()
-                }
-            }
-        }.onFailure { if (it is CancellationException && it !is TimeoutCancellationException) throw it }
-            .getOrDefault(emptyMap())
-    }
-
-    /**
-     * 单条候选的速度探测：Range GET 下载固定字节并计时。
-     * - 2xx/3xx 且读到数据：可达，elapsedMs 为端到端耗时（用于速度排序）；
-     * - 405/403（CDN 不支持 Range）：视为可达但无法测速，elapsedMs=-1 保持中性；
-     * - 超时/网络错误：不可达。
-     */
-    private suspend fun probeOne(url: String, budgetMs: Long): OtaCdnProbe {
-        if (!isSecureOtaUrl(url)) return OtaCdnProbe(reachable = false)
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Cache-Control", "no-cache")
-            .header("Range", "bytes=0-${CDN_PROBE_BYTES - 1}")
-            .build()
-        return try {
-            withTimeout(budgetMs) {
-                val startedAtMs = System.currentTimeMillis()
-                probeClient.newCall(request).execute().use { response ->
-                    val code = response.code
-                    if (code == 405) {
-                        // 不支持 Range/HEAD：不能据此判定不可用，保留候选但不加速度分。
-                        return@use OtaCdnProbe(reachable = true, elapsedMs = -1L)
-                    }
-                    if (code == 403) {
-                        // 403 多为防盗链/封禁/UA 校验失败，不应视为「可达但无法测速」，
-                        // 否则该 CDN 会参与选优，直到下载时才失败、浪费重试预算。
-                        return@use OtaCdnProbe(reachable = false)
-                    }
-                    if (code !in 200..399) return@use OtaCdnProbe(reachable = false)
-                    val source = response.body.byteStream()
-                    val buffer = ByteArray(8 * 1024)
-                    var total = 0
-                    while (total < CDN_PROBE_BYTES) {
-                        val read = source.read(buffer, 0, minOf(buffer.size, CDN_PROBE_BYTES - total))
-                        if (read <= 0) break
-                        total += read
-                    }
-                    if (total == 0) OtaCdnProbe(reachable = false)
-                    else OtaCdnProbe(
-                        reachable = true,
-                        elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L),
-                    )
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            OtaCdnProbe(reachable = false)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            OtaCdnProbe(reachable = false)
-        }
-    }
 }
 
 /** 仅允许 HTTPS；本机回环（本地调试/测试）可显式使用 HTTP。 */
@@ -840,10 +589,6 @@ internal fun parseAppUpdateManifest(
         apkSize = dto.apkSize.coerceAtLeast(0L),
         force = dto.force,
         changelog = dto.changelog.map { it.trim() }.filter { it.isNotBlank() },
-        // 可选字段：只保留 HTTPS 镜像，非法/HTTP 项静默忽略，老清单为空列表。
-        apkMirrors = dto.apkMirrors.map { it.trim() }
-            .filter(::isSecureOtaUrl)
-            .distinct(),
         releaseHighlights = dto.releaseHighlights.map { it.trim() }.filter { it.isNotBlank() },
         // T1-10：ETag 可选；清单没给就空串，续传退化为纯 Range 语义。
         apkEtag = dto.apkEtag.trim(),
@@ -889,8 +634,6 @@ private data class UpdateManifestDto(
     @SerialName("apkSize") val apkSize: Long = 0,
     @SerialName("force") val force: Boolean = false,
     @SerialName("changelog") val changelog: List<String> = emptyList(),
-    /** 可选多 CDN 镜像；既有 8 个字段结构不变，老客户端 ignoreUnknownKeys 会忽略它。 */
-    @SerialName("apkMirrors") val apkMirrors: List<String> = emptyList(),
     /**
      * 安装前要求的最低当前版本号；0 表示不限制。老 update.json 缺省为 0，
      * 新字段对老客户端透明（ignoreUnknownKeys）。
@@ -937,7 +680,10 @@ internal fun normalizeOtaChannel(raw: String?): String =
         else -> OTA_CHANNEL_STABLE
     }
 
-/** OTA 自建更新包命名：`JuheVideo-<versionCode>-<timestamp>[-cdnN].apk[.part|.fallback.apk]`。 */
+/**
+ * OTA 自建更新包命名：`JuheVideo-<versionCode>-<timestamp>.apk[.part|.fallback.apk]`。
+ * 旧的 `-cdnN` 后缀（多 CDN 线路时代）已不再产生，正则保留兼容，历史残留文件仍可参与过期清理。
+ */
 private val ROLLBACK_NAME_REGEX =
     Regex("^JuheVideo-\\d+-(\\d+)(?:-cdn\\d+)?\\.apk(?:\\.part|\\.fallback)?$")
 
@@ -973,33 +719,16 @@ private val APK_NAME_SAFE_REGEX = Regex("[^A-Za-z0-9._-]")
 /** 单次更新下载的整体上限（20MB 级 APK 在弱网下留足余量），超时后走失败清理而不是永久轮询。 */
 private const val DOWNLOAD_TIMEOUT_MS = 15L * 60L * 1000L
 
-/** 单个更新清单源的整体超时：慢 CDN 快速失败并切换下一个，不让启动检查长时间挂起。 */
+/** 更新清单 / 安装包统一走 GitHub 官方源（已取消 CDN 镜像与测速，单线路链路）。 */
+private const val OTA_RAW_HOST = "raw.githubusercontent.com"
+private const val OTA_GITHUB_OWNER = "cnliux"
+private const val OTA_GITHUB_REPO = "tvbox"
+
+/** 更新清单源的整体超时：不让启动检查长时间挂起。 */
 private const val MANIFEST_CHECK_TIMEOUT_MS = 10_000L
-
-// 问题 40：清单候选整批总预算（单源 10s × 7 候选最坏 70s → 上限 25s 收尾）。
-private const val MANIFEST_CHECK_TOTAL_BUDGET_MS = 25_000L
-
-/** 探活整体上限：前若干候选并发测速，整体留足余量后强制结束（结果回退中性排序）。 */
-private const val CDN_PROBE_OVERALL_TIMEOUT_MS = 4_000L
-
-/** 探活单条预算：下载固定字节的端到端测速上限；5 条并发各 1.2s，仍受整体 4s 约束。 */
-private const val CDN_PROBE_BUDGET_MS = 3_600L
-private const val CDN_PROBE_MIN_MS = 1_200L
-
-/**
- * 单条探活下载字节数：64KB 足以让快慢线路拉开差距（快线约 0.1s、慢线约 0.5s），
- * 又不会在慢线路上耗尽预算。对小于该值的清单文件（如 858B 的 update.json）读满即止。
- */
-private const val CDN_PROBE_BYTES = 64 * 1024
-
-/** 探活单条连接/读取超时：短于整体上限，确保不可达线路快速判定。 */
-private const val CDN_PROBE_CONNECT_TIMEOUT_MS = 1_500L
-private const val CDN_PROBE_READ_TIMEOUT_MS = 1_500L
 
 /** downloadInApp 中连续拿不到 Service 状态的最大次数（每次间隔 750ms）。 */
 private const val MAX_NULL_STATUS_POLLS = 20
-
-private const val CDN_HEALTH_KEY_PREFIX = "cdn_"
 
 @Serializable
 private data class PendingSystemDownload(
@@ -1010,15 +739,14 @@ private data class PendingSystemDownload(
     val awaitingInstallPermission: Boolean = false,
     val appDownloader: Boolean = false,
     val manualInstallOnly: Boolean = false,
-    /** 当前实际下载线路；旧版本持久化的任务没有该字段，回退到清单 apkUrl。 */
-    val activeUrl: String = "",
 )
 
+/** 下载线路固定为清单官方地址（取消多 CDN 镜像后不再有线路切换，续传也始终指向同一 URL）。 */
 private val PendingSystemDownload.downloadUrl: String
-    get() = activeUrl.ifBlank { manifest.apkUrl }
+    get() = manifest.apkUrl
 
 private fun UpdateManifestDto.toDomain() = AppUpdate(
-    versionCode, versionName, apkUrl, apkSha256, apkSize, force, changelog, apkMirrors,
+    versionCode, versionName, apkUrl, apkSha256, apkSize, force, changelog,
     minVersionCode = minVersionCode,
     channel = channel,
     releaseHighlights = releaseHighlights,
@@ -1033,7 +761,6 @@ private fun AppUpdate.toManifestDto() = UpdateManifestDto(
     apkSize = apkSize,
     force = force,
     changelog = changelog,
-    apkMirrors = apkMirrors,
     minVersionCode = minVersionCode,
     channel = channel,
     releaseHighlights = releaseHighlights,
