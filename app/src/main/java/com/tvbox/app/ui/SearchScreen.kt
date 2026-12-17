@@ -1466,12 +1466,31 @@ internal fun MobileSearchScreen(
         else sourceGroups.filter { it.sourceId == state.searchSourceFilter }
     }
 
+    // ── 频道筛选（对齐 PandaTV 找片页）：从结果的类型名归纳出频道（电影/电视剧/综艺/动漫/其他），
+    // 点选频道只看该频道的结果；纯展示层过滤，不影响底层多源搜索。
+    var selectedChannel by remember { mutableStateOf(SEARCH_CHANNEL_ALL) }
+    val channelOptions = remember(visibleGroups) {
+        buildSearchChannelOptions(visibleGroups)
+    }
+    val channelFilteredGroups = remember(visibleGroups, selectedChannel) {
+        if (selectedChannel == SEARCH_CHANNEL_ALL) {
+            visibleGroups
+        } else {
+            visibleGroups.mapNotNull { group ->
+                val filtered = group.movies.filter { searchChannelOf(it.typeName) == selectedChannel }
+                if (filtered.isEmpty()) null else group.copy(movies = filtered)
+            }
+        }
+    }
+
     LaunchedEffect(state.searchQuery) {
         if (fieldValue.text != state.searchQuery) {
             fieldValue = queryFieldValue(state.searchQuery)
         }
         // 换关键词后回到结果顶部，避免沿用上一批结果的滚动位置。
         gridState.scrollToItem(0)
+        // 新搜索词的结果构成完全不同，旧频道筛选大概率失效，回退到「全部」。
+        selectedChannel = SEARCH_CHANNEL_ALL
     }
 
     // 切换源筛选后分组内容变化大，滚回顶部避免停留在旧滚动位置的错位处。
@@ -1524,11 +1543,13 @@ internal fun MobileSearchScreen(
         // 使用 LazyVerticalGrid 替代行分块，支持自适应列数、更好的视觉密度和更流畅的滚动
         val gridSpacing = 8.dp
         val gridPadding = 8.dp
-        // 与首页信息流同一档密度：360~411dp 竖屏 3 列，宽屏自然增加列数。
+        // 与首页信息流同一档密度：360~411dp 竖屏 3 列；对齐 PandaTV 手机版「找片」页
+        // 的固定 3 列海报网格，平板等宽屏也收敛到 3 列放大海报显示尺寸。
         val minCardWidth = 108.dp
         val capacity = ((maxWidth - gridPadding * 2 + gridSpacing) / (minCardWidth + gridSpacing))
             .toInt()
             .coerceAtLeast(1)
+            .coerceAtMost(3)
         val columns = capacity
         Column(modifier = Modifier.fillMaxSize()) {
             // 搜索框固定在顶部：改关键词不必先滚回列表顶部，符合手机端输入习惯。
@@ -1596,6 +1617,15 @@ internal fun MobileSearchScreen(
                         Text(if (state.searchLoading) "搜索中…" else "搜索")
                     }
                 }
+            }
+            // 频道筛选条：从结果类型归纳出的频道 chips（全部/电影/电视剧/综艺/动漫/其他），
+            // 仅当结果覆盖多于一个频道时显示，避免单频道搜索出现一排冗余按钮。
+            if (sourceGroups.isNotEmpty() && channelOptions.size > 1) {
+                ChannelFilterBar(
+                    options = channelOptions,
+                    selected = selectedChannel,
+                    onSelect = { selectedChannel = it },
+                )
             }
             // 源筛选条：默认「全部」，点选某源只看该源分组（不改变底层搜索）。
             // 仅当有搜索结果时显示，避免空态/热词页出现一排无意义的源按钮。
@@ -1777,7 +1807,18 @@ internal fun MobileSearchScreen(
                             }
                         }
                         // 按源分组渲染：每组一个可折叠的分组头（跨整行），组内用原网格卡片。
-                        visibleGroups.forEach { group ->
+                        // 频道筛选命中空集时给出明确空态，避免「点了频道没反应」。
+                        if (channelFilteredGroups.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("该频道暂无结果", color = TvColors.TextSecondary)
+                                }
+                            }
+                        }
+                        channelFilteredGroups.forEach { group ->
                             val collapsed = group.sourceId in collapsedSources
                             item(key = "header_${group.sourceId}", span = { GridItemSpan(maxLineSpan) }) {
                                 SearchGroupHeader(
@@ -2019,6 +2060,69 @@ private fun SourceFilterBar(
                     onClick = { onSelect(group.sourceId) },
                 )
             }
+        }
+    }
+}
+
+// ── 找片页频道筛选 ────────────────────────────────────────────────────────────────
+
+/** 「全部」频道的哨兵值：与具体频道名区分开。 */
+private const val SEARCH_CHANNEL_ALL = "全部"
+
+/**
+ * 把数据源五花八门的类型名归纳为找片页的频道：
+ * 电影（含「xx片」）、电视剧（含「剧/连续」）、综艺、动漫（含「动画/番」），其余归入「其他」。
+ * 搜索结果的 typeName 来自各源自行填写（动作片/国产剧/香港综艺…），必须做这层归一才有可用的筛选。
+ */
+internal fun searchChannelOf(typeName: String): String {
+    val normalized = typeName.trim()
+    return when {
+        normalized.isEmpty() -> "其他"
+        normalized.contains("电影") || normalized.endsWith("片") -> "电影"
+        normalized.contains("剧") || normalized.contains("连续") -> "电视剧"
+        normalized.contains("综艺") -> "综艺"
+        normalized.contains("动漫") || normalized.contains("动画") ||
+            normalized.contains("番剧") || normalized.contains("卡通") -> "动漫"
+        else -> "其他"
+    }
+}
+
+/** 统计各频道的结果数，产出「全部 + 有结果的频道」选项（保持固定频道顺序）。 */
+internal fun buildSearchChannelOptions(groups: List<SearchSourceGroup>): List<Pair<String, Int>> {
+    val order = listOf("电影", "电视剧", "综艺", "动漫", "其他")
+    val counts = mutableMapOf<String, Int>()
+    groups.forEach { group ->
+        group.movies.forEach { movie ->
+            val channel = searchChannelOf(movie.typeName)
+            counts[channel] = (counts[channel] ?: 0) + 1
+        }
+    }
+    return buildList {
+        add(SEARCH_CHANNEL_ALL to counts.values.sum())
+        order.forEach { channel ->
+            counts[channel]?.takeIf { it > 0 }?.let { add(channel to it) }
+        }
+    }
+}
+
+@Composable
+private fun ChannelFilterBar(
+    options: List<Pair<String, Int>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        items(options, key = { "channel_${it.first}" }) { (label, count) ->
+            SourceFilterChip(
+                label = label,
+                count = count,
+                selected = selected == label,
+                onClick = { onSelect(label) },
+            )
         }
     }
 }

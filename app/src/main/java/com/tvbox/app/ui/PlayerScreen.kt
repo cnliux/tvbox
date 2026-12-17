@@ -12,13 +12,30 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,7 +65,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -89,8 +109,14 @@ import com.tvbox.app.domain.nextPlaybackSpeed
 import com.tvbox.app.domain.PLAYER_SPEED_STEPS
 import com.tvbox.app.domain.AbLoopPolicy
 import com.tvbox.app.domain.AbLoopState
+import com.tvbox.app.domain.Movie
+import com.tvbox.app.domain.PlayEpisode
+import com.tvbox.app.domain.displayEpisodeTitle
 import com.tvbox.app.util.logSafeText
+import com.tvbox.app.ui.components.CollapsibleDescription
 import com.tvbox.app.ui.components.EmptyState
+import com.tvbox.app.ui.components.InfoLine
+import com.tvbox.app.ui.components.SmallMeta
 import com.tvbox.app.ui.theme.TvColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -888,14 +914,14 @@ fun PlayerScreen(
         }
     }
 
-    // 手机点播进入播放页默认直接横屏（跟随传感器，180° 可翻转）；「⛶」按钮在
-    // 横/竖之间切换，退出恢复进入前的方向设置。
-    var manualPortrait by remember { mutableStateOf(false) }
-    LaunchedEffect(activity, isTelevision, manualPortrait) {
+    // 对齐 PandaTV 手机版：点播默认竖屏播放（画面固定在顶部 16:9，下方是详情区/横滑选集），
+    // 「⛶」按钮在竖屏播放与横屏全屏之间切换；TV 端仍恒横屏。退出恢复进入前的方向设置。
+    var landscapeFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(activity, isTelevision, landscapeFullscreen) {
         val requested = when {
             isTelevision -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            manualPortrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            landscapeFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         if (activity != null && activity.requestedOrientation != requested) {
             if (isCurrentPlayback()) {
@@ -1415,7 +1441,34 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Box(
+    // 竖屏播放布局：画面固定在顶部 16:9 区域，下方是详情区（标题/横滑选集/线路/简介）；
+    // 横屏全屏与 TV 仍是画面铺满整页。两种布局共用同一个播放器节点容器，
+    // 切换「⛶」只改变容器尺寸，不重建 PlayerSurface，避免画面黑闪。
+    val portraitDetailLayout = !isTelevision && !landscapeFullscreen
+    // 派生数据只随影片/剧集变化（外层每 250ms 进度 tick 重组一次，取值保持新鲜）：
+    // 提升到容器外，竖屏详情区与播放控件共用同一份，避免两处口径漂移。
+    val currentEpisodeIndex = player.currentMediaItemIndex
+        .coerceAtLeast(0)
+        .coerceIn(0, source.episodes.lastIndex)
+    val currentEpisodeTitle = source.episodes[currentEpisodeIndex].title
+    val changeEpisode: (Int) -> Unit = { index ->
+        if (index in source.episodes.indices) {
+            saveCurrentProgress(player.currentPosition, uiDuration)
+            val skipMs = state.appSettings.introSkipSeconds.toLong() * 1_000L
+            player.seekTo(index, skipMs)
+            introSkipPending = skipMs > 0L
+            session.play(player)
+        }
+    }
+    val chromeSources = remember(movie) {
+        movie.playSources.map { PlayerChromeSource(name = it.name, lineId = it.lineId) }
+    }
+    val chromeSourceEnabled = remember(movie, currentEpisodeTitle, currentEpisodeIndex) {
+        movie.playSources.map { candidate ->
+            correspondingEpisodeIndex(candidate, currentEpisodeTitle, currentEpisodeIndex) != null
+        }
+    }
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -1423,6 +1476,13 @@ fun PlayerScreen(
             .playerKeyInput(seekKeyMap, chrome)
             .focusable(),
     ) {
+        Box(
+            modifier = if (portraitDetailLayout) {
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            } else {
+                Modifier.fillMaxWidth().weight(1f)
+            },
+        ) {
         val effectivePosterUrl = if (state.appSettings.musicPosterApi.isNotBlank()) {
             // 设置了音乐封面 API：用 URL 模板替换占位符后取封面，作为纯音频/加载时的背景。
             state.appSettings.musicPosterApi
@@ -1528,28 +1588,10 @@ fun PlayerScreen(
             finishedBackFocusRequester = if (isTelevision) finishedBackFocus else null,
             onFinishedBack = { exitPlayer() },
         )
-        val currentEpisodeIndex = player.currentMediaItemIndex.coerceIn(0, source.episodes.lastIndex)
-        val currentEpisodeTitle = source.episodes[currentEpisodeIndex].title
-        val changeEpisode = { index: Int ->
-            if (index in source.episodes.indices) {
-                saveCurrentProgress(player.currentPosition, uiDuration)
-                val skipMs = state.appSettings.introSkipSeconds.toLong() * 1_000L
-                player.seekTo(index, skipMs)
-                introSkipPending = skipMs > 0L
-                session.play(player)
-            }
-        }
         // 播放进度每 250ms 变化一次，但下列派生数据只随影片/剧集变化。
         // 缓存引用，避免每次重组都重建列表导致面板整棵树无意义比较。
+        // （currentEpisodeIndex / changeEpisode 已提升到容器外，与竖屏详情区共用。）
         val chromeEpisodeTitles = remember(source) { source.episodes.map { it.title } }
-        val chromeSources = remember(movie) {
-            movie.playSources.map { PlayerChromeSource(name = it.name, lineId = it.lineId) }
-        }
-        val chromeSourceEnabled = remember(movie, currentEpisodeTitle, currentEpisodeIndex) {
-            movie.playSources.map { candidate ->
-                correspondingEpisodeIndex(candidate, currentEpisodeTitle, currentEpisodeIndex) != null
-            }
-        }
         val chromePlaybackUrls = remember(source, currentEpisodeIndex, vodSniffedTargets.size) {
             listOf(
                 PlayerChromeUrl(
@@ -1649,7 +1691,7 @@ fun PlayerScreen(
                     actions.updateContentSubtitleTrack(videoScaleContentKey, trackId)
                 },
                 onBack = { exitPlayer() },
-                onOrientation = { manualPortrait = !manualPortrait },
+                onOrientation = { landscapeFullscreen = !landscapeFullscreen },
                 onCast = {
                     if (castingDevice != null) stopCasting() else castDialogVisible = true
                 },
@@ -1756,6 +1798,26 @@ fun PlayerScreen(
                 },
             )
         }
+        }
+        if (portraitDetailLayout) {
+            PortraitPlaybackDetail(
+                movie = movie,
+                episodes = source.episodes,
+                currentEpisodeIndex = currentEpisodeIndex,
+                sourceIndex = state.playerSourceIndex,
+                sourceEnabled = chromeSourceEnabled,
+                onChangeEpisode = changeEpisode,
+                onChangeSource = { index ->
+                    saveCurrentProgress(player.currentPosition, uiDuration)
+                    actions.switchPlayerSource(
+                        index,
+                        resumeAnchor.positionForFailure(player.currentPosition),
+                        player.playWhenReady,
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
     }
 }
 
@@ -1779,6 +1841,202 @@ private fun GesturePrompt(
             fontWeight = FontWeight.Bold,
             color = textColor,
         )
+    }
+}
+
+/**
+ * 竖屏播放页的详情区（对齐 PandaTV 手机版「竖屏播放与横滑选集」）：
+ * 标题/元信息、横滑选集条（可左右滑动连续浏览，自动定位当前集）、
+ * 「全部选集」展开网格（长剧按网格选集）、播放线路切换与简介。
+ * 位于顶部 16:9 播放画面下方，整区可滚动。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortraitPlaybackDetail(
+    movie: Movie,
+    episodes: List<PlayEpisode>,
+    currentEpisodeIndex: Int,
+    sourceIndex: Int,
+    sourceEnabled: List<Boolean>,
+    onChangeEpisode: (Int) -> Unit,
+    onChangeSource: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showAllEpisodes by remember { mutableStateOf(false) }
+    // 横滑选集条：换集时自动滚动到当前集；用户手动滑动时不会被打断（effect 只在换集时触发）。
+    val stripState = rememberLazyListState()
+    LaunchedEffect(currentEpisodeIndex, episodes) {
+        if (episodes.isNotEmpty()) {
+            stripState.animateScrollToItem(currentEpisodeIndex.coerceIn(0, episodes.lastIndex))
+        }
+    }
+    Column(
+        modifier = modifier
+            .background(TvColors.Background)
+            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = movie.name,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = TvColors.TextPrimary,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SmallMeta(movie.typeName)
+            SmallMeta(movie.year)
+            SmallMeta(movie.area)
+            SmallMeta(movie.remarks)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "选集（共 ${episodes.size} 集）",
+                style = MaterialTheme.typography.titleSmall,
+                color = TvColors.TextPrimary,
+            )
+            if (episodes.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = TvColors.SurfaceRaised,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button) { showAllEpisodes = !showAllEpisodes },
+                ) {
+                    Text(
+                        text = if (showAllEpisodes) "收起选集" else "全部选集",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TvColors.Accent,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        if (showAllEpisodes) {
+            // 展开网格：固定高度让内部 LazyVerticalGrid 在外层 verticalScroll 里可独立滚动；
+            // 触摸模式 4 列，长剧也能快速定位。
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                state = rememberLazyGridState(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+            ) {
+                itemsIndexed(episodes) { index, episode ->
+                    PortraitEpisodeChip(
+                        label = com.tvbox.app.domain.displayEpisodeTitle(episode.title, index),
+                        selected = index == currentEpisodeIndex,
+                        onClick = { onChangeEpisode(index) },
+                    )
+                }
+            }
+        } else {
+            LazyRow(
+                state = stripState,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                itemsIndexed(episodes) { index, _ ->
+                    PortraitEpisodeChip(
+                        label = "${index + 1}",
+                        selected = index == currentEpisodeIndex,
+                        onClick = { onChangeEpisode(index) },
+                    )
+                }
+            }
+        }
+        if (movie.playSources.size > 1) {
+            Text(
+                text = "播放线路",
+                style = MaterialTheme.typography.titleSmall,
+                color = TvColors.TextPrimary,
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                itemsIndexed(movie.playSources) { index, playSource ->
+                    val enabled = sourceEnabled.getOrNull(index) != false
+                    val currentSelected = index == sourceIndex
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = when {
+                            currentSelected -> TvColors.AccentSoft
+                            !enabled -> TvColors.Surface.copy(alpha = 0.5f)
+                            else -> TvColors.SurfaceRaised
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(
+                                role = Role.Button,
+                                enabled = enabled,
+                                onClick = { onChangeSource(index) },
+                            ),
+                    ) {
+                        Text(
+                            text = playSource.name.ifBlank { "线路 ${index + 1}" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                currentSelected -> TvColors.AccentStrong
+                                !enabled -> TvColors.TextTertiary
+                                else -> TvColors.TextPrimary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+        CollapsibleDescription(
+            text = movie.description.ifBlank { "暂无简介" },
+            collapsedLines = 3,
+        )
+        if (movie.actor.isNotBlank()) InfoLine(label = "主演", value = movie.actor)
+        if (movie.director.isNotBlank()) InfoLine(label = "导演", value = movie.director)
+    }
+}
+
+/** 竖屏详情区的选集小方块：触摸热区 ≥48dp，选中态高亮。 */
+@Composable
+private fun PortraitEpisodeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = if (selected) TvColors.AccentSoft else TvColors.Surface,
+        contentColor = if (selected) TvColors.AccentStrong else TvColors.TextPrimary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(min = 48.dp)
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

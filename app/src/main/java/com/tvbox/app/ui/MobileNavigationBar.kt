@@ -73,7 +73,8 @@ fun MobileNavWrapper(
     val tabs = listOf(
         MobileNavScreen.Home to "首页",
         MobileNavScreen.History to "历史",
-        MobileNavScreen.Search to "搜索",
+        // 对齐 PandaTV 手机版：搜索 Tab 命名为「找片」（页面职责 = 搜索 + 频道筛选找片）。
+        MobileNavScreen.Search to "找片",
         MobileNavScreen.Live to "电视",
         MobileNavScreen.PlatformLive to "直播",
     )
