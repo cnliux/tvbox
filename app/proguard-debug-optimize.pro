@@ -29,3 +29,9 @@
 # 远程管理：内嵌的 HTML/JS 通过 loadUrl("javascript:...") 注入浏览器，
 # 相关字符串常量不能被裁剪（虽然 R8 一般不裁字符串字面量，显式声明更稳）。
 -keep class com.tvbox.app.data.RemoteManageServer { *; }
+
+# spider.jar 与宿主共享的库：jar 按原始类名引用 okhttp3/okio/gson/zxing，
+# R8 裁剪/改名会导致 jar 站点运行时 NoClassDefFoundError（哔哩哔哩 csp 已复现）。
+-keep class com.google.zxing.** { *; }
+-keep interface com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**

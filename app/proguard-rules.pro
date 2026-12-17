@@ -96,5 +96,10 @@
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -keep class com.google.gson.** { *; }
+# zxing：远端 spider.jar 运行时经宿主父加载器引用（csp 站点生成二维码/解析），
+# 宿主自身未直接使用，R8 默认会裁剪/改名 → jar 站点 NoClassDefFoundError 闪退。需整包保留。
+-keep class com.google.zxing.** { *; }
+-keep interface com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
 -dontwarn okhttp3.**
 -dontwarn okio.**

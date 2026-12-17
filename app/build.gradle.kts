@@ -143,6 +143,22 @@ android {
                 "proguard-rules.pro",
             )
         }
+        // 「非可调试的 release 优化版」：isDebuggable=false（避开第三方 jar 的防调试 System.exit），
+        // 但用 debug 签名，保证可与设备上已装的 debug 版覆盖安装、保留已导入数据；
+        // 保留 R8 优化与资源收缩以获得接近 Release 的体积。
+        create("releaseNotDebuggable") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isJniDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release", "debug")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-debug-optimize.pro",
+            )
+        }
     }
 
     buildFeatures {

@@ -116,10 +116,10 @@ class LegacySettingsSnapshotTest {
     }
 
     @Test
-    fun `新键缺失时 UA 为空且健康管理默认开启`() {
+    fun `新键缺失时 UA 为空且健康管理默认关闭`() {
         val settings = readLegacySettings(LegacySettingsSnapshot(emptyMap()))
         assertEquals("", settings.customUserAgent)
-        assertTrue(settings.sourceHealthCheckEnabled)
+        assertFalse(settings.sourceHealthCheckEnabled)
     }
 
     @Test

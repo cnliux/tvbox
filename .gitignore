@@ -126,3 +126,10 @@ lc.txt
 # 实机验证抓取的 logcat 调试日志，不入库。
 p230_logcat.txt
 审查报告_全面检查.md
+
+# 本地逆向/调试产物（第三方 jar 解包、protobuf 调试），不入库。
+ys.jar
+ys.zip
+ys_src/
+ys_extract/
+ps.pb
