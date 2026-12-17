@@ -107,3 +107,40 @@
 <!-- id:S2-08 state:open owner:@cnliux since:1.0.43 -->
 <!-- id:S4-20 state:open owner:@cnliux since:1.0.43 -->
 <!-- id:S7-36 state:open owner:@cnliux since:1.0.43 -->
+
+## 九、2026-12-17 代码审查轮遗留（未执行项）
+
+> 背景：本轮完成 E-301 点播全灭修复 + 审查报告 10 项缺陷修复（提交 20cd30d，随 v1.0.114 发布）。
+> 以下事项经确认**尚未执行**，供后续排期。
+
+### 结构性重构（未开工，建议按风险从低到高分批）
+
+| 序号 | 项目 | 现状 | 目标 | 风险/约束 |
+|---|---|---|---|---|
+| R1 | TvBoxApp.kt 页面搬家 | 3506 行，Home/History/Settings/源管理/MovieGrid 挤在根文件 | 各页面拆独立文件，纯搬家零行为变化 | 最低 |
+| R2 | 四播放页初始化去重 | PlayerScreen/LiveScreen/PlatformLiveScreen/MobileLiveScreen 各写 ~10 行相同初始化序列（host+缓冲监视+看门狗+媒体会话+硬解回落提示） | 抽 `rememberPlaybackRuntime(...)` 单入口 | 低 |
+| R3 | PlayerScreen 拆分 | 单 `@Composable` 函数约 1650 行、30+ remember、10+ LaunchedEffect | 拆 PlayerControls/PlayerIssueOverlay/VodSniffer/CastCoordinator；编排逻辑下沉 domain | 中；受契约冻结约束（PlayerChrome/PlayerInput/PlaybackHost/PlayerSurface/PlayerDiagnostics 不得改语义，只能加参数） |
+| R4 | TvBoxViewModel 拆分 | 7700 行单 VM；TvBoxUiState 206 行 80+ 字段，任一字段变化全量 copy | 按域拆子 VM 或子 UiState（LiveUiState/PlatformLiveUiState 已有先例） | 高；回归面覆盖全部 UI；是并行开发主要冲突源 |
+
+### 实机验证缺口
+
+| 项目 | 状态 | 说明 |
+|---|---|---|
+| 点播 E-301 修复手机端复验 | 未执行 | 192.168.1.45 当时 adb 离线；电视端 192.168.1.37 已验通过（《云初令》正片播放、直播正常）。手机端走同一 normalizePlaybackUrl 链路，风险低但需补验 |
+| JS 站点端到端实机验证 | 未执行 | JS 沙箱白名单（v1.0.112）改动后未用真实 JS 源跑通点播全链路 |
+| 平台直播并发修复回归 | 未执行 | PlDouyuSite/PlHuyaSite 并发锁改动（20cd30d）建议换台/多路候选场景实机过一遍 |
+
+### 上一会话（JS 沙箱轮）遗留优化项
+
+| 项目 | 状态 |
+|---|---|
+| `/proxy` token 鉴权落地确认 | 待确认（上轮记录为待办，需核实 v1.0.112 是否已含） |
+| Rhino 转译健壮性增强 | 未执行 |
+| Rhino Context 复用优化 | 未执行 |
+| 分类筛选链路核对收尾 | 上轮记录已实现，未做端到端复核 |
+
+### 其他
+
+- `代码审查与改进建议报告.md`（本地未跟踪）：本轮 10 项缺陷已全部修复，报告保留作核对依据。
+- 工作区 4 个行尾噪音文件（Spider.java / TvBoxApplication.kt / JsSpiderRuntime.kt / SpiderSourceCodec.kt）已 checkout 还原，无遗留。
+
