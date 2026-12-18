@@ -2,13 +2,14 @@
    "schema": 1,
    "kind": "update_manifest",
    "minReader": 1,
-   "createdBy": "1.0.117/20117",
-  "versionCode": 20117,
-  "versionName": "1.0.117",
-  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.117/juhe-video-v1.0.117.apk",
-  "apkSha256": "da617ee5f2654574a548fcd6a24f396be2f8d7010ab1f0b0130f57b1f8b94482",
-  "apkSize": 10941891,
+   "createdBy": "1.0.118/20118",
+  "versionCode": 20118,
+  "versionName": "1.0.118",
+  "apkUrl": "https://github.com/cnliux/tvbox/releases/download/v1.0.118/juhe-video-v1.0.118.apk",
+  "apkSha256": "264deaa13ac86f12b6701935eb43ddfa76ac871769e8b36ab004f966f728d743",
+  "apkSize": 10974747,
   "force": false,
-  "changelog": ["点播改为详情页顶部内嵌竖屏播放：海报位置直接开播，「⛶」一键切横屏全屏，退出全屏回到详情继续看。", "修复个别线路播放报「容器/编码不支持（E-301）」：移除 m3u8 贴片去广告过滤，播放列表不再被误改。", "回退 v1.0.116 的找片页频道筛选与竖屏横滑选集条，竖屏播放方案重做为详情页内嵌播放器。"],
-  "release_highlights": ["点播改为详情页顶部内嵌竖屏播放：海报位置直接开播，「⛶」一键切横屏全屏，退出全屏回到详情继续看。", "修复个别线路播放报「容器/编码不支持（E-301）」：移除 m3u8 贴片去广告过滤，播放列表不再被误改。", "回退 v1.0.116 的找片页频道筛选与竖屏横滑选集条，竖屏播放方案重做为详情页内嵌播放器。"]
+  "changelog": [],
+  "release_highlights": [],
+  "apkMirrors": []
 }
