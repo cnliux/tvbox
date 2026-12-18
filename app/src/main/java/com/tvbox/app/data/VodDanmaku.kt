@@ -1,6 +1,6 @@
 package com.tvbox.app.data
 
-import android.util.Log
+import com.tvbox.app.util.TLog
 import com.tvbox.app.data.network.HttpClients
 import com.tvbox.app.data.network.executeCancellable
 import com.tvbox.app.util.UntrustedInput
@@ -63,7 +63,7 @@ object VodDanmakuParser {
         return when {
             head == 0x78 && raw.size >= 4 && (raw[1].toInt().and(0xFF) == 0x9C || raw[1].toInt().and(0xFF) == 0x01 || raw[1].toInt().and(0xFF) == 0xDA) -> {
                 runCatching { parseCompressed(raw) }.getOrElse { e ->
-                    Log.w(TAG, "压缩弹幕解析失败: ${e.message}")
+                    TLog.w(TAG) { "压缩弹幕解析失败: ${e.message}" }
                     emptyList()
                 }
             }

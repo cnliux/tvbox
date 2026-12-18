@@ -2,7 +2,7 @@ package com.tvbox.app.data
 
 import android.content.Context
 import android.net.wifi.WifiManager
-import android.util.Log
+import com.tvbox.app.util.TLog
 import com.tvbox.app.util.PowerResourceRegistry
 import com.tvbox.app.util.logSafeText
 import kotlinx.coroutines.CoroutineScope
@@ -85,7 +85,7 @@ class DlnaRendererServer(
             httpPort = socket.localPort
             serverSocket = socket
         } catch (error: Exception) {
-            Log.e(TAG, "DLNA 接收端 HTTP 服务启动失败：${logSafeText(error.message)}")
+            TLog.e(TAG) { "DLNA 接收端 HTTP 服务启动失败：${logSafeText(error.message)}" }
             started.set(false)
             releaseMulticastLock()
             return
@@ -94,7 +94,7 @@ class DlnaRendererServer(
         multicastThread?.start()
         httpThread = Thread({ acceptLoop() }, "tvbox-dlna-renderer-http").also { it.isDaemon = true }
         httpThread?.start()
-        Log.i(TAG, "DLNA 接收端已启动，HTTP 端口=$httpPort")
+        TLog.i(TAG) { "DLNA 接收端已启动，HTTP 端口=$httpPort" }
     }
 
     fun stop() {
@@ -107,7 +107,7 @@ class DlnaRendererServer(
         multicastSocket = null
         serverSocket = null
         releaseMulticastLock()
-        Log.i(TAG, "DLNA 接收端已停止")
+        TLog.i(TAG) { "DLNA 接收端已停止" }
     }
 
     /** 接收端端口；未启动时为 0。 */
@@ -168,7 +168,7 @@ class DlnaRendererServer(
             // 停止信号
         } catch (error: Exception) {
             if (started.get()) {
-                Log.e(TAG, "SSDP 监听异常退出：${logSafeText(error.message)}")
+                TLog.e(TAG) { "SSDP 监听异常退出：${logSafeText(error.message)}" }
             }
         } finally {
             runCatching { multicastSocket?.close() }
