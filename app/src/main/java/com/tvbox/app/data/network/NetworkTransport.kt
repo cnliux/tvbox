@@ -38,6 +38,20 @@ object GlobalUserAgent {
      */
     fun valueForHost(host: String): String =
         com.tvbox.app.domain.UaScope.recomputeHeaderForHost(host, value)
+
+    /**
+     * 播放作用域 UA（uaScopeMode=scoped 时取 uaForPlayback），由 ViewModel 在设置加载/变更时推入。
+     * 播放器数据源与封面图加载的兜底 UA 都走这里，让「播放请求 UA」设置真正生效。
+     */
+    @Volatile
+    var playbackValue: String = ""
+
+    /** 播放请求兜底 UA：播放作用域 UA 优先，其次全局自定义 UA，最后内置默认；保留域强制内置 UA。 */
+    fun playbackForHost(host: String): String {
+        val scoped = com.tvbox.app.domain.UaScope.recomputeHeaderForHost(host, playbackValue)
+        if (scoped.isNotBlank()) return scoped
+        return valueForHost(host).ifBlank { com.tvbox.app.domain.UserAgentSetting.Default }
+    }
 }
 
 /**

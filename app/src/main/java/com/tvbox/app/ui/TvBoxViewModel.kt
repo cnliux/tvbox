@@ -863,6 +863,9 @@ class TvBoxViewModel(
             repository.setSourceCircuitBreakerEnabled(settings.sourceCircuitBreakerEnabled)
             // 自定义 UA：视频接口请求、订阅拉取与直播播放兜底共用同一口径。
             com.tvbox.app.data.network.GlobalUserAgent.value = UserAgentSetting.resolve(settings.customUserAgent)
+            // 播放作用域 UA：点播播放器请求/封面兜底按「播放请求 UA」设置生效（unified 时回退全局）。
+            com.tvbox.app.data.network.GlobalUserAgent.playbackValue =
+                com.tvbox.app.domain.UaScope.resolve("playback", settings)
             applyLiveSourceConfig(settings)
             val availableApiLines = orderApiLines(repository.apiLines, settings.sourceOrder)
             val allApiLines = allApiLinesFor(settings)
@@ -7169,6 +7172,9 @@ class TvBoxViewModel(
     /** 设置变更后既落盘又同步内存态；收敛原先 33 处相同的两行样板。 */
     private fun commitSettings(settings: AppSettings) {
         val previous = _state.value.appSettings
+        // 设置变更即时刷新播放作用域 UA（「播放请求 UA」/UA 模式/s 全局 UA 变动下一次播放即生效）。
+        com.tvbox.app.data.network.GlobalUserAgent.playbackValue =
+            com.tvbox.app.domain.UaScope.resolve("playback", settings)
         saveSettings(settings, rollbackTo = previous)
         _state.update { it.copy(appSettings = settings) }
         syncDlnaRenderer()

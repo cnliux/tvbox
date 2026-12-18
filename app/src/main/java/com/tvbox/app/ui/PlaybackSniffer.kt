@@ -29,6 +29,44 @@ internal data class PlaybackTarget(
     val mime: String = "",
 )
 
+/** 当前播放请求的兜底 UA：播放作用域 UA 优先，其次全局 UA，空则内置默认（保留域强制内置）。 */
+internal fun playbackFallbackUserAgent(host: String): String =
+    com.tvbox.app.data.network.GlobalUserAgent.playbackForHost(host)
+        .takeIf { it.isNotBlank() }
+        ?: com.tvbox.app.domain.UserAgentSetting.Default
+
+/**
+ * 归一化播放请求头：
+ * - 去掉空键/空值，裁剪首尾空白；
+ * - `ua` 别名统一成 `User-Agent`（生态 header 常见写法，Media3 只认 User-Agent）；
+ * - 同名键大小写不敏感去重（先出现者优先）。
+ */
+internal fun normalizePlaybackHeaders(raw: Map<String, String>): Map<String, String> {
+    val result = LinkedHashMap<String, String>()
+    raw.forEach { (key, value) ->
+        val k = key.trim()
+        val v = value.trim()
+        if (k.isEmpty() || v.isEmpty()) return@forEach
+        val normalized = if (k.equals("ua", ignoreCase = true)) "User-Agent" else k
+        if (result.keys.any { it.equals(normalized, ignoreCase = true) }) return@forEach
+        result[normalized] = v
+    }
+    return result
+}
+
+/**
+ * 播放目标补齐 User-Agent：已有 UA（含 `ua` 别名）则归一化后保留，缺失时按目标域补兜底 UA。
+ * 与 [headerAwareMediaSourceFactory] 的双保险：即使调用方绕过工厂直接用 header，也拿得到 UA。
+ */
+internal fun PlaybackTarget.withFallbackPlaybackUserAgent(): PlaybackTarget {
+    val normalized = normalizePlaybackHeaders(headers)
+    if (normalized.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
+        return copy(headers = normalized)
+    }
+    val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+    return copy(headers = normalized + ("User-Agent" to playbackFallbackUserAgent(host)))
+}
+
 /**
  * 把集地址解析为可播放目标（PlayerScreen 用）：
  * - 普通直链 / tvbox-play 直链包装：直接返回（带 header）；
@@ -45,14 +83,16 @@ internal suspend fun resolvePlaybackTarget(
     if (decoded == null) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(rawUrl)
         return PlaybackTarget(url = normalized, headers = emptyMap(), mime = probeVodContainerMime(normalized))
+            .withFallbackPlaybackUserAgent()
     }
     if (!decoded.needsSniff) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(decoded.url)
+        val headers = normalizePlaybackHeaders(decoded.headers)
         return PlaybackTarget(
             url = normalized,
-            headers = decoded.headers,
-            mime = probeVodContainerMime(normalized, decoded.headers),
-        )
+            headers = headers,
+            mime = probeVodContainerMime(normalized, headers),
+        ).withFallbackPlaybackUserAgent()
     }
     if (!allowSniff) return null
     // 全局 parses/jx 解析接口优先：JSON 接口直出直链；失败再走 WebView 嗅探兜底。
@@ -65,11 +105,12 @@ internal suspend fun resolvePlaybackTarget(
     )
     if (resolved.direct != null) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(resolved.direct.url)
+        val headers = normalizePlaybackHeaders(resolved.direct.headers)
         return PlaybackTarget(
             url = normalized,
-            headers = resolved.direct.headers,
-            mime = probeVodContainerMime(normalized, resolved.direct.headers),
-        )
+            headers = headers,
+            mime = probeVodContainerMime(normalized, headers),
+        ).withFallbackPlaybackUserAgent()
     }
     // 站点级 click 脚本优先（对齐 FongMi：站点 click 覆盖 parse 自带 click）。
     val clickScript = decoded.clickScript.ifBlank { resolved.click }
@@ -91,11 +132,12 @@ internal suspend fun resolvePlaybackTarget(
             key.equals("User-Agent", ignoreCase = true)
     }
     val sniffedUrl = SpiderProxyServer.normalizePlaybackUrl(sniffed.url)
+    val mergedHeaders = normalizePlaybackHeaders(decoded.headers + sniffHeaders)
     return PlaybackTarget(
         url = sniffedUrl,
-        headers = decoded.headers + sniffHeaders,
-        mime = probeVodContainerMime(sniffedUrl, sniffHeaders),
-    )
+        headers = mergedHeaders,
+        mime = probeVodContainerMime(sniffedUrl, mergedHeaders),
+    ).withFallbackPlaybackUserAgent()
 }
 
 /**

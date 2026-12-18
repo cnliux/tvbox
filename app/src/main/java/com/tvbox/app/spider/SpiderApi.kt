@@ -94,18 +94,45 @@ internal class SpiderApi(
         val updated = resp.list.map { vod ->
             val pic = vod.vodPic
             if (pic.isBlank()) return@map vod
-            val fixed = SpiderProxyServer.resolveIfProxy(pic.trim())
-            val final = if (fixed.startsWith("/") && siteRoot.isNotEmpty()) siteRoot + fixed else fixed
+            // JSON 数组/方括号/引号包裹形态（["https://...jpg"]）：取第一条再去引号，否则图片 URL 非法。
+            val text = pic.trim()
+            val bracket = text.removePrefix("[").substringBefore("]").trim()
+            val candidate = (if (text.startsWith("[") && bracket.isNotEmpty()) bracket else text)
+                .trim().trim('"', '\'').trim()
+            if (candidate.isEmpty()) return@map vod
+            val fixed = SpiderProxyServer.resolveIfProxy(candidate)
+            val final = when {
+                // 协议相对地址补 https（Coil 不认 // 开头的地址）。
+                fixed.startsWith("//") -> "https:$fixed"
+                fixed.startsWith("http://", ignoreCase = true) ||
+                    fixed.startsWith("https://", ignoreCase = true) -> fixed
+                fixed.startsWith("/") && siteRoot.isNotEmpty() -> siteRoot + fixed
+                !fixed.contains("://") && siteRoot.isNotEmpty() -> "$siteRoot/$fixed"
+                else -> fixed
+            }
             if (final == pic) vod else { changed = true; vod.copy(vodPic = final) }
         }
         return if (changed) resp.copy(list = updated) else resp
     }
 
-    /** 站点 api 的 scheme://host 根（图片相对路径的拼接基准）；api 非法时返回空。 */
-    private fun siteRoot(): String = runCatching {
-        val uri = java.net.URI(source.api.trim())
-        if (uri.scheme != null && uri.host != null) "${uri.scheme}://${uri.host}" else ""
-    }.getOrDefault("")
+    /** 站点 scheme://host 根（图片相对路径的拼接基准）：优先 api，其次 ext（部分爬虫 ext 即采集站地址）。 */
+    private fun siteRoot(): String {
+        for (candidate in listOf(source.api.trim(), source.ext.trim())) {
+            if (candidate.isEmpty()) continue
+            val root = runCatching {
+                val uri = java.net.URI(candidate)
+                if (uri.scheme != null && uri.host != null &&
+                    (uri.scheme.equals("http", true) || uri.scheme.equals("https", true))
+                ) {
+                    "${uri.scheme}://${uri.host}"
+                } else {
+                    ""
+                }
+            }.getOrDefault("")
+            if (root.isNotEmpty()) return root
+        }
+        return ""
+    }
 
     /** 分类筛选 extend 转 catvod 要求的 LinkedHashMap（保序，站点按声明顺序拼接参数）。 */
     private fun extMap(extend: Map<String, String>): LinkedHashMap<String, String> = LinkedHashMap(extend)
@@ -194,6 +221,7 @@ internal class SpiderApi(
                 val rebuilt = runCatching {
                     SpiderPlaybackResolver.resolveDetailPlayUrls(
                         spider, vod.vodPlayFrom, vod.vodPlayUrl, playUrlCache, source.click, source.timeoutSec,
+                        siteHeaders = parseSiteHeaderForPlayback(source.header),
                     )
                 }.onFailure { TLog.w("SpiderApi") { "播放解析失败: ${it.message}" } }.getOrNull()
                 if (rebuilt.isNullOrBlank() || rebuilt == vod.vodPlayUrl) vod else vod.copy(vodPlayUrl = rebuilt)

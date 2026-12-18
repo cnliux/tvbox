@@ -140,7 +140,7 @@ object SourceConfigCodec {
                         quickSearch = site.quickSearch != 0,
                         type = site.type,
                         filterable = site.filterable != 0,
-                        header = site.headerAsString(),
+                        header = headerJson(siteHeaderMap(site)),
                         categories = site.categoriesAsString(),
                         click = site.click,
                         timeoutSec = site.timeout,
@@ -159,7 +159,7 @@ object SourceConfigCodec {
                             id = "custom_${stableId(normalized)}",
                             name = name.ifBlank { normalized.substringAfter("//").substringBefore('/') },
                             baseUrl = normalized,
-                            header = parseHeaderText(site.headerAsString()),
+                            header = siteHeaderMap(site),
                         )
                     } else skipped++
                 }
@@ -281,7 +281,7 @@ object SourceConfigCodec {
                             searchable = item.intOrNull("searchable")?.let { it != 0L } ?: true,
                             quickSearch = item.intOrNull("quickSearch")?.let { it != 0L } ?: false,
                             filterable = item.intOrNull("filterable")?.let { it != 0L } ?: true,
-                            header = item.jsonFieldAsString("header"),
+                            header = headerJson(mergeSiteUa(parseHeader(item["header"]), item.stringOrNull("ua").orEmpty())),
                             categories = item.jsonFieldAsString("categories"),
                         )
                     }
@@ -297,7 +297,7 @@ object SourceConfigCodec {
                             id = "custom_${stableId(normalized)}",
                             name = name,
                             baseUrl = normalized,
-                            header = parseHeader(item["header"]),
+                            header = mergeSiteUa(parseHeader(item["header"]), item.stringOrNull("ua").orEmpty()),
                         )
                     }
                 }
@@ -395,7 +395,7 @@ object SourceConfigCodec {
                 name = (item.stringOrNull("name") ?: "").trim()
                     .ifBlank { normalized.substringAfter("//").substringBefore('/') },
                 baseUrl = normalized,
-                header = parseHeader(item["header"]),
+                header = mergeSiteUa(parseHeader(item["header"]), item.stringOrNull("ua").orEmpty()),
             )
         }
         return Result(
@@ -501,10 +501,46 @@ object SourceConfigCodec {
         }.getOrDefault(emptyMap())
     }
 
-    private fun JsonObject.toStringMap(): Map<String, String> = entries.mapNotNull { (key, value) ->
-        val text = (value as? JsonPrimitive)?.content?.trim().orEmpty()
-        if (key.isBlank() || text.isBlank()) null else key to text
-    }.toMap()
+    /** 解析站点级 header：支持 JSON 对象与「内嵌 JSON 的字符串」两种生态写法；`ua` 归一成 `User-Agent`。 */
+    private fun JsonObject.toStringMap(): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        entries.forEach { (key, value) ->
+            val text = (value as? JsonPrimitive)?.content?.trim().orEmpty()
+            val k = key.trim()
+            if (k.isEmpty() || text.isEmpty()) return@forEach
+            val normalized = if (k.equals("ua", ignoreCase = true)) "User-Agent" else k
+            if (result.keys.none { it.equals(normalized, ignoreCase = true) }) result[normalized] = text
+        }
+        return result
+    }
+
+    /** 站点级 header + 独立 `ua` 字段合并（header 已声明 UA 时以 header 为准）。 */
+    private fun mergeSiteUa(base: Map<String, String>, ua: String): Map<String, String> {
+        val trimmed = ua.trim()
+        if (trimmed.isEmpty()) return base
+        if (base.keys.any { it.equals("User-Agent", ignoreCase = true) }) return base
+        return base + ("User-Agent" to trimmed)
+    }
+
+    /** webtv 站点有效请求头：header 对象/字符串 + ext 内嵌头部/ua + 独立 ua 字段（header 优先）。 */
+    private fun siteHeaderMap(site: com.tvbox.app.spider.WebSite): Map<String, String> {
+        var result = parseHeaderText(site.headerAsString())
+        val ext = site.ext
+        if (ext is JsonObject) {
+            val extHeader = parseHeader(ext["header"])
+            if (extHeader.isNotEmpty()) result = extHeader + result
+            result = mergeSiteUa(result, ext.stringOrNull("ua").orEmpty())
+        }
+        return mergeSiteUa(result, site.ua)
+    }
+
+    /** Map → header JSON 文本（SpiderSource.header 的存储格式）。 */
+    private fun headerJson(map: Map<String, String>): String {
+        if (map.isEmpty()) return ""
+        return kotlinx.serialization.json.JsonObject(
+            map.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) },
+        ).toString()
+    }
 
     private fun JsonObject.stringOrNull(key: String): String? {
         val primitive = this[key] as? kotlinx.serialization.json.JsonPrimitive ?: return null

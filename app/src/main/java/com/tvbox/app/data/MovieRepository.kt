@@ -674,10 +674,7 @@ class DefaultMovieRepository(
             api.getVod(
                 action = "videolist",
                 ids = RawVodIdStore.resolve(line.id, matched.id) ?: matched.id.toString(),
-            )
-                .list
-                .firstOrNull()
-                ?.toDomainOrNull(line)
+            ).primaryPlayableMovieOrNull(line)
         }
     }
 
@@ -786,10 +783,7 @@ class DefaultMovieRepository(
             api.getVod(
                 action = "videolist",
                 ids = RawVodIdStore.resolve(line.id, id) ?: id.toString(),
-            )
-                .list
-                .firstOrNull()
-                ?.toDomainOrNull(line)
+            ).primaryPlayableMovieOrNull(line)
         }
         detailsCache.put(key, detail, nowMs() + DETAIL_CACHE_TTL_MS)
         return detail

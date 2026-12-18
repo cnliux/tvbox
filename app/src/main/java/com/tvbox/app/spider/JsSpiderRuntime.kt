@@ -743,15 +743,18 @@ internal class SpiderJs(
     }
 }
 
-/** 站点级请求头（source.header JSON）作为 req 的默认头。 */
+/** 站点级请求头（source.header JSON）作为 req 的默认头；`ua` 别名归一成 `User-Agent`。 */
 internal fun parseSpiderSiteHeader(headerJson: String): Map<String, String> {
     if (headerJson.isBlank()) return emptyMap()
     return runCatching {
         val obj = JSONObject(headerJson)
         val map = LinkedHashMap<String, String>()
         obj.keys().forEach { key ->
-            val value = obj.opt(key)?.toString()
-            if (!value.isNullOrBlank()) map[key] = value
+            val value = obj.opt(key)?.toString()?.trim().orEmpty()
+            val k = key.trim()
+            if (k.isEmpty() || value.isEmpty()) return@forEach
+            val normalized = if (k.equals("ua", ignoreCase = true)) "User-Agent" else k
+            if (map.keys.none { it.equals(normalized, ignoreCase = true) }) map[normalized] = value
         }
         map
     }.getOrDefault(emptyMap())

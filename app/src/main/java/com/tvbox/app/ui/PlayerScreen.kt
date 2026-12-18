@@ -405,34 +405,30 @@ fun PlayerScreen(
      * - 嗅探包装（parse=1）：缓存优先，未缓存时互斥嗅探（失败记入失败表，不再重试）。
      */
     suspend fun resolveVodTarget(index: Int, rawUrl: String): PlaybackTarget? {
+        if (rawUrl.isBlank()) return null
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
-        if (decoded == null) {
-            return PlaybackTarget(url = com.tvbox.app.spider.SpiderProxyServer.normalizePlaybackUrl(rawUrl), headers = emptyMap())
-        }
-        if (!decoded.needsSniff) {
-            return PlaybackTarget(
-                url = com.tvbox.app.spider.SpiderProxyServer.normalizePlaybackUrl(decoded.url),
-                headers = decoded.headers,
-            )
-        }
+        val needsSniff = decoded?.needsSniff == true
+        // 直链/带 header 直链与嗅探目标共用目标缓存：起播不重复探测容器类型。
         vodSniffedTargets[index]?.let { return it }
-        if (index in vodSniffFailedIndexes.value) return null
+        if (needsSniff && index in vodSniffFailedIndexes.value) return null
         val key = state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()
-        vodSniffingKey = key
+        if (needsSniff) vodSniffingKey = key
         try {
             return vodSniffMutex.withLock {
                 vodSniffedTargets[index]?.let { return@withLock it }
-                if (index in vodSniffFailedIndexes.value) return@withLock null
-                val target = resolvePlaybackTarget(context, rawUrl, allowSniff = true)
+                if (needsSniff && index in vodSniffFailedIndexes.value) return@withLock null
+                // 统一走 resolvePlaybackTarget：直链也补齐 UA 兜底与无扩展名容器类型探测；
+                // 只有嗅探目标才开 WebView（直链 allowSniff=false 零开销）。
+                val target = resolvePlaybackTarget(context, rawUrl, allowSniff = needsSniff)
                 if (target != null) {
                     vodSniffedTargets[index] = target
-                } else {
+                } else if (needsSniff) {
                     vodSniffFailedIndexes.value = vodSniffFailedIndexes.value + index
                 }
                 target
             }
         } finally {
-            if (vodSniffingKey == key) vodSniffingKey = null
+            if (needsSniff && vodSniffingKey == key) vodSniffingKey = null
         }
     }
 
@@ -440,17 +436,28 @@ fun PlayerScreen(
     fun buildVodMediaItem(index: Int, rawUrl: String, target: PlaybackTarget?): MediaItem {
         val builder = MediaItem.Builder()
             .setMediaId(state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty())
-        if (target != null) {
-            builder.setUri(target.url)
+        // 队列里的其余集可能尚未解析：直链包装（带 header）在此同步解包成真实直链 + header，
+        // 否则切到该集时 ExoPlayer 直接拿到 tvbox-play:// 伪协议（无法识别 scheme）；
+        // 嗅探占位集仍保留占位，由按需嗅探 effect 解析替换。
+        val effective = target ?: com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
+            ?.takeUnless { it.needsSniff }
+            ?.let { wrapped ->
+                PlaybackTarget(
+                    url = com.tvbox.app.spider.SpiderProxyServer.normalizePlaybackUrl(wrapped.url),
+                    headers = wrapped.headers,
+                ).withFallbackPlaybackUserAgent()
+            }
+        if (effective != null) {
+            builder.setUri(effective.url)
             // 无扩展名直链探测出的真实容器类型：设置 MediaItem.mimeType，让 ExoPlayer
             // 选对 HLS/FLV/TS 的 MediaSource/抽取器，规避「容器不支持」导致的 E-301 黑屏。
-            if (target.mime.isNotBlank()) builder.setMimeType(target.mime)
-            if (target.headers.isNotEmpty()) {
+            if (effective.mime.isNotBlank()) builder.setMimeType(effective.mime)
+            if (effective.headers.isNotEmpty()) {
                 // FongMi 口径：header 放 requestMetadata.extras Bundle（RequestMetadata.Builder
                 // 没有 setHttpRequestHeaders），由 headerAwareMediaSourceFactory 在 createMediaSource
                 // 时取出并落到 DataSource 工厂默认头（HLS 分段也能带上）。
                 val extras = android.os.Bundle()
-                target.headers.forEach { (key, value) -> extras.putString(key, value) }
+                effective.headers.forEach { (key, value) -> extras.putString(key, value) }
                 builder.setRequestMetadata(
                     MediaItem.RequestMetadata.Builder().setExtras(extras).build(),
                 )
@@ -1020,9 +1027,22 @@ fun PlayerScreen(
     LaunchedEffect(player, source, state.playerEpisodeIndex, vodSniffRequestNonce) {
         val index = state.playerEpisodeIndex
         val raw = source.episodes.getOrNull(index)?.url ?: return@LaunchedEffect
-        val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw)
-        if (decoded == null || !decoded.needsSniff) return@LaunchedEffect
+        val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw) ?: return@LaunchedEffect
         if (!isCurrentPlayback()) return@LaunchedEffect
+        if (!decoded.needsSniff) {
+            // 直链包装集：建队列时已同步解包（URL+header 正确）；仅当无扩展名地址缺少容器类型时
+            // 补一次 mime 探测并替换当前 MediaItem，避免 E-301「容器/编码不支持」。
+            val current = player.currentMediaItem ?: return@LaunchedEffect
+            if (current.localConfiguration?.mimeType != null) return@LaunchedEffect
+            val bare = decoded.url.substringBefore('?').substringBefore('#')
+            if (bare.contains('.')) return@LaunchedEffect
+            val target = resolveVodTarget(index, raw) ?: return@LaunchedEffect
+            if (target.mime.isBlank()) return@LaunchedEffect
+            player.replaceMediaItem(player.currentMediaItemIndex, buildVodMediaItem(index, raw, target))
+            player.prepare()
+            session.preparePlayback(player)
+            return@LaunchedEffect
+        }
         val target = resolveVodTarget(index, raw) ?: return@LaunchedEffect
         // 已在播解析结果（初始起播直接带了目标）则不重复换源。
         val currentUri = runCatching {
@@ -1620,6 +1640,27 @@ fun PlayerScreen(
                 ),
             )
         }
+        // 播放信息面板展示当前实际请求头（UA/Referer）：与播放数据源口径一致，便于排查 403。
+        val chromeRequestHeaders = remember(source, currentEpisodeIndex, vodSniffedTargets.size) {
+            normalizePlaybackHeaders(
+                vodSniffedTargets[currentEpisodeIndex]?.headers
+                    ?: com.tvbox.app.spider.PlaybackPlayUrl.decode(
+                        source.episodes[currentEpisodeIndex].url,
+                    )?.headers
+                    ?: emptyMap(),
+            )
+        }
+        val chromeRequestUserAgent = run {
+            val headerUa = chromeRequestHeaders.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+            headerUa ?: playbackFallbackUserAgent(
+                runCatching {
+                    java.net.URI(chromePlaybackUrls.firstOrNull()?.url.orEmpty()).host
+                }.getOrNull().orEmpty(),
+            )
+        }
+        val chromeRequestReferer = chromeRequestHeaders.entries
+            .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
         // 卡顿优化：本页每 250ms 进度 tick 重组一次，capabilities/actions 若就地重建，
         // 共享层按引用做的 remember 缓存会全部失效，控件树（顶栏/面板/功能行）每 tick 白白重组。
         // 这里显式记忆：lambda 只捕获 remember 的稳定实例与 by-remember 委托变量，
@@ -1819,6 +1860,8 @@ fun PlayerScreen(
                 decoderStrategy = state.appSettings.decoderStrategy,
                 decoderFallbackKinds = HardwareDecoderFallbackNotice.kinds,
                 playbackUrls = chromePlaybackUrls,
+                playbackUserAgent = chromeRequestUserAgent,
+                playbackReferer = chromeRequestReferer,
             ),
             capabilities = chromeCapabilities,
             hiddenControls = state.appSettings.playerHiddenControls,

@@ -197,7 +197,7 @@ data class VodDto(
             name = cleanHtml(vodName),
             typeId = typeId,
             typeName = cleanHtml(typeName),
-            posterUrl = normalizePosterUrl(vodPic),
+            posterUrl = normalizePosterUrl(vodPic, apiLine),
             remarks = cleanHtml(vodRemarks),
             year = cleanHtml(vodYear),
             area = cleanHtml(vodArea),
@@ -235,6 +235,17 @@ private fun isDirectMediaUrl(url: String): Boolean {
     return listOf(".m3u8", ".mp4", ".flv", ".ts", ".mkv", ".m4a", ".mp3").any(path::endsWith)
 }
 
+/**
+ * 详情响应 → 可播放 Movie：补齐 parse/jx 嗅探包装与站点级请求头（与列表口径一致）。
+ * 此前详情走 `toDomainOrNull` 直出，丢了站点头与嗅探包装，导致「列表能播、点进详情起播 403 / 拿到网页地址」。
+ */
+internal fun MacCmsResponse.primaryPlayableMovieOrNull(apiLine: ApiLine): Movie? {
+    val needsPlayParse = parse != 0 || jx != 0
+    return list.firstOrNull()
+        ?.toDomainOrNull(apiLine, needsPlayParse = needsPlayParse)
+        ?.withPlaybackHeaders(apiLine.headers)
+}
+
 /** 站点级 header 挂到每一集播放地址上（播放器/投屏复用 `tvbox-play://` 包装）。 */
 private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
     if (headers.isEmpty()) return this
@@ -242,8 +253,22 @@ private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
         playSources = playSources.map { source ->
             source.copy(
                 episodes = source.episodes.map { episode ->
-                    if (PlaybackPlayUrl.isWrapped(episode.url)) {
-                        episode
+                    val wrapped = PlaybackPlayUrl.decode(episode.url)
+                    if (wrapped != null) {
+                        // 已包装（parse=1 嗅探占位 / 已带 playerContent header）：站点头并入包装，
+                        // playerContent 显式头优先，站点头补齐缺失项；不再整条跳过导致站点头丢失。
+                        val merged = headers + wrapped.headers
+                        episode.copy(
+                            url = PlaybackPlayUrl.encode(
+                                url = wrapped.url,
+                                headers = merged,
+                                needsSniff = wrapped.needsSniff,
+                                flag = wrapped.flag,
+                                parseDirective = wrapped.parseDirective,
+                                clickScript = wrapped.clickScript,
+                                timeoutSec = wrapped.timeoutSec,
+                            ),
+                        )
                     } else {
                         episode.copy(url = PlaybackPlayUrl.encode(episode.url, headers, needsSniff = false))
                     }
@@ -253,12 +278,26 @@ private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
     )
 }
 
-private fun normalizePosterUrl(raw: String): String {
-    val normalized = raw.trim()
-        .removePrefix("[")
-        .substringBefore("]")
-        .ifBlank { raw.trim() }
-    return if (normalized.startsWith("//")) "https:$normalized" else normalized
+private fun normalizePosterUrl(raw: String, apiLine: ApiLine): String {
+    val text = raw.trim()
+    if (text.isEmpty()) return ""
+    // 部分源把 vod_pic 写成 JSON 数组（["https://...jpg"]）或方括号包裹：取第一条并去引号。
+    val bracket = text.removePrefix("[").substringBefore("]").trim()
+    val candidate = if (text.startsWith("[") && bracket.isNotEmpty()) bracket else text
+    val cleaned = candidate.trim().trim('"', '\'').trim()
+    if (cleaned.isEmpty()) return ""
+    val siteRoot = runCatching {
+        val uri = java.net.URI(apiLine.baseUrls.firstOrNull().orEmpty())
+        if (uri.scheme != null && uri.host != null) "${uri.scheme}://${uri.host}" else ""
+    }.getOrDefault("")
+    return when {
+        cleaned.startsWith("//") -> "https:$cleaned"
+        cleaned.startsWith("http://", ignoreCase = true) || cleaned.startsWith("https://", ignoreCase = true) -> cleaned
+        // 站内相对路径（/upload/x.jpg）补站点根，否则 Coil 拿到相对地址必失败（「缺少封面」）。
+        cleaned.startsWith("/") && siteRoot.isNotEmpty() -> siteRoot + cleaned
+        !cleaned.contains("://") && siteRoot.isNotEmpty() -> "$siteRoot/$cleaned"
+        else -> cleaned
+    }
 }
 
 private fun JsonElement?.asInt(defaultValue: Int): Int {

@@ -86,16 +86,22 @@ private object ImageHeaderInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val url = request.url
-        var builder = request.newBuilder()
-        if (request.header("User-Agent") == null) {
-            // 设置未推入前 GlobalUserAgent 可能为空：空 UA 会被图床直接拒，回退内置默认。
-            val ua = com.tvbox.app.data.network.GlobalUserAgent.valueForHost(url.host)
-                .ifBlank { com.tvbox.app.domain.UserAgentSetting.Default }
-            builder = builder.header("User-Agent", ua)
-        }
-        if (request.header("Referer") == null) {
+        val explicitUa = request.header("User-Agent")
+        val explicitReferer = request.header("Referer")
+        // 设置未推入前 GlobalUserAgent 可能为空：空 UA 会被图床直接拒，回退内置默认。
+        val ua = explicitUa ?: com.tvbox.app.data.network.GlobalUserAgent.valueForHost(url.host)
+            .ifBlank { com.tvbox.app.domain.UserAgentSetting.Default }
+        var builder = request.newBuilder().header("User-Agent", ua)
+        if (explicitReferer == null) {
             builder = builder.header("Referer", "${url.scheme}://${url.host}/")
         }
-        return chain.proceed(builder.build())
+        val response = chain.proceed(builder.build())
+        if (response.isSuccessful || explicitReferer != null) return response
+        if (response.code != 401 && response.code != 403 && response.code != 404) return response
+        // 同源 Referer 被 CDN 防盗链拒绝（白名单只收空参考或站点域）时，去 Referer 再试一次；
+        // UA 仍保留，避免第二轮又因 UA 被抓。解决「封面加载不出来 / 海报全灰」。
+        response.close()
+        val retry = request.newBuilder().header("User-Agent", ua).build()
+        return chain.proceed(retry)
     }
 }

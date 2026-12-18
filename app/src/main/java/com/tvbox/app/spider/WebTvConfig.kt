@@ -64,6 +64,8 @@ data class WebSite(
     val timeout: Int = 0,
     /** 站点级请求头（对象或字符串原样保留），转 SpiderSource 时序列化为 JSON 文本。 */
     val header: JsonElement? = null,
+    /** 站点级 User-Agent（部分配置独立于 header 声明），缺省时并入 header 的 User-Agent。 */
+    val ua: String = "",
     /** 站点级分类限定数组，原样保留。 */
     val categories: JsonElement? = null,
     val genre: String = "",

@@ -359,6 +359,10 @@ internal data class PlayerChromeData(
      */
     val epgUrl: String? = null,
     val epgSourceLabel: String? = null,
+    /** 当前播放请求下发的 User-Agent（信息面板展示，便于排查 403/UA 问题）。 */
+    val playbackUserAgent: String? = null,
+    /** 当前播放请求下发的 Referer（信息面板展示）。 */
+    val playbackReferer: String? = null,
 )
 
 /** 能力清单：这一页支持哪些控件；共享层不再判断“是点播还是直播”。 */
@@ -1309,6 +1313,8 @@ private fun PlayerChromePanel(
             epgNext = data.epgNext,
             epgStale = data.epgStale,
             hasEpg = data.hasEpg,
+            playbackUserAgent = data.playbackUserAgent,
+            playbackReferer = data.playbackReferer,
             onClose = { state.closePanel() },
             modifier = modifier,
         )
@@ -1508,6 +1514,10 @@ internal fun playerInfoRows(
     epgUrl: String? = null,
     /** EPG 源来源标签（用户配置 / 源自带 / 内置默认 / 未设置）；与 [epgUrl] 同进同出。 */
     epgSourceLabel: String? = null,
+    /** 当前播放请求下发的 User-Agent；点播页传入，其余页 null（默认）不渲染。 */
+    playbackUserAgent: String? = null,
+    /** 当前播放请求下发的 Referer；无 Referer 时 null 不渲染。 */
+    playbackReferer: String? = null,
 ): List<PlayerInfoRow> {
     val decoder = info?.decoderName?.takeIf { it.isNotBlank() }
     val actualKind = decoder?.let(::decoderKindLabel)
@@ -1532,6 +1542,8 @@ internal fun playerInfoRows(
             add(PlayerInfoRow("下一档", nextLabel))
         }
         add(PlayerInfoRow("解码策略", decoderStrategy.displayName))
+        if (!playbackUserAgent.isNullOrBlank()) add(PlayerInfoRow("请求 UA", playbackUserAgent))
+        if (!playbackReferer.isNullOrBlank()) add(PlayerInfoRow("Referer", playbackReferer))
         add(PlayerInfoRow("分辨率", formatResolution(info?.videoWidth ?: 0, info?.videoHeight ?: 0)))
         add(PlayerInfoRow("解码器", decoder?.let { "$it · $actualKind" } ?: "—"))
         if (videoFallback) {
@@ -1572,11 +1584,19 @@ private fun PlayerInfoPanel(
     hasEpg: Boolean = false,
     epgUrl: String? = null,
     epgSourceLabel: String? = null,
+    playbackUserAgent: String? = null,
+    playbackReferer: String? = null,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val rows = remember(info, decoderStrategy, fallbackKinds, epgNow, epgNext, epgStale, hasEpg, epgUrl, epgSourceLabel) {
-        playerInfoRows(info, decoderStrategy, fallbackKinds, epgNow, epgNext, epgStale, hasEpg, epgUrl, epgSourceLabel)
+    val rows = remember(
+        info, decoderStrategy, fallbackKinds, epgNow, epgNext, epgStale, hasEpg, epgUrl,
+        epgSourceLabel, playbackUserAgent, playbackReferer,
+    ) {
+        playerInfoRows(
+            info, decoderStrategy, fallbackKinds, epgNow, epgNext, epgStale, hasEpg, epgUrl,
+            epgSourceLabel, playbackUserAgent, playbackReferer,
+        )
     }
     val listState = rememberLazyListState()
     val firstFocus = remember { FocusRequester() }
@@ -2096,6 +2116,8 @@ private fun PlayerChromeMobilePanel(
                         data.hasEpg,
                         data.epgUrl,
                         data.epgSourceLabel,
+                        data.playbackUserAgent,
+                        data.playbackReferer,
                     ) {
                         playerInfoRows(
                             data.playbackInfo,
@@ -2107,6 +2129,8 @@ private fun PlayerChromeMobilePanel(
                             data.hasEpg,
                             data.epgUrl,
                             data.epgSourceLabel,
+                            data.playbackUserAgent,
+                            data.playbackReferer,
                         )
                     }
                     // 信息行可能超出一屏：限制高度并允许滚动，不挤压上方的进度与功能行。

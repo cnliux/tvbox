@@ -32,6 +32,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.domain.DecoderStrategy
+import com.tvbox.app.data.network.GlobalUserAgent
+import com.tvbox.app.domain.UserAgentSetting
+import com.tvbox.app.domain.partitionUserAgent
+import com.tvbox.app.domain.sanitizedForHttp
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 
 /**
@@ -142,38 +146,52 @@ internal const val DEFAULT_BUFFER_TARGET_MS = 15_000L
  */
 @OptIn(UnstableApi::class)
 internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factory {
-    val httpFactory = DefaultHttpDataSource.Factory()
-        .setAllowCrossProtocolRedirects(true)
-    val delegate = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+    // FongMi ExoUtil.getMediaSourceFactory 同法：每条 MediaItem 单独建数据源工厂。
+    // 之前复用同一个 DefaultHttpDataSource.Factory 反复 setUserAgent/setDefaultRequestProperties，
+    // 上一个 MediaItem 的 UA/Referer 会残留到下一个（切集/换源后请求仍带上一条线路的头）。
+    val typeProbe = DefaultMediaSourceFactory(
+        DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory()),
+    )
     return object : MediaSource.Factory {
+        private var drmSessionManagerProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider? = null
+        private var loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy? = null
+
         override fun createMediaSource(mediaItem: MediaItem): MediaSource {
-            // header 从 requestMetadata.extras 取（FongMi ExoUtil.extractHeaders 同法：
-            // RequestMetadata 没有 httpRequestHeaders 字段，extras 里 key→value 即请求头）。
-            val headers = mediaItem.requestMetadata.extras?.let { extras ->
+            val rawHeaders = mediaItem.requestMetadata.extras?.let { extras ->
                 extras.keySet().mapNotNull { key ->
                     extras.getString(key)?.let { value -> key to value }
                 }.toMap()
             }.orEmpty()
-            if (headers.isNotEmpty()) {
-                val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-                if (!userAgent.isNullOrBlank()) httpFactory.setUserAgent(userAgent)
-                val others = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-                if (others.isNotEmpty()) httpFactory.setDefaultRequestProperties(others)
-            }
+            val cleaned = rawHeaders.sanitizedForHttp()
+            val (headerUa, otherHeaders) = cleaned.partitionUserAgent()
+            val host = mediaItem.localConfiguration?.uri?.host.orEmpty()
+            // 播放请求始终携带 User-Agent（User-Agent 是 Media3 受限请求头，必须走 setUserAgent）：
+            // 优先用播放地址自带的 UA，其次全局/播放作用域 UA，最后内置默认。缺失时 Media3 会发
+            // ExoPlayerLib/... 默认 UA，大量抓取站 CDN 直接 403（表现为 E-202，参考 FongMi 默认注入 UA 口径）。
+            val userAgent = headerUa?.takeIf { it.isNotBlank() }
+                ?: GlobalUserAgent.playbackForHost(host).takeIf { it.isNotBlank() }
+                ?: UserAgentSetting.Default
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setUserAgent(userAgent)
+            if (otherHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(otherHeaders)
+            val delegate = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+            drmSessionManagerProvider?.let(delegate::setDrmSessionManagerProvider)
+            loadErrorHandlingPolicy?.let(delegate::setLoadErrorHandlingPolicy)
             return delegate.createMediaSource(mediaItem)
         }
 
         override fun setDrmSessionManagerProvider(provider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider): MediaSource.Factory {
-            delegate.setDrmSessionManagerProvider(provider)
+            drmSessionManagerProvider = provider
             return this
         }
 
         override fun setLoadErrorHandlingPolicy(policy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy): MediaSource.Factory {
-            delegate.setLoadErrorHandlingPolicy(policy)
+            loadErrorHandlingPolicy = policy
             return this
         }
 
-        override fun getSupportedTypes(): IntArray = delegate.supportedTypes
+        override fun getSupportedTypes(): IntArray = typeProbe.supportedTypes
     }
 }
 

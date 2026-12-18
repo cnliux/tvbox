@@ -70,6 +70,13 @@ internal fun parseHeaderField(element: kotlinx.serialization.json.JsonElement?):
     return result
 }
 
+/** 站点级 header JSON → 播放请求头（仅 UA/Referer/Cookie 白名单，`ua` 归一成 `User-Agent`）。 */
+internal fun parseSiteHeaderForPlayback(headerJson: String): Map<String, String> {
+    val trimmed = headerJson.trim()
+    if (trimmed.isEmpty()) return emptyMap()
+    return parseHeaderField(runCatching { Json.parseToJsonElement(trimmed) }.getOrNull())
+}
+
 /**
  * 解析 playerContent 的返回。
  *
@@ -193,6 +200,8 @@ internal object SpiderPlaybackResolver {
         cache: ConcurrentHashMap<String, String>,
         clickScript: String = "",
         timeoutSec: Int = 0,
+        /** 站点级 header（sites[].header）：作为 playerContent 头的底，显式头覆盖。 */
+        siteHeaders: Map<String, String> = emptyMap(),
     ): String? = withContext(Dispatchers.IO) {
         val flags = vodPlayFrom.split("$$$")
         val groups = vodPlayUrl.split("$$$")
@@ -228,7 +237,13 @@ internal object SpiderPlaybackResolver {
                                     .getOrNull()
                                 val content = parsePlayerContentJson(raw)
                                     ?: return@withPermit
-                                val entry = runCatching { cacheEntryFor(content, ph.flag, clickScript, timeoutSec) }
+                                // 站点头做底、playerContent 显式头覆盖；缺 header 的爬虫源不再裸奔。
+                                val mergedContent = if (siteHeaders.isEmpty()) {
+                                    content
+                                } else {
+                                    content.copy(headers = siteHeaders + content.headers)
+                                }
+                                val entry = runCatching { cacheEntryFor(mergedContent, ph.flag, clickScript, timeoutSec) }
                                     .onFailure { TLog.w("SpiderApi") { "播放条目构建失败 ${ph.flag}/${ph.id}: ${it.message}" } }
                                     .getOrNull()
                                 if (!entry.isNullOrBlank()) {
