@@ -85,6 +85,8 @@ import com.tvbox.app.BuildConfig
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DecoderStrategy
+import com.tvbox.app.domain.NetdiskAuth
+import com.tvbox.app.domain.NetdiskKind
 import com.tvbox.app.domain.dangerousActionConfirmation
 import kotlinx.coroutines.launch
 import com.tvbox.app.data.reset.AndroidFactoryResetDeps
@@ -137,6 +139,21 @@ fun SettingsMobileScreen(
     var confirmClearPlaybackStats by remember { mutableStateOf(false) }
     var confirmResetCategory by remember { mutableStateOf<MobileSettingCategory?>(null) }
     var selectedCategory by remember { mutableStateOf<MobileSettingCategory?>(null) }
+
+    // 网盘登录全屏详情：非空时覆盖整个设置页（WebView 登录）。
+    var netdiskLoginFor by remember { mutableStateOf<NetdiskKind?>(null) }
+
+    netdiskLoginFor?.let { kind ->
+        val account = NetdiskAuth.accountOf(state.appSettings.netdiskAccounts, kind)
+        NetdiskLoginScreen(
+            kind = kind,
+            currentAccount = account,
+            onSaved = { netdiskLoginFor = null },
+            onBack = { netdiskLoginFor = null },
+            onSave = { actions.updateNetdiskAccount(kind, it) },
+        )
+        return
+    }
 
     if (confirmClearHistory) {
         DangerConfirmDialog(
@@ -196,6 +213,7 @@ fun SettingsMobileScreen(
                     onClearPlaybackStats = { confirmClearPlaybackStats = true },
                     onClearHistory = { confirmClearHistory = true },
                     onResetCategory = { confirmResetCategory = it },
+                    onOpenNetdisk = { netdiskLoginFor = it },
                 )
             }
         }
@@ -393,6 +411,7 @@ private fun MobileSettingsDetail(
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
+    onOpenNetdisk: (NetdiskKind) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -450,7 +469,7 @@ private fun MobileSettingsDetail(
                     }
                     MobileSettingCategory.Controls -> ControlsDetail(state, actions)
                     MobileSettingCategory.Search -> SearchDetail(state, actions)
-                    MobileSettingCategory.Sources -> SourcesDetail(state, actions)
+                    MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenNetdisk)
                     MobileSettingCategory.Live -> LiveDetail(state, actions)
                     MobileSettingCategory.Data -> DataDetail(state, actions) {
                         onClearHistory()
@@ -1005,7 +1024,28 @@ private fun ControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 }
 
 @Composable
-private fun SourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
+private fun SourcesDetail(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onOpenNetdisk: (NetdiskKind) -> Unit,
+) {
+    ASection("网盘登录") {
+        NetdiskKind.entries.forEachIndexed { index, kind ->
+            if (index > 0) SettingsGroupDivider()
+            val account = NetdiskAuth.accountOf(state.appSettings.netdiskAccounts, kind)
+            AButtonRow(
+                title = kind.displayName,
+                subtitle = if (account != null) {
+                    account.name.ifBlank { "已登录" }
+                } else {
+                    "未登录 · 扫码后支持直链播放"
+                },
+                label = if (account != null) "已登录" else "登录",
+                onClick = { onOpenNetdisk(kind) },
+            )
+        }
+    }
+    SettingsGroupGap()
     ASection("源管理") {
         // 三行源快管 = 落地页「源快管」的同构放大版；未配置的行用对应色文字强调。
         sourceQuickRows(state).forEachIndexed { index, row ->

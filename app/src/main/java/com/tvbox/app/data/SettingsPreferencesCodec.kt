@@ -188,6 +188,8 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     // S1-06 历史记录策略与 TTL。
     putString(SettingsStorageKeys.HISTORY_POLICY, settings.historyPolicy.storageKey)
     putInt(SettingsStorageKeys.SEARCH_HISTORY_TTL_DAYS, settings.searchHistoryTtlDays)
+    // 网盘登录账号（对标 FongMi）：key=网盘标识，value=凭据 JSON。
+    putString(SettingsStorageKeys.NETDISK_ACCOUNTS, json.encodeToString(settings.netdiskAccounts))
 }
 
 /** 把 DataStore 内容还原成旧快照形状，交给同一套解析函数读取。 */

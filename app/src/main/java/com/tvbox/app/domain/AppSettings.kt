@@ -249,6 +249,46 @@ data class AppSettings(
      * 重新同步与删除。删除时会按记录撤下该订阅导入的视频源与直播源。
      */
     val subscriptionSources: List<SubscriptionSource> = emptyList(),
+    /**
+     * 网盘登录账号（对标 FongMi 网盘登录）：key = 网盘标识（[NetdiskKind.storageKey]），
+     * value = 序列化后的账号凭据 JSON（阿里云盘存 refresh_token、夸克存 cookie）。
+     * 播放网盘直链时由 [NetdiskAuth] 依 host 匹配对应网盘注入鉴权头。
+     */
+    val netdiskAccounts: Map<String, String> = emptyMap(),
+)
+
+/** 支持的网盘类型（对标 FongMi 网盘登录，现阶段先做阿里云盘 + 夸克）。 */
+enum class NetdiskKind(val storageKey: String, val displayName: String, val loginUrl: String) {
+    Aliyun("aliyun", "阿里云盘", "https://www.aliyundrive.com/"),
+    Quark("quark", "夸克网盘", "https://pan.quark.cn/"),
+    ;
+
+    companion object {
+        fun fromStorageKey(value: String?): NetdiskKind? =
+            entries.firstOrNull { it.storageKey == value }
+    }
+}
+
+/**
+ * 一个网盘账号的登录凭据（对标 FongMi 网盘登录）。
+ * - 阿里云盘：登录成功后取页面 `localStorage.token` JSON 里的 `refresh_token`，
+ *   播放直链时用它换取 access_token 作为 Authorization 头；[cookie] 一并保留。
+ * - 夸克网盘：登录后取 `pan.quark.cn` 的 cookie，播放直链时直接作为 Cookie 头下发。
+ */
+@Serializable
+data class NetdiskAccount(
+    /** 登录账号昵称/展示名；未取到时用网盘名。 */
+    val name: String = "",
+    /** 阿里云盘 refresh_token；夸克不填。 */
+    val refreshToken: String = "",
+    /** 阿里云盘 access_token（由 [NetdiskAuth] 用 refresh_token 换取并缓存）。 */
+    val accessToken: String = "",
+    /** access_token 过期时间戳（epoch ms）；0 表示未知/已过期。 */
+    val accessTokenExpiresAtMs: Long = 0L,
+    /** 网盘域 cookie（夸克必须；阿里可选）。 */
+    val cookie: String = "",
+    /** 最近成功登录时间戳。 */
+    val loggedInAtMs: Long = 0L,
 )
 
 /**

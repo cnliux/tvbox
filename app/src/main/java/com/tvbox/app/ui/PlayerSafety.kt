@@ -33,6 +33,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import com.tvbox.app.util.logSafeText
 import com.tvbox.app.domain.DecoderStrategy
 import com.tvbox.app.data.network.GlobalUserAgent
+import com.tvbox.app.domain.GlobalNetdiskAccounts
 import com.tvbox.app.domain.UserAgentSetting
 import com.tvbox.app.domain.partitionUserAgent
 import com.tvbox.app.domain.sanitizedForHttp
@@ -165,6 +166,11 @@ internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factor
             val cleaned = rawHeaders.sanitizedForHttp()
             val (headerUa, otherHeaders) = cleaned.partitionUserAgent()
             val host = mediaItem.localConfiguration?.uri?.host.orEmpty()
+            // 网盘直链鉴权头（对标 FongMi 网盘登录）：host 命中已登录网盘时，合并
+            // 阿里云盘 Authorization / 夸克 Cookie 头；未登录/非网盘直链返回空 map 原样继续。
+            // 调用方显式给的鉴权头优先，网盘注入头只补缺，不覆盖调用方主动给的头。
+            val netdiskHeaders = com.tvbox.app.domain.NetdiskAuth.authHeadersFor(host, GlobalNetdiskAccounts.value)
+            val mergedHeaders = netdiskHeaders + otherHeaders
             // 播放请求始终携带 User-Agent（User-Agent 是 Media3 受限请求头，必须走 setUserAgent）：
             // 优先用播放地址自带的 UA，其次全局/播放作用域 UA，最后内置默认。缺失时 Media3 会发
             // ExoPlayerLib/... 默认 UA，大量抓取站 CDN 直接 403（表现为 E-202，参考 FongMi 默认注入 UA 口径）。
@@ -174,7 +180,7 @@ internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factor
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setUserAgent(userAgent)
-            if (otherHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(otherHeaders)
+            if (mergedHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(mergedHeaders)
             val delegate = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
             drmSessionManagerProvider?.let(delegate::setDrmSessionManagerProvider)
             loadErrorHandlingPolicy?.let(delegate::setLoadErrorHandlingPolicy)

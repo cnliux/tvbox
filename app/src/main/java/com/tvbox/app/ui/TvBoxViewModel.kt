@@ -866,6 +866,8 @@ class TvBoxViewModel(
             // 播放作用域 UA：点播播放器请求/封面兜底按「播放请求 UA」设置生效（unified 时回退全局）。
             com.tvbox.app.data.network.GlobalUserAgent.playbackValue =
                 com.tvbox.app.domain.UaScope.resolve("playback", settings)
+            // 网盘账号：设置加载即推给全局持有点，播放网盘直链注入鉴权头。
+            com.tvbox.app.domain.GlobalNetdiskAccounts.value = settings.netdiskAccounts
             applyLiveSourceConfig(settings)
             val availableApiLines = orderApiLines(repository.apiLines, settings.sourceOrder)
             val allApiLines = allApiLinesFor(settings)
@@ -3617,6 +3619,22 @@ class TvBoxViewModel(
         val sanitized = UserAgentSetting.sanitize(value)
         com.tvbox.app.data.network.GlobalUserAgent.value = UserAgentSetting.resolve(sanitized)
         val settings = _state.value.appSettings.copy(customUserAgent = sanitized)
+        commitSettings(settings)
+    }
+
+    /**
+     * 写入/更新网盘登录账号（对标 FongMi 网盘登录）。[account] 为 null 表示登出该网盘。
+     * 播放网盘直链时 [com.tvbox.app.domain.NetdiskAuth] 读取本字段注入鉴权头。
+     */
+    fun updateNetdiskAccount(kind: com.tvbox.app.domain.NetdiskKind, account: com.tvbox.app.domain.NetdiskAccount?) {
+        val current = _state.value.appSettings.netdiskAccounts
+        val next = if (account == null) {
+            current - kind.storageKey
+        } else {
+            current + (kind.storageKey to kotlinx.serialization.json.Json.encodeToString(account))
+        }
+        com.tvbox.app.domain.GlobalNetdiskAccounts.value = next
+        val settings = _state.value.appSettings.copy(netdiskAccounts = next)
         commitSettings(settings)
     }
 

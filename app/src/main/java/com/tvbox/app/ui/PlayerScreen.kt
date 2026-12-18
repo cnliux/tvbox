@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -861,6 +862,16 @@ fun PlayerScreen(
                     Player.STATE_READY -> {
                         bufferingPlaybackKey = null
                         playbackFinished = false
+                        // 纯音频流（音乐类）：无视频轨则 onVideoSizeChanged/onRenderedFirstFrame 都可能不触发，
+                        // 转圈遮罩会一直盖住封面。用轨道表判定：READY 且无视频轨即视为首帧已出、停掉转圈。
+                        // 注意别覆盖失败态（firstFrameFailure != null 时保留失败卡，等用户重试）。
+                        if (!firstFrameRendered && firstFrameFailure == null) {
+                            val hasVideoGroup = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
+                            if (!hasVideoGroup) {
+                                firstFrameRendered = true
+                                playbackWatchdog.onFirstFrameRendered(System.currentTimeMillis())
+                            }
+                        }
                         if (introSkipPending) {
                             introSkipPending = false
                             val settings = actions.state.value.appSettings
@@ -1611,6 +1622,22 @@ fun PlayerScreen(
         val changeEpisode = { index: Int ->
             if (index in source.episodes.indices) {
                 saveCurrentProgress(player.currentPosition, uiDuration)
+                // 目标集若是嗅探占位（parse=1 且未解析）就直接 seekTo，ExoPlayer 拿到伪协议
+                // 会报错导致「下一集/下一首」点了无响应。这里在切换前先按需解析该集，
+                // 命中缓存时同步替换占位再 seek；未命中则先在队列上放占位、交给按需嗅探 effect
+                // 后台解析替换（与主起播路径一致），避免阻塞点击。
+                val targetRaw = source.episodes[index].url
+                val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(targetRaw)
+                val needsSniff = decoded?.needsSniff == true
+                if (needsSniff && vodSniffedTargets[index] == null && index !in vodSniffFailedIndexes.value) {
+                    castScope.launch {
+                        resolveVodTarget(index, targetRaw)?.let { target ->
+                            if (player.currentMediaItemIndex == index) {
+                                player.replaceMediaItem(index, buildVodMediaItem(index, targetRaw, target))
+                            }
+                        }
+                    }
+                }
                 val skipMs = state.appSettings.introSkipSeconds.toLong() * 1_000L
                 player.seekTo(index, skipMs)
                 introSkipPending = skipMs > 0L

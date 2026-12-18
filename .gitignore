@@ -133,3 +133,9 @@ ys.zip
 ys_src/
 ys_extract/
 ps.pb
+
+# 本地逆向工具链（REA：ghidra/jadx/rizin/node_modules）与设计/审查过程文档，不入库。
+rea/
+spider-generator-design.md
+代码审查与改进建议报告.md
+

@@ -161,6 +161,8 @@ internal object SettingsStorageKeys {
     const val UPDATE_ROLLBACK_HOURS = "update_rollback_hours"
     const val UPDATE_STRONG_REMINDER_ONLY = "update_strong_reminder_only"
     const val CONTINUE_WATCHING_MAX_ITEMS = "continue_watching_max_items"
+    /** 网盘登录账号（key=网盘标识，value=凭据 JSON），对标 FongMi 网盘登录。 */
+    const val NETDISK_ACCOUNTS = "netdisk_accounts"
 }
 
 /** 设置文档的 schema 版本。旧 SharedPreferences 无版本，视为 [LEGACY]；迁移后统一写入 [CURRENT]。 */
@@ -211,6 +213,7 @@ internal fun readLegacySettings(
             json,
             onWarning,
         ),
+        netdiskAccounts = stringMap(SettingsStorageKeys.NETDISK_ACCOUNTS),
         sourceOrder = stringList(SettingsStorageKeys.SOURCE_ORDER),
         blockedSourceIds = stringList(SettingsStorageKeys.BLOCKED_SOURCE_IDS),
         liveSourceUrls = stringList(SettingsStorageKeys.LIVE_SOURCE_URLS),

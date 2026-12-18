@@ -1,0 +1,187 @@
+package com.tvbox.app.domain
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 网盘登录鉴权（对标 FongMi 网盘登录）。
+ *
+ * 账号数据在 [AppSettings.netdiskAccounts]（key=网盘标识，value=账号凭据 JSON）持久化。
+ * 播放网盘直链时由播放器数据源工厂调用 [authHeadersFor] 注入鉴权头：
+ * - 阿里云盘：直链需要 `Authorization: Bearer <access_token>`（由 refresh_token 换取并缓存）；
+ * - 夸克网盘：直链需要 `Cookie: <pan.quark.cn cookie>`。
+ *
+ * 本对象只做纯函数鉴权与 token 换取，不持有账号数据；账号 map 由调用方提供。
+ */
+object NetdiskAuth {
+
+    /** 序列化账号凭据的 Json 配置（与设置 codec 一致，容忍未知字段）。 */
+    val json: Json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        explicitNulls = false
+    }
+
+    // ---- 网盘 host 识别 ----
+
+    /** 阿里云盘域名后缀。aliyun 直链/resolution 的下载地址几乎都落在这几个域。 */
+    private val ALIYUN_HOST_SUFFIXES = listOf("aliyundrive.com", "alipan.com", "aliyundrive.net")
+
+    /** 夸克网盘域名后缀。夸克直链下载地址落在 pan.quark.cn / *.quark.cn 相关域。 */
+    private val QUARK_HOST_SUFFIXES = listOf("quark.cn", "quarkcloud.cn")
+
+    /** 依 host 命中网盘类型；未命中返回 null（非网盘直链，不注入）。 */
+    fun kindForHost(host: String): NetdiskKind? {
+        val h = host.lowercase()
+        if (h.isBlank()) return null
+        return when {
+            ALIYUN_HOST_SUFFIXES.any { h == it || h.endsWith(".$it") } -> NetdiskKind.Aliyun
+            QUARK_HOST_SUFFIXES.any { h == it || h.endsWith(".$it") } -> NetdiskKind.Quark
+            else -> null
+        }
+    }
+
+    // ---- 凭据序列化 ----
+
+    fun encode(account: NetdiskAccount): String = json.encodeToString(account)
+
+    fun decode(raw: String): NetdiskAccount? = try {
+        json.decodeFromString<NetdiskAccount>(raw)
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 从账号 map 取指定网盘的已登录凭据；未登录返回 null。 */
+    fun accountOf(accounts: Map<String, String>, kind: NetdiskKind): NetdiskAccount? =
+        accounts[kind.storageKey]?.let(::decode)
+
+    /** 是否已登录（对应网盘有有效凭据）。 */
+    fun isLoggedIn(accounts: Map<String, String>, kind: NetdiskKind): Boolean =
+        accountOf(accounts, kind)?.let { hasCredential(it, kind) } ?: false
+
+    private fun hasCredential(account: NetdiskAccount, kind: NetdiskKind): Boolean = when (kind) {
+        NetdiskKind.Aliyun -> account.refreshToken.isNotBlank()
+        NetdiskKind.Quark -> account.cookie.isNotBlank()
+    }
+
+    // ---- 鉴权头构建 ----
+
+    /**
+     * 为某 host 的网盘直链构建鉴权请求头。
+     * - 阿里云盘：`Authorization: Bearer <access_token>`（未缓存/过期时尝试换取一次）；
+     * - 夸克网盘：`Cookie: <cookie>`。
+     * 非网盘 host 或未登录返回空 map，调用方原样继续。
+     */
+    fun authHeadersFor(host: String, accounts: Map<String, String>): Map<String, String> {
+        val kind = kindForHost(host) ?: return emptyMap()
+        val account = accountOf(accounts, kind) ?: return emptyMap()
+        return when (kind) {
+            NetdiskKind.Aliyun -> aliyunHeaders(account)
+            NetdiskKind.Quark -> quarkHeaders(account)
+        }
+    }
+
+    private fun aliyunHeaders(account: NetdiskAccount): Map<String, String> {
+        // 优先用缓存的 access_token：进程内缓存 > 持久化字段，未过期直接用。
+        val cached = tokenCache.get(account.refreshToken)
+            ?: account.accessToken.takeIf { it.isNotBlank() && !isExpired(account.accessTokenExpiresAtMs) }
+        if (cached != null) return mapOf("Authorization" to "Bearer $cached")
+        // 无可用 token：用 refresh_token 同步换取一次；失败则回退原始 refresh_token 头（放行，成败由播放结果决定）。
+        val token = refreshAliyunAccessTokenSync(account.refreshToken)
+        if (token != null) {
+            tokenCache.set(account.refreshToken, token)
+            return mapOf("Authorization" to "Bearer $token")
+        }
+        return mapOf("Authorization" to "Bearer ${account.refreshToken}")
+    }
+
+    private fun isExpired(expiresAtMs: Long): Boolean =
+        expiresAtMs <= 0L || expiresAtMs <= System.currentTimeMillis()
+
+    private fun quarkHeaders(account: NetdiskAccount): Map<String, String> =
+        mapOf("Cookie" to account.cookie)
+
+    // ---- 阿里云盘 refresh_token → access_token 换取 ----
+
+    /** 阿里云盘公开 token 接口：用 refresh_token 换 access_token；失败返回 null。 */
+    suspend fun refreshAliyunAccessToken(refreshToken: String): String? =
+        withContext(Dispatchers.IO) { refreshAliyunAccessTokenSync(refreshToken) }
+
+    private fun refreshAliyunAccessTokenSync(refreshToken: String): String? {
+        if (refreshToken.isBlank()) return null
+        return try {
+            val connection = URL("https://api.aliyundrive.com/oauth/access_token")
+                .openConnection() as HttpURLConnection
+            try {
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 8_000
+                connection.readTimeout = 8_000
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 12) TVBox-Android/1.3",
+                )
+                val body = json.encodeToString(TokenReq(refresh_token = refreshToken))
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (connection.responseCode !in 200..299) return null
+                val resp = connection.inputStream.bufferedReader().use { it.readText() }
+                json.parseToJsonElement(resp).jsonObject["access_token"]?.jsonPrimitive?.contentOrNull
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** 阿里云盘 token 换取的请求体。 */
+    @Serializable
+    private data class TokenReq(
+        val grant_type: String = "refresh_token",
+        val refresh_token: String,
+    )
+
+    /**
+     * 进程内 access_token 缓存：避免每次播放都走网络换取。
+     * 仅本次进程有效；持久化 accessToken 由登录成功时经 ViewModel 写入。
+     */
+    private object tokenCache {
+        private var token: String? = null
+        private var refresh: String = ""
+        private var atMs: Long = 0L
+        private const val TTL_MS = 90L * 60L * 1000L
+
+        @Synchronized
+        fun set(refreshToken: String, accessToken: String) {
+            token = accessToken
+            refresh = refreshToken
+            atMs = System.currentTimeMillis()
+        }
+
+        @Synchronized
+        fun get(refreshToken: String): String? {
+            val cached = token ?: return null
+            if (refresh != refreshToken) return null
+            if (System.currentTimeMillis() - atMs > TTL_MS) return null
+            return cached
+        }
+    }
+}
+
+/**
+ * 进程内网盘账号 map 的全局持有点（对标 [com.tvbox.app.data.network.GlobalUserAgent]）：
+ * 播放器数据源工厂（[com.tvbox.app.ui.headerAwareMediaSourceFactory]）在构建请求头时读取，
+ * 由 ViewModel 在设置加载/网盘登录变更时推入，无需把账号逐层传给播放器。
+ */
+object GlobalNetdiskAccounts {
+    @Volatile
+    var value: Map<String, String> = emptyMap()
+}

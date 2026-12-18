@@ -293,6 +293,27 @@ private fun MobileDetailContent(
         // 头部信息作为首项参与同一次滚动，避免嵌套滚动把影片信息裁掉。
         header = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                // 手机端内嵌竖屏点播：激活后顶部以内嵌播放器替代海报，⛶ 可切到全屏 Player 屏。
+                if (state.inlinePlayerActive && canPlay) {
+                    PlayerScreen(
+                        state = state,
+                        actions = actions,
+                        embedded = true,
+                        onExitFullscreen = {
+                            actions.openPlayer(
+                                state.playerSourceIndex,
+                                state.playerEpisodeIndex,
+                                resumePositionForEpisode(
+                                    movie = movie,
+                                    historyItems = state.historyItems,
+                                    sourceIndex = state.playerSourceIndex,
+                                    episodeIndex = state.playerEpisodeIndex,
+                                ),
+                            )
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(sectionGap))
+                }
                 Row(modifier = Modifier.fillMaxWidth()) {
                     PosterImage(
                         movie = movie,
@@ -327,11 +348,22 @@ private fun MobileDetailContent(
                         )
                         Button(
                             onClick = {
-                                actions.openPlayer(
-                                    state.selectedSourceIndex,
-                                    state.selectedEpisodeIndex,
-                                    resumeMs,
-                                )
+                                if (state.inlinePlayerActive) {
+                                    // 内嵌播放中：按钮在原位内嵌切换集数（不跳全屏）。
+                                    actions.openPlayerEmbedded(
+                                        state.selectedSourceIndex,
+                                        state.selectedEpisodeIndex,
+                                        resumeMs,
+                                    )
+                                } else {
+                                    // 未内嵌：点「立即播放/继续播放」激活详情页顶部内嵌竖屏播放器，
+                                    // 与 c842225 的手机端竖屏体验一致；需全屏再点 ⛶。
+                                    actions.openPlayerEmbedded(
+                                        state.selectedSourceIndex,
+                                        state.selectedEpisodeIndex,
+                                        resumeMs,
+                                    )
+                                }
                             },
                             enabled = canPlay,
                         ) {
@@ -388,7 +420,14 @@ private fun MobileDetailContent(
                 )
             }
         },
-        onEpisode = { episodeIndex -> actions.openPlayer(state.selectedSourceIndex, episodeIndex) },
+        onEpisode = { episodeIndex ->
+            // 内嵌播放中：点选集在原位内嵌切换；未内嵌时进全屏 Player 屏。
+            if (state.inlinePlayerActive) {
+                actions.openPlayerEmbedded(state.selectedSourceIndex, episodeIndex)
+            } else {
+                actions.openPlayer(state.selectedSourceIndex, episodeIndex)
+            }
+        },
         modifier = Modifier.fillMaxSize(),
         restoreScrollIndex = actions.detailScrollIndexFor(movie.id, state.selectedSourceIndex),
         onScrollIndexChanged = { index ->

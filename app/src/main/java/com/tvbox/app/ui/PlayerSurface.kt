@@ -30,6 +30,7 @@ import com.tvbox.app.ui.theme.TvColors
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -65,6 +66,20 @@ internal fun PlayerSurface(
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 firstFrameRendered = true
+            }
+
+            // READY 兜底：纯音频流（音乐类）可能既不回调 onRenderedFirstFrame 也不回调
+            // onVideoSizeChanged，仅靠视频尺寸 0x0 无法可靠判定。这里用轨道表判断——
+            // 无视频轨即纯音频，视为"首帧已出"停转圈，并让背景持续显示封面。
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState != Player.STATE_READY) return
+                if (!firstFrameRendered && !isAudioOnly) {
+                    val hasVideoGroup = player?.currentTracks?.groups?.any { it.type == C.TRACK_TYPE_VIDEO } == true
+                    if (!hasVideoGroup) {
+                        isAudioOnly = true
+                        firstFrameRendered = true
+                    }
+                }
             }
 
             // 纯音频流（音乐类）：没有视频轨，onRenderedFirstFrame 永远不会触发，首帧标记
