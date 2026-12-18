@@ -22,10 +22,8 @@ from pathlib import Path
 
 from _common import run
 
-# 内置域名（我们主动请求的高敏域，含 OTA / GitHub 官方源）。用户自导入的源不在此列，
+# 内置域名（我们主动请求的高敏域，含 OTA / GitHub 代理）。用户自导入的源不在此列，
 # 其 http 兼容仍由 base-config 的 cleartextTrafficPermitted=true 承担。
-# 注意：多 CDN 镜像/测速机制（gh-proxy 系代理域）已随 OTA 单线路官方源改造取消，
-# 不再登记；jsDelivr 保留——它是用户自导入订阅/直播源常见的高敏宿主，需强制 HTTPS。
 BUILTIN_DOMAINS: tuple[str, ...] = (
     "douban.com",
     "doubanio.com",
@@ -34,6 +32,11 @@ BUILTIN_DOMAINS: tuple[str, ...] = (
     "github.com",
     "githubusercontent.com",
     "jsdelivr.net",
+    "gh-proxy.com",
+    "gh-proxy.org",
+    "ghproxy.net",
+    "ghfast.top",
+    "hk.gh-proxy.org",
 )
 
 NSC_XML = """<?xml version="1.0" encoding="utf-8"?>

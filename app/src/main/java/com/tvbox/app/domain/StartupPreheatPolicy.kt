@@ -21,7 +21,7 @@ object StartupPreheatPolicy {
     /** 豆瓣热榜缓存（首页「豆瓣热播」路径）。 */
     const val DOUBAN_HOT = "doubanHot"
 
-    /** 更新仓库（后台更新 background_update prefs，更新路径才涉及）。 */
+    /** 更新仓库（后台更新 / OTA CDN 健康度 prefs，更新路径才涉及）。 */
     const val UPDATE_REPO = "updateRepo"
 
     /** 决策预热目标，语义见对象头注释。 */

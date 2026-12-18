@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- DLNA/UPnP 接收端：接收投屏时可能需短暂持锁防止睡眠，依赖 CHANGE_WIFI_MULTICAST_STATE 接收 SSDP 组播。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Android 13+（API 33+）：后台应用展示通知需要此权限，否则 OTA 下载进度在手机上不可见。 -->

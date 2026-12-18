@@ -20,8 +20,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** 嗅探结果：视频直链 + WebView 实际请求时携带的头（Referer 等防盗链信息随请求下发）。 */
 internal data class SniffResult(val url: String, val headers: Map<String, String>)
 
-/** 解析后的播放目标：直链 + 需随播放请求下发的 header（MediaItem.requestMetadata）。 */
-internal data class PlaybackTarget(val url: String, val headers: Map<String, String>)
+/** 解析后的播放目标：直链 + 需随播放请求下发的 header（MediaItem.requestMetadata）。
+ *  [mime] 为探测到的容器类型（m3u8/flv/ts 等），非空时经 MediaItem.mimeType 让 ExoPlayer
+ *  选对 MediaSource/抽取器，规避无扩展名地址触发 E-301「容器/编码不支持」。 */
+internal data class PlaybackTarget(
+    val url: String,
+    val headers: Map<String, String>,
+    val mime: String = "",
+)
 
 /**
  * 把集地址解析为可播放目标（PlayerScreen 用）：
@@ -37,10 +43,16 @@ internal suspend fun resolvePlaybackTarget(
     if (rawUrl.isBlank()) return null
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded == null) {
-        return PlaybackTarget(url = SpiderProxyServer.normalizePlaybackUrl(rawUrl), headers = emptyMap())
+        val normalized = SpiderProxyServer.normalizePlaybackUrl(rawUrl)
+        return PlaybackTarget(url = normalized, headers = emptyMap(), mime = probeVodContainerMime(normalized))
     }
     if (!decoded.needsSniff) {
-        return PlaybackTarget(url = SpiderProxyServer.normalizePlaybackUrl(decoded.url), headers = decoded.headers)
+        val normalized = SpiderProxyServer.normalizePlaybackUrl(decoded.url)
+        return PlaybackTarget(
+            url = normalized,
+            headers = decoded.headers,
+            mime = probeVodContainerMime(normalized, decoded.headers),
+        )
     }
     if (!allowSniff) return null
     // 全局 parses/jx 解析接口优先：JSON 接口直出直链；失败再走 WebView 嗅探兜底。
@@ -52,9 +64,11 @@ internal suspend fun resolvePlaybackTarget(
         parseDirective = decoded.parseDirective,
     )
     if (resolved.direct != null) {
+        val normalized = SpiderProxyServer.normalizePlaybackUrl(resolved.direct.url)
         return PlaybackTarget(
-            url = SpiderProxyServer.normalizePlaybackUrl(resolved.direct.url),
+            url = normalized,
             headers = resolved.direct.headers,
+            mime = probeVodContainerMime(normalized, resolved.direct.headers),
         )
     }
     // 站点级 click 脚本优先（对齐 FongMi：站点 click 覆盖 parse 自带 click）。
@@ -76,10 +90,32 @@ internal suspend fun resolvePlaybackTarget(
             key.equals("Cookie", ignoreCase = true) ||
             key.equals("User-Agent", ignoreCase = true)
     }
+    val sniffedUrl = SpiderProxyServer.normalizePlaybackUrl(sniffed.url)
     return PlaybackTarget(
-        url = SpiderProxyServer.normalizePlaybackUrl(sniffed.url),
+        url = sniffedUrl,
         headers = decoded.headers + sniffHeaders,
+        mime = probeVodContainerMime(sniffedUrl, sniffHeaders),
     )
+}
+
+/**
+ * 无扩展名直链的容器类型探测（VOD 版，复用直播探测逻辑）。
+ *
+ * media3 的 `DefaultMediaSourceFactory` 只按 URI 后缀猜容器，猜不出来就退化成
+ * progressive 抽取器嗅探——文本 m3u8 / FLV / MPEG-TS 不满足任何抽取器签名，于是抛
+ * `ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED`（E-301「容器/编码不支持」），而线路本身是好的。
+ * 这里对无明确扩展名的 http(s) 直链做一次轻量探测（Range 只读头部字节），
+ * 还原真实 mime 交给 [com.tvbox.app.ui.PlayerScreen.buildVodMediaItem] 设置到 MediaItem.mimeType，
+ * 让 ExoPlayer 选对 HLS/FLV/TS 的 MediaSource。带明确扩展名或非 http 地址不探测、返回空串。
+ */
+private suspend fun probeVodContainerMime(
+    url: String,
+    headers: Map<String, String> = emptyMap(),
+): String {
+    if (!url.startsWith("http", ignoreCase = true)) return ""
+    // 带明确扩展名交由 media3 自行判断（probeLiveLineMimeType 内部对已知扩展名也直接返回未知）。
+    if (url.substringBefore('?').substringBefore('#').contains('.')) return ""
+    return com.tvbox.app.domain.probeLiveLineMimeType(url, headers)
 }
 
 /**

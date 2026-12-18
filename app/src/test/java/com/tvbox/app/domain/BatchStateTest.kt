@@ -54,6 +54,45 @@ class BatchStateTest {
     }
 
     @Test
+    fun cdnPreferenceSelectsOneLineAndFallsBackSafely() {
+        assertEquals(CdnPreference(), decodeCdnPreference(null))
+        assertEquals(CdnPreference(), decodeCdnPreference("v9|Manual|origin"))
+        val pref = CdnPreference(CdnSelectionMode.Manual, "gh-proxy.org")
+        assertEquals(pref, decodeCdnPreference(encodeCdnPreference(pref)))
+        val candidates = buildOtaApkCandidates(
+            "https://github.com/cnliux/tvbox/releases/download/v1.0.2/juhe-video-v1.0.2.apk",
+        )
+        assertEquals("gh-proxy.org", applyCdnPreference(candidates, pref).first().id)
+        assertEquals(
+            candidates,
+            applyCdnPreference(candidates, CdnPreference(CdnSelectionMode.Manual, "missing")),
+        )
+        assertEquals(
+            candidates,
+            applyCdnPreference(candidates, CdnPreference()),
+        )
+    }
+
+    @Test
+    fun cdnProbePlanSplitsBudgetWithFloor() {
+        val candidates = buildOtaManifestCandidates().take(3)
+        val plan = buildCdnProbePlan(candidates, budgetMs = 3_000L, maxProbes = 3)
+        assertEquals(3, plan.size)
+        assertEquals(listOf(1_000L, 1_000L, 1_000L), plan.map { it.second })
+        assertEquals(300L, buildCdnProbePlan(candidates, budgetMs = 100L, maxProbes = 2).first().second)
+        assertTrue(buildCdnProbePlan(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun cdnStatusLabelUsesOnlyLocalCounters() {
+        assertEquals("未使用", cdnStatusLabel(OtaCdnHealth(), 10_000L))
+        val failed = OtaCdnHealth().afterFailure(1_000L).afterFailure(2_000L)
+        assertEquals("连续失败 2 次", cdnStatusLabel(failed, 3_000L))
+        val healthy = OtaCdnHealth().afterSuccess(1_000L, 800L)
+        assertTrue(cdnStatusLabel(healthy, 61_000L).contains("最快 800ms"))
+    }
+
+    @Test
     fun startupTimelineAndFrameMetricsArePure() {
         val timeline = StartupTimeline()
             .record(StartupPhase.ProcessStart, 0L)

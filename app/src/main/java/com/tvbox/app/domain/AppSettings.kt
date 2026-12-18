@@ -21,7 +21,7 @@ data class AppSettings(
     /** 主题强调色方案：影响全局 TvColors token 与 TV 焦点描边，默认跟随系统外观的「默认」。 */
     val themeAccent: ThemeAccent = ThemeAccent.Default,
     val checkUpdatesOnStartup: Boolean = true,
-    val playbackAgentAutoSwitchEnabled: Boolean = true,
+    val playbackAgentAutoSwitchEnabled: Boolean = false,
     val videoScaleMode: VideoScaleMode = VideoScaleMode.Fit,
     /** 播放倍速（持久化）：默认 1.0，区间见 [PlayerSpeedSetting]。 */
     val playerSpeed: Float = PlayerSpeedSetting.Default,
@@ -38,6 +38,8 @@ data class AppSettings(
     val liveSourceDefaultGroup: String = "",
     /** 手机模式首次启动引导 Banner 是否已展示过。 */
     val mobileOnboarded: Boolean = false,
+    /** 电视端 DLNA/UPnP 接收端开关：开启后电视盒子可被局域网内手机当作投屏接收端发现与推送播放。默认开启。 */
+    val tvDlnaRendererEnabled: Boolean = true,
     /** 电视直播默认源在 liveSourceUrls 中的下标；-1 表示无默认，按顺序尝试。 */
     val liveSourceDefaultIndex: Int = -1,
     /** 剧集排序顺序：false=正序（1,2,3…），true=倒序（…,3,2,1）。 */

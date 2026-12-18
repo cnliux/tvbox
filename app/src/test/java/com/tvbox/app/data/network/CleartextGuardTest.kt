@@ -40,9 +40,7 @@ class CleartextGuardTest {
         assertTrue(CleartextPolicy.isBuiltinHost("douban.com"))
         assertTrue(CleartextPolicy.isBuiltinHost("img9.doubanio.com."))
         assertTrue(CleartextPolicy.isBuiltinHost("raw.githubusercontent.com"))
-        assertTrue(CleartextPolicy.isBuiltinHost("cdn.jsdelivr.net"))
-        // 多 CDN 镜像（gh-proxy 系）已随 OTA 单线路官方源改造取消，gh-proxy 域不再是内置高敏域。
-        assertFalse(CleartextPolicy.isBuiltinHost("GH-PROXY.ORG"))
+        assertTrue(CleartextPolicy.isBuiltinHost("GH-PROXY.ORG"))
         assertFalse(CleartextPolicy.isBuiltinHost("douban.com.evil.test"))
         assertFalse(CleartextPolicy.isBuiltinHost("my.iptv.example"))
         assertFalse(CleartextPolicy.isBuiltinHost(""))

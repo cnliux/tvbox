@@ -1,4 +1,4 @@
-package com.tvbox.app.ui
+﻿package com.tvbox.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -293,75 +293,53 @@ private fun MobileDetailContent(
         // 头部信息作为首项参与同一次滚动，避免嵌套滚动把影片信息裁掉。
         header = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // 已开始内嵌播放：顶部用竖屏内嵌播放器替代海报，⛶ 可切到全屏 Player 屏。
-                if (state.inlinePlayerActive && canPlay) {
-                    PlayerScreen(
-                        state = state,
-                        actions = actions,
-                        embedded = true,
-                        onExitFullscreen = {
-                            actions.openPlayer(
-                                state.playerSourceIndex,
-                                state.playerEpisodeIndex,
-                                resumePositionForEpisode(
-                                    movie = movie,
-                                    historyItems = state.historyItems,
-                                    sourceIndex = state.playerSourceIndex,
-                                    episodeIndex = state.playerEpisodeIndex,
-                                ),
-                            )
-                        },
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    PosterImage(
+                        movie = movie,
+                        modifier = Modifier
+                            .width(posterWidth)
+                            .aspectRatio(2f / 3f),
                     )
-                    Spacer(modifier = Modifier.height(sectionGap))
-                } else {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        PosterImage(
-                            movie = movie,
-                            modifier = Modifier
-                                .width(posterWidth)
-                                .aspectRatio(2f / 3f),
+                    Spacer(modifier = Modifier.width(horizontalGap))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = movie.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(modifier = Modifier.width(horizontalGap))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = movie.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                SmallMeta(movie.typeName)
-                                SmallMeta(movie.year)
-                                SmallMeta(movie.remarks)
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            val resumeMs = resumePositionForEpisode(
-                                movie = movie,
-                                historyItems = state.historyItems,
-                                sourceIndex = state.selectedSourceIndex,
-                                episodeIndex = state.selectedEpisodeIndex,
-                            )
-                            Button(
-                                onClick = {
-                                    actions.openPlayerEmbedded(
-                                        state.selectedSourceIndex,
-                                        state.selectedEpisodeIndex,
-                                        resumeMs,
-                                    )
-                                },
-                                enabled = canPlay,
-                            ) {
-                                Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
-                            }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            SmallMeta(movie.typeName)
+                            SmallMeta(movie.year)
+                            SmallMeta(movie.remarks)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val resumeMs = resumePositionForEpisode(
+                            movie = movie,
+                            historyItems = state.historyItems,
+                            sourceIndex = state.selectedSourceIndex,
+                            episodeIndex = state.selectedEpisodeIndex,
+                        )
+                        Button(
+                            onClick = {
+                                actions.openPlayer(
+                                    state.selectedSourceIndex,
+                                    state.selectedEpisodeIndex,
+                                    resumeMs,
+                                )
+                            },
+                            enabled = canPlay,
+                        ) {
+                            Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
                 }
+                Spacer(modifier = Modifier.height(8.dp))
                 // 收藏/追更/返回 从海报右侧窄列里移出，独占整行并三等分：
                 // 窄列宽度约等于屏宽减海报与间距，四个按钮同放 FlowRow 会换行，把这三个竖着排列；
                 // 放到全宽 Row 后，任意屏宽/大字号下都保持一行，按钮文字也不会被挤压省略。
@@ -410,14 +388,7 @@ private fun MobileDetailContent(
                 )
             }
         },
-        onEpisode = { episodeIndex ->
-            // 内嵌播放中：点选集在原位内嵌切换；未内嵌时进全屏 Player 屏。
-            if (state.inlinePlayerActive) {
-                actions.openPlayerEmbedded(state.selectedSourceIndex, episodeIndex)
-            } else {
-                actions.openPlayer(state.selectedSourceIndex, episodeIndex)
-            }
-        },
+        onEpisode = { episodeIndex -> actions.openPlayer(state.selectedSourceIndex, episodeIndex) },
         modifier = Modifier.fillMaxSize(),
         restoreScrollIndex = actions.detailScrollIndexFor(movie.id, state.selectedSourceIndex),
         onScrollIndexChanged = { index ->

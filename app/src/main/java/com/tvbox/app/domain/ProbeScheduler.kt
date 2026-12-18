@@ -21,7 +21,8 @@ import java.net.URI
  * 租约由 [ProbeUaLease] 持有，并发探针不会提前还原成播放 UA。
  *
  * 不在本类范围：直播线路级探测（MIME / TTFB，LiveStreamProbe / LiveLineLatency）
- * ——它不参与源级 DEAD/SLOW 判定，另有自己的预算口径，不收敛到这里。
+ * 与 OTA CDN 探活（AppUpdateRepository）——它们不参与源级 DEAD/SLOW 判定，
+ * 各有自己的预算口径，不收敛到这里。
  */
 class ProbeScheduler(private val nowMs: () -> Long = { System.currentTimeMillis() }) {
 

@@ -3,6 +3,7 @@ package com.tvbox.app.data
 import com.tvbox.app.domain.UpdateChannelPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +25,7 @@ class AppUpdateManifestTest {
     """.trimIndent()
 
     @Test
-    fun legacyEightFieldManifestParses() {
+    fun legacyEightFieldManifestParsesWithEmptyMirrors() {
         val update = requireNotNull(parseAppUpdateManifest(legacyManifest(), currentVersionCode = 19999L))
         assertEquals(20000L, update.versionCode)
         assertEquals("1.0.0", update.versionName)
@@ -33,6 +34,7 @@ class AppUpdateManifestTest {
         assertEquals(19903256L, update.apkSize)
         assertTrue(update.force)
         assertEquals(listOf("修复 OTA"), update.changelog)
+        assertTrue(update.apkMirrors.isEmpty())
     }
 
     @Test
@@ -50,9 +52,7 @@ class AppUpdateManifestTest {
     }
 
     @Test
-    fun unknownFieldsAreIgnoredForForwardCompatibility() {
-        // 历史清单中的 apkMirrors（多 CDN 镜像）等未知字段一律忽略：
-        // 下载链路已固定官方源，镜像字段不再有消费方。
+    fun optionalApkMirrorsKeepOnlyHttpsAndDeduplicate() {
         val raw = """
             {
               "versionCode": 20000,
@@ -62,12 +62,38 @@ class AppUpdateManifestTest {
               "apkSize": 1,
               "force": false,
               "changelog": [],
-              "apkMirrors": ["https://mirror.example.com/tvbox.apk"],
+              "apkMirrors": [
+                "https://mirror.example.com/tvbox.apk",
+                "http://insecure.example.com/tvbox.apk",
+                "   ",
+                "https://mirror.example.com/tvbox.apk"
+              ]
+            }
+        """.trimIndent()
+        val update = requireNotNull(parseAppUpdateManifest(raw, currentVersionCode = 19999L))
+        assertEquals(listOf("https://mirror.example.com/tvbox.apk"), update.apkMirrors)
+        assertFalse(update.apkMirrors.any { it.startsWith("http://") })
+        // 既有字段语义不受新字段影响
+        assertEquals(apkUrl, update.apkUrl)
+    }
+
+    @Test
+    fun unknownFieldsAreIgnoredForForwardCompatibility() {
+        val raw = """
+            {
+              "versionCode": 20000,
+              "versionName": "1.0.0",
+              "apkUrl": "$apkUrl",
+              "apkSha256": "abc",
+              "apkSize": 1,
+              "force": false,
+              "changelog": [],
               "futureField": {"nested": [1, 2, 3]}
             }
         """.trimIndent()
         val update = requireNotNull(parseAppUpdateManifest(raw, currentVersionCode = 19999L))
         assertEquals(apkUrl, update.apkUrl)
+        assertTrue(update.apkMirrors.isEmpty())
     }
 
     @Test

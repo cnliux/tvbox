@@ -311,21 +311,14 @@ private fun MobileCategoryCard(
     deviation: Int,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .heightIn(min = 132.dp)
+            .heightIn(min = 124.dp)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        category.gradientStart.copy(alpha = 0.22f),
-                        category.gradientEnd.copy(alpha = 0.06f),
-                    )
-                )
-            )
-            .border(1.dp, category.gradientStart.copy(alpha = 0.25f), shape)
+            .background(TvColors.Surface)
+            .border(1.dp, TvColors.SurfaceRaised, shape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = "${category.title}，${category.subtitle}"
@@ -343,16 +336,16 @@ private fun MobileCategoryCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(category.gradientStart.copy(alpha = 0.3f)),
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TvColors.Accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = category.icon,
                         contentDescription = null,
-                        tint = category.gradientStart,
-                        modifier = Modifier.size(24.dp),
+                        tint = TvColors.Accent,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 if (deviation > 0) {
@@ -1487,6 +1480,8 @@ private fun AboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
     SettingsGroupGap()
+    OtaCdnStatusSection(actions = actions)
+    SettingsGroupGap()
     StartupTimelineSection(actions = actions)
 
     if (showOssNotices) {
@@ -1504,7 +1499,30 @@ private fun AboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
 }
 
-// 第 314–315 轮 · 启动耗时接入「关于」分组
+// 第 314–315 轮 · OTA 下载线路状态与启动耗时接入「关于」分组
+@Composable
+private fun OtaCdnStatusSection(actions: TvBoxViewModel) {
+    // cdnStatusRows 内部读 SharedPreferences：必须离开组合线程，且不能用 remember 永久缓存健康度。
+    var rows by remember { mutableStateOf(emptyList<com.tvbox.app.domain.CdnStatusRow>()) }
+    LaunchedEffect(actions) {
+        rows = withContext(Dispatchers.IO) { actions.cdnStatusRows() }
+    }
+    ASection("下载线路状态") {
+        if (rows.isEmpty()) {
+            ARow("暂无数据", "检查更新后生成")
+        } else {
+            rows.forEachIndexed { index, row ->
+                if (index > 0) SettingsGroupDivider()
+                ARow(title = row.label, subtitle = row.status) {
+                    if (row.selected) {
+                        Text("当前", color = TvColors.Accent, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun StartupTimelineSection(actions: TvBoxViewModel) {
     val total = actions.startupTotalDurationMs

@@ -31,11 +31,13 @@ import com.tvbox.app.data.LiveDomainScoreStore
 import com.tvbox.app.data.key
 import com.tvbox.app.data.RemoteManageRequest
 import com.tvbox.app.data.RemoteManageServer
+import com.tvbox.app.data.DlnaRendererServer
 import com.tvbox.app.data.RemoteManageSite
 import com.tvbox.app.data.RemoteManageSnapshot
 import com.tvbox.app.data.RemoteManageVideoSource
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.HistoryPolicy
+import com.tvbox.app.domain.CdnStatusRow
 import com.tvbox.app.domain.LiveInfoBannerDuration
 import com.tvbox.app.domain.DirectTuneTimeout
 import com.tvbox.app.domain.PerSourceTimeout
@@ -106,6 +108,8 @@ import com.tvbox.app.domain.EpgRenderState
 import com.tvbox.app.domain.epgLookupIndex
 import com.tvbox.app.domain.findEpgPrograms
 import com.tvbox.app.domain.Movie
+import com.tvbox.app.domain.PlayEpisode
+import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.PlaybackAgent
 import com.tvbox.app.domain.PlaybackAgentDecision
 import com.tvbox.app.domain.PlaybackHealthSnapshot
@@ -351,6 +355,8 @@ data class TvBoxUiState(
     /** S1-04：无 key 构建不暴露 AI 入口，避免「点了就报错」的半成品按钮。 */
     val aiSearchAvailable: Boolean = false,
     val appSettings: AppSettings = AppSettings(),
+    /** 当前 webtv 配置里的点播弹幕模板（`danmaku` 字段），空表示未配置/该订阅无弹幕。 */
+    val webTvDanmakuTemplate: String = "",
     val playbackHealth: PlaybackHealthSnapshot = PlaybackHealthSnapshot(),
     /** 播放管家的可解释证据时间轴（最新在前，上限 50 条）。 */
     val playbackEvidence: List<com.tvbox.app.domain.PlaybackEvidence> = emptyList(),
@@ -525,6 +531,7 @@ class TvBoxViewModel(
         val config = rawText.takeIf { it.isNotBlank() }?.let { com.tvbox.app.spider.WebTvConfig.parse(it) }
         if (config == null) {
             webTvConfigStore.clearActive()
+            _state.update { it.copy(webTvDanmakuTemplate = "") }
             com.tvbox.app.spider.ParseRegistry.install(emptyList())
             com.tvbox.app.spider.WebRuleRegistry.install(emptyList())
             com.tvbox.app.spider.SpiderRuntime.invalidateLoaders()
@@ -532,6 +539,7 @@ class TvBoxViewModel(
             return
         }
         webTvConfigStore.save(rawText)
+        _state.update { it.copy(webTvDanmakuTemplate = config.danmaku) }
         com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(config)
         com.tvbox.app.spider.SpiderRuntime.invalidateLoaders()
         com.tvbox.app.spider.ParseRegistry.install(com.tvbox.app.spider.parseWebParses(config.parses))
@@ -561,6 +569,10 @@ class TvBoxViewModel(
     fun rememberPlatformLiveMemory(roomId: String, site: String = "", categoryId: String = "") {
         runCatching { platformLiveMemory.save(site, categoryId, roomId) }
     }
+
+    /** OTA 线路状态行（第 281–290 轮）：只含线路名与计数，不含完整 URL。 */
+    fun cdnStatusRows(nowMs: Long = System.currentTimeMillis()): List<CdnStatusRow> =
+        appUpdateRepository.cdnStatusRows(nowMs)
 
     private var startupTimeline = StartupTimeline()
 
@@ -692,6 +704,8 @@ class TvBoxViewModel(
     /** 各线路最近一次测速成功的时间戳（毫秒）：跨会话 TTL 内直接复用延迟，不再重复测速。 */
     private val speedTestedAtMs = mutableMapOf<String, Long>()
     private var remoteManageServer: RemoteManageServer? = null
+    /** 电视端 DLNA/UPnP 接收端服务；仅电视形态且用户开启接收开关时启动。 */
+    private var dlnaRendererServer: DlnaRendererServer? = null
     /** 远程网页里最近一次“获取分类”的视频源与其分类列表。 */
     private var remoteCategorySourceId: String = ""
     private var remoteCategoryNames: List<String> = emptyList()
@@ -882,6 +896,7 @@ class TvBoxViewModel(
                 )
             }
             PlayerLog.enabled = normalizedSettings.playerLogEnabled
+            syncDlnaRenderer()
             loadHistory()
             refreshHome()
             // 首屏必需项完成后，把 OTA 检查与直播 EPG 延后到首帧后 / idle，
@@ -1866,6 +1881,78 @@ class TvBoxViewModel(
         return if (up) "电视音量已调高。" else "电视音量已调低。"
     }
 
+    private fun formatRemotePosition(positionMs: Long): String {
+        val totalSec = (positionMs / 1000).coerceAtLeast(0)
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
+    /**
+     * 网页遥控键路由。key 取值：up/down/left/right/ok/back/home/menu + 数字 0-9。
+     * phase 取值：down（按下）、repeat（长按续发）、up（松开）。
+     * 方向键在 Player 上做快进快退（down 与 repeat 都响应，长按连续走），其余按键只在 down 触发一次，
+     * 避免 repeat/up 重复执行切台/切集等一次性动作。数字键只在电视直播页通过频道号切台。
+     */
+    private fun handleRemoteKey(key: String, phase: String): String {
+        if (phase == "up") return ""
+        val current = _state.value
+        val registry = com.tvbox.app.ui.RemotePlaybackRegistry
+        when (key) {
+            "back" -> return goBack().let { "已返回上一页。" }
+            "home" -> {
+                _state.update { it.copy(screen = TvScreen.Home) }
+                return "电视已回到首页。"
+            }
+            "menu" -> { goBack(); return "" }
+            "ok" -> {
+                if (current.screen in PLAYBACK_SCREENS) {
+                    if (phase == "down") {
+                        if (current.screen != TvScreen.PlatformLive && registry.host?.wantsToPlay == true) {
+                            com.tvbox.app.ui.SleepTimer.pauseAll()
+                            return "已暂停。"
+                        } else {
+                            com.tvbox.app.ui.SleepTimer.resumeAll()
+                            return "已继续播放。"
+                        }
+                    } else return ""
+                } else return ""
+            }
+            "left", "right" -> {
+                if (current.screen == TvScreen.Live) {
+                    if (phase != "down") return ""
+                    if (key == "right") { playNextLiveChannel(); return "已切到下一台。" } else { playPreviousLiveChannel(); return "已切到上一台。" }
+                } else if (current.screen == TvScreen.Player) {
+                    val control = registry.control
+                    if (control == null) return "当前没有正在播放的媒体。"
+                    val host = registry.host
+                    val delta = if (key == "right") 10_000L else -10_000L
+                    control.seekTo(((host?.progress?.positionMs ?: 0L) + delta).coerceAtLeast(0L))
+                    return if (key == "right") "已快进 10 秒。" else "已快退 10 秒。"
+                } else return ""
+            }
+            "up", "down" -> {
+                if (current.screen == TvScreen.Player && phase == "down") {
+                    if (key == "down") { playNextEpisode(); return "已切到下一集。" } else { playPreviousEpisode(); return "已切到上一集。" }
+                } else return ""
+            }
+            else -> {
+                if (key.length == 1 && key[0] in '0'..'9') {
+                    if (current.screen != TvScreen.Live) return ""
+                    if (phase != "down") return ""
+                    val num = key.toIntOrNull() ?: return ""
+                    // 0 视为 10；单数字直接切台，多数字由网页端拼号后走 remote-goto-channel。
+                    selectLiveChannelNumber(if (num == 0) 10 else num)
+                    return "已切换到频道 ${if (num == 0) 10 else num}。"
+                } else return ""
+            }
+        }
+    }
+
+    /** 作为遥控目标的可播放页面。 */
+    private val PLAYBACK_SCREENS = setOf(TvScreen.Player, TvScreen.Live, TvScreen.PlatformLive)
+
     private suspend fun handleRemoteManageRequest(request: RemoteManageRequest): String? {
         return when (request.action) {
             "source-import" -> {
@@ -2061,6 +2148,60 @@ class TvBoxViewModel(
             "remote-pause" -> {
                 com.tvbox.app.ui.SleepTimer.pauseAll()
                 "已暂停电视播放。"
+            }
+            "remote-seek" -> {
+                val target = request.value.trim().toLongOrNull()
+                val control = com.tvbox.app.ui.RemotePlaybackRegistry.control
+                if (target == null) "跳转参数无效。"
+                else if (control == null) "当前没有正在播放的媒体。"
+                else {
+                    control.seekTo(target)
+                    "已跳转到 ${formatRemotePosition(target)}。"
+                }
+            }
+            "remote-seek-by" -> {
+                val delta = request.value.trim().toLongOrNull()
+                val registry = com.tvbox.app.ui.RemotePlaybackRegistry
+                val host = registry.host
+                val control = registry.control
+                if (delta == null) "偏移参数无效。"
+                else if (host == null || control == null) "当前没有正在播放的媒体。"
+                else {
+                    control.seekTo((host.progress.positionMs + delta).coerceAtLeast(0L))
+                    if (delta > 0L) "已快进 ${delta / 1000} 秒。" else "已快退 ${-delta / 1000} 秒。"
+                }
+            }
+            "remote-speed" -> {
+                val speed = request.value.trim().toFloatOrNull()
+                val control = com.tvbox.app.ui.RemotePlaybackRegistry.control
+                if (speed == null) "倍速参数无效。"
+                else if (control == null) "当前没有正在播放的媒体。"
+                else {
+                    control.setSpeed(speed)
+                    "播放速度已设为 ${speed}x。"
+                }
+            }
+            "remote-repeat" -> {
+                val enable = request.value == "1" || request.value.equals("on", ignoreCase = true)
+                val control = com.tvbox.app.ui.RemotePlaybackRegistry.control
+                if (control == null) "当前没有正在播放的媒体。"
+                else {
+                    control.setRepeat(enable)
+                    if (enable) "已开启单集循环。" else "已关闭循环。"
+                }
+            }
+            "remote-key" -> handleRemoteKey(request.id, request.value)
+            "remote-goto-channel" -> {
+                val number = request.value.trim().toIntOrNull()
+                if (_state.value.screen != TvScreen.Live) {
+                    "换台指令仅作用于电视直播页面。"
+                } else if (number == null) {
+                    "频道号无效。"
+                } else if (selectLiveChannelNumber(number)) {
+                    "已切换到频道 $number。"
+                } else {
+                    "没有频道 $number。"
+                }
             }
             "remote-next", "remote-prev" -> {
                 val current = _state.value
@@ -2938,6 +3079,57 @@ class TvBoxViewModel(
         }
     }
 
+    /**
+     * 电视端 DLNA/UPnP 接收端入口：手机推送一个媒体地址后，直接本地播放该地址。
+     *
+     * 与 [openPlayer] 依赖 `detailMovie` 的已解析播放源不同，这里把外部地址包装成
+     * 一个单源单集的合成 [Movie]，再复用播放页常规链路（PlayerScreen.buildVodMediaItem /
+     * resolvePlaybackTarget）解析并播放。这样无需改动 PlayerScreen 的媒体构建逻辑，
+     * 投屏地址也能获得统一的直链探测与请求头能力。
+     *
+     * [title] 来自投屏端携带的媒体标题，缺省时用「外部投屏」。
+     */
+    fun playExternalUrl(url: String, title: String?) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        val synthetic = Movie(
+            id = Int.MAX_VALUE,
+            apiLineId = "external",
+            apiLineName = "外部投屏",
+            name = title?.takeIf { it.isNotBlank() } ?: "外部投屏",
+            typeId = 0,
+            typeName = "",
+            posterUrl = "",
+            remarks = "",
+            year = "",
+            area = "",
+            language = "",
+            actor = "",
+            director = "",
+            duration = "",
+            description = "",
+            playSources = listOf(
+                PlaySource(
+                    name = "外部投屏",
+                    episodes = listOf(PlayEpisode(title = "外部投屏", url = trimmed)),
+                ),
+            ),
+        )
+        _state.update { state ->
+            state.copy(
+                screen = TvScreen.Player,
+                detailMovie = synthetic,
+                selectedSourceIndex = 0,
+                selectedEpisodeIndex = 0,
+                playerSourceIndex = 0,
+                playerEpisodeIndex = 0,
+                playerStartPositionMs = 0L,
+                playerPlayWhenReady = true,
+                inlinePlayerActive = false,
+            )
+        }
+    }
+
     fun clearPlaybackStats() {
         viewModelScope.launch {
             runCatching { playbackHealthRepository.clear() }
@@ -3531,6 +3723,7 @@ class TvBoxViewModel(
         val effective = settings.effectiveMode(appContext)
         _state.update { it.copy(appSettings = settings, effectiveDeviceMode = effective) }
         saveSettings(settings)
+        syncDlnaRenderer()
     }
 
     /** 清除手动覆盖，恢复为自动识别模式。 */
@@ -6954,11 +7147,31 @@ class TvBoxViewModel(
         }
     }
 
+    /**
+     * 电视端 DLNA/UPnP 接收端开关同步：仅在电视形态且用户开启开关时启动接收服务，
+     * 否则停止。随设备模式 / 设置变化而启停，避免手机模式或用户关闭时白白占用监听端口。
+     */
+    private fun syncDlnaRenderer() {
+        val state = _state.value
+        val enabled = state.effectiveDeviceMode == DeviceMode.Television && state.appSettings.tvDlnaRendererEnabled
+        if (enabled && dlnaRendererServer == null) {
+            dlnaRendererServer = DlnaRendererServer(
+                context = appContext,
+                scope = viewModelScope,
+                onPlayRequested = { url -> playExternalUrl(url, title = null) },
+            ).also { it.start() }
+        } else if (!enabled) {
+            dlnaRendererServer?.stop()
+            dlnaRendererServer = null
+        }
+    }
+
     /** 设置变更后既落盘又同步内存态；收敛原先 33 处相同的两行样板。 */
     private fun commitSettings(settings: AppSettings) {
         val previous = _state.value.appSettings
         saveSettings(settings, rollbackTo = previous)
         _state.update { it.copy(appSettings = settings) }
+        syncDlnaRenderer()
     }
 
     private fun saveSettings(settings: AppSettings, rollbackTo: AppSettings? = null) {

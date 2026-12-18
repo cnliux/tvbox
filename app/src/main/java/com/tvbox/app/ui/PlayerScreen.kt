@@ -62,6 +62,8 @@ import com.tvbox.app.crash.CrashHandler
 import com.tvbox.app.util.TLog
 import com.tvbox.app.data.DlnaCaster
 import com.tvbox.app.data.DlnaDevice
+import com.tvbox.app.data.DanmakuMessage
+import com.tvbox.app.data.VodDanmakuClient
 import com.tvbox.app.domain.PlaybackAgentDecision
 import com.tvbox.app.domain.GlobalPlayState
 import com.tvbox.app.domain.appendPlaybackErrorHint
@@ -98,6 +100,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -178,6 +181,27 @@ fun PlayerScreen(
         audioOutputMode = playbackSettings.audioOutputMode,
     )
     val playbackHost = rememberPlaybackHost(player)
+    // 网页遥控：把当前活跃播放宿主与其写控制登记进桥，让 /remote 状态查询与 seek/倍速/循环穿透到真实播放器。
+    rememberRemotePlaybackRegistration(
+        host = playbackHost,
+        control = object : RemotePlaybackRegistry.RemoteControl {
+            override fun seekTo(positionMs: Long) {
+                if (player.playbackState == Player.STATE_READY) player.seekTo(positionMs)
+            }
+            override fun setSpeed(speed: Float) {
+                val clamped = PlayerSpeedSetting.clamp(speed)
+                player.setPlaybackSpeed(clamped)
+                actions.updatePlaybackSpeed(clamped)
+            }
+            override fun setRepeat(enabled: Boolean) {
+                player.repeatMode = if (enabled) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+            }
+        },
+        title = movie.name,
+        subtitle = "${source.name} · ${source.episodes[state.playerEpisodeIndex].title}",
+        posterUrl = movie.posterUrl.takeIf { it.isNotBlank() },
+        speed = state.playerSpeed,
+    )
     // 系统媒体键（含电视遥控器多媒体键/耳机线控）在应用未获焦时也能控制播放/暂停与快进快退。
     rememberPlayerMediaSession(player = player)
     // 音轨/字幕随播放器实例读取；重建后由新的 player 重新挂监听。
@@ -418,6 +442,9 @@ fun PlayerScreen(
             .setMediaId(state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty())
         if (target != null) {
             builder.setUri(target.url)
+            // 无扩展名直链探测出的真实容器类型：设置 MediaItem.mimeType，让 ExoPlayer
+            // 选对 HLS/FLV/TS 的 MediaSource/抽取器，规避「容器不支持」导致的 E-301 黑屏。
+            if (target.mime.isNotBlank()) builder.setMimeType(target.mime)
             if (target.headers.isNotEmpty()) {
                 // FongMi 口径：header 放 requestMetadata.extras Bundle（RequestMetadata.Builder
                 // 没有 setHttpRequestHeaders），由 headerAwareMediaSourceFactory 在 createMediaSource
@@ -1597,7 +1624,61 @@ fun PlayerScreen(
         // 共享层按引用做的 remember 缓存会全部失效，控件树（顶栏/面板/功能行）每 tick 白白重组。
         // 这里显式记忆：lambda 只捕获 remember 的稳定实例与 by-remember 委托变量，
         // key 覆盖所有影响文案/语义的取值，取值变化时才重建。
-        val chromeCapabilities = remember(canCast, castingDevice, isTelevision, abLoopState) {
+        // 点播弹幕（FongMi danmaku 接口）：仅当订阅配置了弹幕模板时开放按钮。
+        // 开启后按当前集加载并做时间轴同步；模板无占位符则按规范走后端 POST 表单。
+        val danmakuTemplate = state.webTvDanmakuTemplate
+        val danmakuAvailable = danmakuTemplate.isNotBlank()
+        // {episode} 占位符：取当前集序号（第 1 集为 1），与 TVBox 生态常见编号习惯一致。
+        val danmakuEpisode = currentEpisodeIndex + 1
+        var danmakuEnabled by remember(movie.apiLineId, movie.id, currentEpisodeIndex) { mutableStateOf(false) }
+        val danmakuBus = remember { MutableSharedFlow<DanmakuMessage>(extraBufferCapacity = 64) }
+        // 当前集已加载的弹幕（按时间升序），切集/换源时清空重建。
+        var danmakuMessages by remember(movie.apiLineId, movie.id, currentEpisodeIndex) {
+            mutableStateOf<List<com.tvbox.app.data.VodDanmakuMessage>>(emptyList())
+        }
+        // 加载当前集弹幕：仅在用户开启时拉取一次，失败则静默关闭不打断播放。
+        LaunchedEffect(danmakuEnabled, danmakuTemplate, movie.name, danmakuEpisode) {
+            if (!danmakuEnabled || danmakuTemplate.isBlank()) return@LaunchedEffect
+            com.tvbox.app.data.VodDanmakuClient.load(danmakuTemplate, movie.name, danmakuEpisode.toString())
+                .collect { result ->
+                    danmakuMessages = when (result) {
+                        is com.tvbox.app.data.VodDanmakuResult.Success -> result.messages
+                        com.tvbox.app.data.VodDanmakuResult.Empty -> {
+                            danmakuEnabled = false
+                            emptyList()
+                        }
+                    }
+                }
+        }
+        // 时间轴同步：随播放位置推进，仅把到达出现时刻的弹幕投递给 overlay。
+        LaunchedEffect(danmakuEnabled, danmakuMessages, movie.apiLineId, movie.id, currentEpisodeIndex) {
+            if (!danmakuEnabled) return@LaunchedEffect
+            val sorted = danmakuMessages.sortedBy { it.timeMs }
+            var nextIndex = 0
+            var lastPosMs = player.currentPosition.coerceAtLeast(0L)
+            while (true) {
+                delay(250L)
+                val posMs = player.currentPosition.coerceAtLeast(0L)
+                if (posMs < lastPosMs) {
+                    // 拖动进度/切集：回退到从当前位置重新计算。
+                    nextIndex = sorted.indexOfFirst { it.timeMs >= posMs }.takeIf { it >= 0 } ?: sorted.size
+                } else {
+                    while (nextIndex < sorted.size && sorted[nextIndex].timeMs <= posMs) {
+                        val m = sorted[nextIndex]
+                        danmakuBus.tryEmit(
+                            DanmakuMessage(
+                                userName = "",
+                                text = m.text,
+                                color = m.color,
+                            ),
+                        )
+                        nextIndex++
+                    }
+                }
+                lastPosMs = posMs
+            }
+        }
+        val chromeCapabilities = remember(canCast, castingDevice, isTelevision, abLoopState, danmakuAvailable, danmakuEnabled) {
             PlayerChromeCapabilities(
                 seek = true,
                 episodes = true,
@@ -1643,7 +1724,23 @@ fun PlayerScreen(
                     } else {
                         null
                     },
+                    if (danmakuAvailable) {
+                        PlayerChromeAction(
+                            label = if (danmakuEnabled) "关弹幕" else "弹幕",
+                            primary = danmakuEnabled,
+                            onClick = { danmakuEnabled = !danmakuEnabled },
+                        )
+                    } else {
+                        null
+                    },
                 ),
+            )
+        }
+        // 点播弹幕叠加层：叠在画面之上、控制条之下；时间轴同步由上方 LaunchedEffect 驱动。
+        if (danmakuEnabled && danmakuMessages.isNotEmpty()) {
+            DanmakuOverlay(
+                messages = danmakuBus,
+                modifier = Modifier.fillMaxSize(),
             )
         }
         val chromeActions = remember(

@@ -101,7 +101,6 @@ object PrefsRegistry {
             tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
             inBackup = true, wipedOnReset = true),
 
-        // 旧版多 CDN 镜像时代的健康度 prefs（已停用，不再写入）；保留登记以便重置时清掉存量文件。
         Entry("ota_cdn_health", "update",
             tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
             inBackup = true, wipedOnReset = true),

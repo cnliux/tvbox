@@ -256,22 +256,15 @@ private fun TvCategoryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
             .height(132.dp)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        category.gradientStart.copy(alpha = 0.22f),
-                        category.gradientEnd.copy(alpha = 0.06f),
-                    )
-                )
-            )
+            .background(TvColors.Surface)
             .tvFocusScale(
                 shape = shape,
-                idleBorder = category.gradientStart.copy(alpha = 0.25f),
+                idleBorder = TvColors.SurfaceRaised,
             )
             .clickable(role = Role.Button, onClick = onClick)
             // 图标、标题、副标题原本各自成节点，整卡合并成一条分类播报。
@@ -289,14 +282,14 @@ private fun TvCategoryCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(category.gradientStart.copy(alpha = 0.3f)),
+                    .background(TvColors.SurfaceRaised),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = category.icon,
                     contentDescription = null,
-                    tint = category.gradientStart,
-                    modifier = Modifier.size(24.dp),
+                    tint = TvColors.Accent,
+                    modifier = Modifier.size(22.dp),
                 )
             }
             Column {
@@ -384,6 +377,20 @@ private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.deviceMode,
             label = { it.displayName },
             onSelect = actions::updateDeviceMode,
+        )
+        SettingsGroupDivider()
+        // 电视端 DLNA/UPnP 接收端：开启后本机可被局域网手机当作投屏接收端发现并推送播放。
+        TvASwitchRow(
+            title = "DLNA 接收端",
+            subtitle = if (state.appSettings.tvDlnaRendererEnabled) {
+                "局域网手机可向本机投屏播放"
+            } else {
+                "关闭后手机无法发现本机投屏"
+            },
+            checked = state.appSettings.tvDlnaRendererEnabled,
+            onCheckedChange = { enabled ->
+                actions.updateAppSettings { s -> s.copy(tvDlnaRendererEnabled = enabled) }
+            },
         )
         SettingsGroupDivider()
         // 主题强调色（任务7）：多主题可选，自适应 + TV 聚焦描边随主题变化。

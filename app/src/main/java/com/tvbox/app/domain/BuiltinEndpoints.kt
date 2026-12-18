@@ -13,6 +13,11 @@ enum class BuiltinEndpoint(val host: String) {
     GithubCom("github.com"),
     GithubusercontentCom("githubusercontent.com"),
     JsdelivrNet("jsdelivr.net"),
+    GhProxyCom("gh-proxy.com"),
+    GhProxyOrg("gh-proxy.org"),
+    GhproxyNet("ghproxy.net"),
+    GhfastTop("ghfast.top"),
+    HkGhProxyOrg("hk.gh-proxy.org"),
     ;
 
     companion object {

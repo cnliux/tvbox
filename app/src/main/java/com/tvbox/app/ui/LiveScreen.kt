@@ -76,6 +76,7 @@ import com.tvbox.app.domain.PlaybackBufferMonitor
 import com.tvbox.app.domain.findLiveChannelsByNumberPrefix
 import com.tvbox.app.domain.probeLiveLineMimeType
 import com.tvbox.app.domain.resolveLiveChannelNumberTarget
+import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.ui.components.EmptyState
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.PageSurface
@@ -198,6 +199,19 @@ private fun LivePlayerScreen(
     val player = playbackHost.player
     // 系统媒体键/耳机线控在应用未获焦时也能控制直播播放。
     rememberPlayerMediaSession(player = player)
+    // 网页遥控：直播无 seek 语义，seek 为空操作；倍速持久化到设置，频道切换走遥控 action。
+    rememberRemotePlaybackRegistration(
+        host = playbackHost,
+        control = object : RemotePlaybackRegistry.RemoteControl {
+            override fun seekTo(positionMs: Long) = Unit
+            override fun setSpeed(speed: Float) = actions.updatePlaybackSpeed(PlayerSpeedSetting.clamp(speed))
+            override fun setRepeat(enabled: Boolean) = Unit
+        },
+        title = currentChannel.name,
+        subtitle = "${currentChannel.groupName} · 线路${state.liveLineIndex + 1}/${currentChannel.lines.size}",
+        posterUrl = currentChannel.logo.takeIf { it.isNotBlank() },
+        speed = state.playerSpeed,
+    )
     val playerFocusRequester = remember { FocusRequester() }
     val blockedRetryFocus = remember { FocusRequester() }
     BindPlaybackSession(session, player)

@@ -1,3 +1,19 @@
+## v1.0.118
+
+### 你会感觉到
+
+- 手机当遥控器：局域网内打开网页即可遥控电视盒子的播放控制与频道切换，播控更顺手。
+- 电视盒变身投屏接收端：手机/其他 App 能通过 DLNA 把视频投到盒子上播放。
+- 点播支持弹幕：订阅接口带弹幕模板的剧集，播放页可一键开弹幕，随进度滚动。
+- 设置界面重做为更贴合 TVBox 的简约卡片式布局。
+
+### 功能与修复
+
+- 局域网遥控：9527 远程管理页新增 `/remote` 独立遥控页与 `/remote/status`、`/remote/action/*`、`/remote/key/*` 接口，状态查询 active/title/position/duration/speed/canSeek，支持 play/pause/seek/speed/next/prev/repeat 与方向/OK/BACK/数字键长按自动松开；播放页登记活跃 PlaybackHost，遥控指令穿透到真实播放器。
+- DLNA 接收端：内置 `DlnaRendererServer`，按 UPnP AV / DLNA 规范接收手机投屏，解码播放并支持进度/暂停控制，网络白名单同步放行。
+- 点播弹幕（FongMi `danmaku` 规范）：支持 `{name}`/`{episode}` 占位 GET 与无占位 POST 表单两种请求；解析 Bilibili XML / 逐行 TXT / 平台 JSON / 爱奇艺 protobuf（gzip/zlib 解压）四种格式；按时间轴同步逐条弹出，拖动/切集自动回退重算。
+- 设置界面重做：仅保留卡片式样式与信息分区，其余整体重制，风格更贴近 TVBox、布局更简约。
+
 ## v1.0.117
 
 ### 你会感觉到

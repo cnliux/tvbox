@@ -1188,6 +1188,19 @@ private fun PlatformLivePlayerScreen(
         resetKey = stream?.url to stream?.safeActiveCandidateIndex,
     )
     var playbackError by remember(stream?.url, stream?.safeActiveCandidateIndex) { mutableStateOf<String?>(null) }
+    // 网页遥控：平台直播无 seek/倍速/循环语义，仅登记元信息与播放宿主，供 /remote 状态与播放/暂停使用。
+    rememberRemotePlaybackRegistration(
+        host = playbackHost,
+        control = object : RemotePlaybackRegistry.RemoteControl {
+            override fun seekTo(positionMs: Long) = Unit
+            override fun setSpeed(speed: Float) = Unit
+            override fun setRepeat(enabled: Boolean) = Unit
+        },
+        title = room.title,
+        subtitle = listOf(room.anchor, room.site.uppercase()).filter { it.isNotBlank() }.joinToString(" / "),
+        posterUrl = room.cover.takeIf { it.isNotBlank() },
+        speed = state.playerSpeed,
+    )
     // 投屏（仅手机端）：注意不能把 continuityProxy 的本机地址投给电视（电视访问不到 127.0.0.1），
     // 必须投平台源地址；对话框里在点击设备时动态取当前流地址。
     val castController = rememberCastController(

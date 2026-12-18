@@ -56,6 +56,8 @@ data class WebSite(
     @SerialName("changeable") val changeable: Int = 0,
     @SerialName("playerType") val playerType: Int = 0,
     @SerialName("type_flag") val typeFlag: Int = 0,
+    /** 站点级弹幕开关：0 表示该站禁用点播弹幕；非 0 / 缺省表示允许。 */
+    val danmaku: Int = 1,
     /** 站点级点击脚本：嗅探播放页时注入 WebView 的 JS（对齐 FongMi Site.click）。 */
     val click: String = "",
     /** 站点级请求超时（秒）：0 表示沿用全局默认；嗅探/解析时按此收紧。 */

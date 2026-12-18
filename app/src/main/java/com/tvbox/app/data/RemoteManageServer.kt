@@ -116,6 +116,10 @@ class RemoteManageServer(
     /** 在途客户端 socket，stop() 时主动关闭，让阻塞在 readLine() 的协程立即退出。 */
     private val activeSockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
 
+    /** 网页遥控最后按压（down/repeat）的时间戳，用于 5 秒未续发自动松开（长按键兜底）。 */
+    @Volatile
+    private var lastKeyPressAtMs = 0L
+
     /**
      * 服务私有的协程作用域：acceptLoop 与每个客户端都作为它的子协程。
      * 不能复用外部传入的 viewModelScope —— 关闭远程管理对话框时 stop() 只该停掉本服务，
@@ -235,6 +239,16 @@ class RemoteManageServer(
                             writeJsonResponse(socket, safeSnapshot().favoritesJson)
                         target.startsWith("/history.json") ->
                             writeJsonResponse(socket, safeSnapshot().historyJson)
+                        // 网页遥控：媒体状态（真实播放进度/时长/倍速），只读开放访问。
+                        target.startsWith("/remote/status") ->
+                            writeJsonResponse(socket, remoteStatusJson())
+                        // 网页遥控：独立遥控器页面（D-pad + 数字键 + 播放控制）。
+                        target == "/remote" || target == "/remote/" ->
+                            writeHtmlResponse(socket, remotePage())
+                        // 网页遥控：控制指令（play/pause/seek/speed/next/prev/repeat/key）。
+                        // 走 GET + JSON 响应，避免 POST 表单 303 重载整个页面；局域网工具类客户端开放。
+                        target.startsWith("/remote/") ->
+                            handleRemoteControl(socket, target)
                         else ->
                             writeHtmlResponse(socket, page(queryValue(target, "message")))
                     }
@@ -352,6 +366,87 @@ class RemoteManageServer(
         }
         return jsonCodec.encodeToString<JsonObject>(payload) + "\n"
     }
+
+    /**
+     * 网页遥控控制端口的统一出口。路径形如：
+     * - /remote/action/{action}?value=…&id=…&name=… ：通用控制指令（play/pause/seek/speed/next/prev/repeat…）
+     * - /remote/key/{key}/{phase} ：遥控键（方向/OK/BACK/数字），phase 为 down/repeat/up。
+     * 复用注入的 onSubmit（映射到 handleRemoteManageRequest），但以 JSON 返回，避免整页重载。
+     */
+    private suspend fun handleRemoteControl(socket: Socket, target: String) {
+        val path = target.substringAfter("/remote/").substringBefore('?')
+        val seg = path.split("/")
+        val request = if (seg.firstOrNull() == "key") {
+            RemoteManageRequest(
+                action = "remote-key",
+                id = seg.getOrNull(1).orEmpty(),
+                value = seg.getOrNull(2).orEmpty(),
+            )
+        } else if (seg.firstOrNull() == "action") {
+            RemoteManageRequest(
+                action = "remote-" + seg.getOrNull(1).orEmpty(),
+                value = queryValue(target, "value").orEmpty(),
+                id = queryValue(target, "id").orEmpty(),
+                name = queryValue(target, "name").orEmpty(),
+            )
+        } else {
+            null
+        }
+        if (request == null) {
+            writeJsonResponse(socket, jsonText { put("ok", false); put("message", "未知遥控指令。") })
+            return
+        }
+        // 长按自动松开：repeat 会把「最后按压时间」重新武装，5 秒未续发则视作 up，避免手机断开后电视键一直按着。
+        if (request.action == "remote-key" && request.value == "down") {
+            lastKeyPressAtMs = System.currentTimeMillis()
+        }
+        if (request.action == "remote-key" && request.value == "repeat") {
+            if (lastKeyPressAtMs != 0L && System.currentTimeMillis() - lastKeyPressAtMs > REMOTE_KEY_AUTO_RELEASE_MS) {
+                runCatching { onSubmit(request.copy(value = "up")) }
+            }
+            lastKeyPressAtMs = System.currentTimeMillis()
+        }
+        val message = runCatching { onSubmit(request) }
+            .getOrElse { "操作失败（${it.javaClass.simpleName}）" }
+        writeJsonResponse(socket, jsonText {
+            put("ok", true)
+            put("message", message)
+        })
+    }
+
+    /** 当前媒体的实时状态：真实位置/时长/倍速来自 UI 层登记的播放宿主，元信息来自快照。 */
+    private fun remoteStatusJson(): String {
+        val registry = com.tvbox.app.ui.RemotePlaybackRegistry
+        val host = registry.host
+        val snapshot = safeSnapshot()
+        val payload = buildJsonObject {
+            put("active", host != null)
+            put("title", registry.title)
+            put("subtitle", registry.subtitle)
+            put("poster", registry.posterUrl ?: "")
+            put("speed", registry.speed)
+            put("screen", snapshot.remoteScreenLabel)
+            if (host != null) {
+                put("playing", host.wantsToPlay)
+                put("positionMs", host.progress.positionMs)
+                put("durationMs", host.progress.durationMs)
+                put("bufferedMs", host.progress.bufferedMs)
+                // 直播/未就绪无法 seek：有明确时长且已就绪才认为可拖进度。
+                put("canSeek", host.progress.durationMs > 0L)
+            } else {
+                put("playing", false)
+                put("positionMs", 0L)
+                put("durationMs", 0L)
+                put("bufferedMs", 0L)
+                put("canSeek", false)
+            }
+        }
+        return jsonCodec.encodeToString<JsonObject>(payload) + "\n"
+    }
+
+    private inline fun jsonText(
+        block: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+    ): String = buildJsonObject(block).toString() + "\n"
 
     private fun writeRedirect(socket: Socket, location: String) {
         // 同样不提前关闭底层输出流，交给 client.use 统一释放。
@@ -754,7 +849,221 @@ class RemoteManageServer(
         """.trimIndent()
     }
 
-    /** 视频源分区底部的已屏蔽分类汇总：跨源可见，支持手动添加与恢复。 */
+    /**
+     * 独立遥控器页面（/remote）：实时媒体状态 + 播放控制 + D-pad + 数字键。
+     * 手机浏览器打开即成为电视盒子的遥控器。JS 每 1 秒轮询 /remote/status，
+     * 长按键用 down/repeat/up 三阶段发送，服务端 5 秒未续发自动补发 up。
+     */
+    private fun remotePage(): String = """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+          <title>电视遥控器</title>
+          <style>
+            *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+            body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+                 background:#0f1115;color:#e8eaed;min-height:100vh;display:flex;flex-direction:column;align-items:center;
+                 padding:14px 12px 30px;max-width:430px;margin:0 auto;user-select:none}
+            h1{font-size:17px;font-weight:600;margin:2px 0 4px;letter-spacing:.5px}
+            .sub{font-size:12px;color:#8b93a1;margin-bottom:12px;text-align:center}
+            .card{width:100%;background:#1a1e26;border:1px solid #2a2f3a;border-radius:14px;padding:14px;margin-bottom:12px}
+            .nowplaying{display:flex;gap:12px;align-items:center}
+            .cover{width:58px;height:80px;border-radius:8px;object-fit:cover;background:#262b36;flex-shrink:0;
+                   display:flex;align-items:center;justify-content:center;color:#5c6470;font-size:22px}
+            .meta{min-width:0;flex:1}
+            .meta .title{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+            .meta .subtitle{font-size:12px;color:#8b93a1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+            .statusrow{display:flex;align-items:center;justify-content:space-between;margin-top:10px;gap:10px}
+            .statusrow .badge{font-size:12px;padding:3px 8px;border-radius:20px;background:#232a36;color:#aab3c2}
+            .badge.live{background:#2a3a2e;color:#7fd49a}
+            .badge.idle{background:#332b26;color:#d9a37a}
+            .times{display:flex;justify-content:space-between;font-size:11px;color:#7c8494;margin-top:6px}
+            .slider{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;margin:2px 0 0;touch-action:none}
+            .slider::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#2c3240}
+            .slider::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#4a9eff;
+                 margin-top:-7px;box-shadow:0 0 8px rgba(74,158,255,.5)}
+            .slider::-moz-range-track{height:4px;border-radius:2px;background:#2c3240}
+            .slider::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#4a9eff;border:none}
+            .btnrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+            .btn{padding:12px 6px;border-radius:10px;border:1px solid #2c3240;background:#20252e;color:#e8eaed;
+                 font-size:14px;text-align:center;cursor:pointer;transition:background .1s}
+            .btn:active{background:#2f3644;transform:scale(.97)}
+            .btn.primary{background:#2b6cb0;border-color:#3a82d4}
+            .btn.accent{background:#2a3a2e;border-color:#3d5c45;color:#7fd49a}
+            .btn.warn{background:#3a2f2c;border-color:#5c453d;color:#e0a98f}
+            .dpad{display:grid;grid-template-columns:repeat(3,72px);grid-template-rows:repeat(3,56px);gap:6px;
+                 justify-content:center;margin:4px auto 14px}
+            .dpad .btn{border-radius:12px;font-size:20px}
+            .numrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+            .footer{font-size:11px;color:#5c6470;margin-top:6px;text-align:center;line-height:1.6}
+            .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);background:#2f3644;
+                 color:#e8eaed;font-size:13px;padding:9px 16px;border-radius:24px;opacity:0;transition:all .25s;pointer-events:none}
+            .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+          </style>
+        </head>
+        <body>
+          <h1>电视遥控器</h1>
+          <p class="sub" id="screenLabel">正在读取电视状态…</p>
+
+          <div class="card" id="nowCard" style="display:none">
+            <div class="nowplaying">
+              <div class="cover" id="cover">▦</div>
+              <div class="meta">
+                <div class="title" id="mediaTitle">—</div>
+                <div class="subtitle" id="mediaSubtitle"></div>
+              </div>
+            </div>
+            <div class="statusrow">
+              <span class="badge" id="speedBadge">1.0x</span>
+              <span class="badge" id="stateBadge">空闲</span>
+            </div>
+            <input type="range" class="slider" id="seek" min="0" max="0" value="0">
+            <div class="times"><span id="curTime">00:00</span><span id="durTime">00:00</span></div>
+          </div>
+
+          <div class="card">
+            <div class="btnrow">
+              <div class="btn" data-cmd="remote-speed" data-value="0.75">0.75x</div>
+              <div class="btn primary" id="playPause" data-cmd="remote-play">播放</div>
+              <div class="btn" data-cmd="remote-speed" data-value="1.25">1.25x</div>
+              <div class="btn" data-cmd="remote-seek-by" data-value="-30000">-30s</div>
+              <div class="btn accent" id="repeatBtn" data-cmd="remote-repeat" data-value="1">循环</div>
+              <div class="btn" data-cmd="remote-seek-by" data-value="30000">+30s</div>
+              <div class="btn" data-cmd="remote-prev">上一集</div>
+              <div class="btn" data-cmd="remote-speed" data-value="2">2.0x</div>
+              <div class="btn" data-cmd="remote-next">下一集</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="dpad">
+              <div></div><div class="btn" data-key="up">▲</div><div></div>
+              <div class="btn" data-key="left">◀</div><div class="btn" data-key="ok">OK</div><div class="btn" data-key="right">▶</div>
+              <div></div><div class="btn" data-key="down">▼</div><div></div>
+            </div>
+            <div class="btnrow">
+              <div class="btn warn" data-key="back">返回</div>
+              <div class="btn" data-key="home">首页</div>
+              <div class="btn warn" data-key="menu">菜单</div>
+            </div>
+            <div class="numrow">
+              <div class="btn" data-key="1">1</div><div class="btn" data-key="2">2</div><div class="btn" data-key="3">3</div>
+              <div class="btn" data-key="4">4</div><div class="btn" data-key="5">5</div><div class="btn" data-key="6">6</div>
+              <div class="btn" data-key="7">7</div><div class="btn" data-key="8">8</div><div class="btn" data-key="9">9</div>
+              <div class="btn" data-key="0">0</div><div class="btn" data-key="0">10</div><div class="btn" data-key="0">0</div>
+            </div>
+          </div>
+
+          <div class="footer">长按方向键在播放页连续快进快退，5 秒不续发自动松开<br>遥控器基于本机 9527 服务，退出页面即断连</div>
+          <div class="toast" id="toast"></div>
+
+          <script>
+            var toastTimer = null;
+            function toast(msg) {
+              var el = document.getElementById('toast');
+              el.textContent = msg || '';
+              el.classList.add('show');
+              clearTimeout(toastTimer);
+              toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 1800);
+            }
+            function fmt(ms) {
+              var s = Math.max(0, Math.floor(ms / 1000));
+              var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+              function p(n){ return n < 10 ? '0' + n : '' + n; }
+              return (h > 0 ? h + ':' : '') + p(m) + ':' + p(sec);
+            }
+            function send(path) {
+              fetch(path).then(function(r){ return r.json(); }).then(function(d){
+                if (d && d.message) toast(d.message);
+              }).catch(function(){});
+            }
+            function cmd(c, v) {
+              var p = '/remote/action/' + c;
+              if (v != null) p += '?value=' + encodeURIComponent(v);
+              send(p);
+            }
+            var seeking = false;
+            var seekEl = document.getElementById('seek');
+            var longKeys = {};
+            var repeatTimers = {};
+            function keyDown(k) {
+              longKeys[k] = true;
+              send('/remote/key/' + k + '/down');
+            }
+            function keyRepeat(k) {
+              if (!longKeys[k]) return;
+              send('/remote/key/' + k + '/repeat');
+            }
+            function keyUp(k) {
+              longKeys[k] = false;
+              clearTimeout(repeatTimers[k]);
+              send('/remote/key/' + k + '/up');
+            }
+            function bindKey(el) {
+              var k = el.getAttribute('data-key');
+              el.addEventListener('pointerdown', function(){ keyDown(k); });
+              el.addEventListener('pointerleave', function(){ keyUp(k); });
+              el.addEventListener('pointerup', function(){ keyUp(k); });
+              el.addEventListener('pointercancel', function(){ keyUp(k); });
+              // 500ms 未松开开始长按 repeat（快进快退连续触发）
+              var downTime = 0;
+              el.addEventListener('pointerdown', function(){ downTime = Date.now(); });
+              var rep = setInterval(function(){
+                if (longKeys[k] && Date.now() - downTime > 500) keyRepeat(k);
+              }, 250);
+              repeatTimers[k] = rep;
+            }
+            document.querySelectorAll('.btn[data-key]').forEach(bindKey);
+            document.querySelectorAll('.btn[data-cmd]').forEach(function(el){
+              el.addEventListener('click', function(){
+                cmd(el.getAttribute('data-cmd'), el.getAttribute('data-value'));
+              });
+            });
+            seekEl.addEventListener('input', function(){ seeking = true; });
+            seekEl.addEventListener('change', function(){
+              var target = parseInt(seekEl.value, 10);
+              cmd('seek', target);
+              seeking = false;
+            });
+            function poll() {
+              fetch('/remote/status').then(function(r){ return r.json(); }).then(function(d){
+                var card = document.getElementById('nowCard');
+                if (!d.active) {
+                  card.style.display = 'none';
+                  document.getElementById('screenLabel').textContent = '电视空闲（当前页面：' + d.screen + '）';
+                  document.getElementById('stateBadge').textContent = '空闲';
+                  return;
+                }
+                card.style.display = 'block';
+                document.getElementById('screenLabel').textContent = '当前页面：' + d.screen;
+                document.getElementById('mediaTitle').textContent = d.title || '—';
+                document.getElementById('mediaSubtitle').textContent = d.subtitle || '';
+                var cover = document.getElementById('cover');
+                if (d.poster) { cover.textContent = ''; cover.style.backgroundImage = "url('" + d.poster + "')"; cover.style.backgroundSize='cover'; cover.style.backgroundPosition='center'; }
+                else { cover.textContent = '▦'; cover.style.backgroundImage = ''; }
+                document.getElementById('speedBadge').textContent = d.speed.toFixed(2).replace(/(\.0)0$/, '$1') + 'x';
+                var pb = document.getElementById('playPause');
+                pb.textContent = d.playing ? '暂停' : '播放';
+                pb.setAttribute('data-cmd', d.playing ? 'remote-pause' : 'remote-play');
+                var sb = document.getElementById('stateBadge');
+                sb.textContent = d.playing ? '播放中' : (d.durationMs > 0 ? '已暂停' : '缓冲中');
+                sb.className = 'badge ' + (d.playing ? 'live' : '');
+                var dur = d.durationMs || 0;
+                seekEl.max = dur;
+                if (!seeking) seekEl.value = Math.min(d.positionMs, dur);
+                document.getElementById('curTime').textContent = fmt(d.positionMs);
+                document.getElementById('durTime').textContent = dur > 0 ? fmt(dur) : 'LIVE';
+              }).catch(function(){});
+            }
+            poll();
+            setInterval(poll, 1000);
+          </script>
+        </body>
+        </html>
+    """.trimIndent()
+
     /** 订阅源管理块：列出已登记订阅，支持切换（设为当前订阅并重新拉取）、重新同步与删除。 */
     private fun subscriptionBlock(data: RemoteManageSnapshot): String {
         if (data.subscriptions.isEmpty()) return ""
@@ -901,5 +1210,7 @@ class RemoteManageServer(
         const val MAX_REQUEST_BODY_BYTES = 1_000_000L
         const val MAX_CONCURRENT_CLIENTS = 8
         const val CLIENT_READ_TIMEOUT_MS = 15_000
+        /** 网页遥控长按键：repeat 超过该毫秒未续发即自动补发 up，避免手机断开后电视键一直按着。 */
+        const val REMOTE_KEY_AUTO_RELEASE_MS = 5_000L
     }
 }
