@@ -1,3 +1,15 @@
+## v1.0.121
+
+### 你会感觉到
+
+- 修复 🍉瓜子 及所有 \*Amns 站点无法加载分类/内容：完整移植 FongMi 辅助类（Net / Local / Js / Dialog / Runtime / Crypto 等）并向 Spider 基类补齐 net/local/js/dialog 字段，使瓜子的真实 spider 能通过 native 正常构造并返回数据，不再回退到内置豆瓣源。
+
+### 功能与修复
+
+- 移植 FongMi 辅助类：`com/github/catvod/Runtime.java`、`net/Net.java`（含 Result / StreamResult / SessionCookies / Strict 内部类）、`net/NetCache.java`、`utils/Crypto.java`、`utils/CallTimeout.java`、`utils/Local.java`、`utils/Dialog.java`、`utils/Js.java`、`utils/Task.java` 等，并按需补齐 `utils/Json`、`net/OkHttp`、`utils/Path` 的缺失方法。
+- `Spider` 基类新增 `net` / `local` / `js` / `dialog` 字段（描述符与 FongMi 一致），消除 `NativeAmns.getSpider` 经 GetFieldID 访问字段时的 `NoSuchFieldError`。
+- `JarLoader.createSpider` 在创建后注入 `net` 与 `local`，`SpiderRuntime.kt` 注入 `Runtime` context，使瓜子源分类列表与影片内容真实加载（.37 ARM 真机已验证）。
+
 ## v1.0.120
 
 ### 你会感觉到

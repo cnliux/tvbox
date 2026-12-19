@@ -2,6 +2,7 @@ package com.tvbox.app.spider
 
 import android.content.Context
 import com.github.catvod.Init
+import com.github.catvod.Runtime
 import com.tvbox.app.data.network.HttpClients
 import com.tvbox.app.util.TLog
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,11 @@ object SpiderRuntime {
             Init.set(app)
         } catch (t: Throwable) {
             TLog.w(TAG) { "catvod Init 失败: ${t.message}" }
+        }
+        try {
+            Runtime.set(app)
+        } catch (t: Throwable) {
+            TLog.w(TAG) { "catvod Runtime 注入失败: ${t.message}" }
         }
         // JS spider 运行时（type 4 / api=.js）：只需 context（KV 存储与脚本下载各自注入）。
         JsSpiderRuntime.init(app)

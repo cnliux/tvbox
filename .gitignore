@@ -139,3 +139,11 @@ rea/
 spider-generator-design.md
 代码审查与改进建议报告.md
 
+# 瓜子(Amns)源修复期间的本地逆向/调试产物，不入库。
+Yoursmile.jar
+jar_ext/
+tools_decode_xc.py
+tools_dump_classes.py
+hot.xml
+xc_plain.json
+

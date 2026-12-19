@@ -1,8 +1,16 @@
 package com.github.catvod.crawler;
 
+import android.app.Activity;
 import android.content.Context;
 
+import com.github.catvod.Runtime;
+import com.github.catvod.net.Net;
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Dialog;
+import com.github.catvod.utils.Js;
+import com.github.catvod.utils.Local;
+
+import org.json.JSONObject;
 
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +22,10 @@ import okhttp3.OkHttpClient;
 public abstract class Spider {
 
     public String siteKey;
+    public Net net;
+    public Local local;
+    public final Js js = new Js();
+    private final Dialog dialog = new Dialog();
 
     public static Dns safeDns() {
         return OkHttp.dns();
@@ -28,6 +40,22 @@ public abstract class Spider {
 
     public void init(Context context, String extend) throws Exception {
         init(context);
+    }
+
+    public Activity getActivity() {
+        return Runtime.activity();
+    }
+
+    public JSONObject dialog(JSONObject options) throws Exception {
+        return dialog(options, null);
+    }
+
+    public JSONObject dialog(JSONObject options, Dialog.Callback callback) throws Exception {
+        return dialog.show(options, callback);
+    }
+
+    public final void closeDialog() {
+        dialog.close();
     }
 
     public String homeContent(boolean filter) throws Exception {

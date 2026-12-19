@@ -211,6 +211,27 @@ public class Path {
         clear(in);
     }
 
+    public static void deleteIfExists(File file) throws IOException {
+        if (file != null && file.exists() && !file.delete()) throw new IOException("Unable to delete " + file);
+    }
+
+    public static long available(File file) {
+        File directory = file == null ? null : file.getAbsoluteFile();
+        while (directory != null && !directory.isDirectory()) directory = directory.getParentFile();
+        return directory == null ? 0 : directory.getUsableSpace();
+    }
+
+    public static void requireSpace(File file, long bytes) throws IOException {
+        if (bytes > 0 && available(file) < bytes) throw new IOException("Insufficient storage space");
+    }
+
+    public static File chmod(File file) {
+        file.setReadable(true, false);
+        file.setWritable(true, false);
+        file.setExecutable(true, false);
+        return file;
+    }
+
     public static void copy(File in, File out) {
         try {
             copy(new FileInputStream(in), out);

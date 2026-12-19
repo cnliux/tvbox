@@ -5,6 +5,8 @@ import android.content.Context;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.crawler.SpiderNull;
+import com.github.catvod.net.Net;
+import com.github.catvod.utils.Local;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Util;
 
@@ -313,6 +315,8 @@ public class JarLoader {
             Class<?> clz = loader.loadClass("com.github.catvod.spider." + className);
             Spider spider = (Spider) clz.newInstance();
             spider.siteKey = key;
+            spider.net = new Net();
+            spider.local = new Local(key);
             try {
                 spider.init(context, ext == null ? "" : ext);
             } catch (Throwable initError) {

@@ -112,6 +112,14 @@ public class OkHttp {
         return client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false).build();
     }
 
+    public static OkHttpClient.Builder noRedirectBuilder() {
+        return noRedirectBuilder(client().newBuilder());
+    }
+
+    static OkHttpClient.Builder noRedirectBuilder(OkHttpClient.Builder builder) {
+        return builder.followRedirects(false).followSslRedirects(false);
+    }
+
     public static OkHttpClient client(boolean redirect, long timeout) {
         return redirect ? client(timeout) : noRedirect(timeout);
     }
