@@ -1,3 +1,20 @@
+## v1.0.120
+
+### 你会感觉到
+
+- 设置页重做：手机端顶部横向分类 Tab + 单列分组列表；TV 端左侧纵向分类栏 + 右侧内容列，布局对标 FongMi。
+- 订阅支持多仓库并存：可一次导入多个订阅并逐个管理（同步 / 删除 / 查看健康态）。
+- 新增「多订阅合并」开关：默认关闭（仅加载当前订阅），开启后首页 / 搜索 / 播放聚合全部启用订阅的源。
+- 修复播放时偶发闪退：本地 spider 代理在播放器中途断开连接时不再崩溃。
+- 详情页移除内嵌播放器：海报始终常驻，播放统一走全屏。
+
+### 功能与修复
+
+- 设置页视觉重构（对标 FongMi）：手机端 `SettingsMobileScreen` 改为顶部横向 `ScrollableTabRow` 分类 + 单列分组列表；TV 端 `SettingsTvSplitScreen` 改为左侧纵向分类栏 + 右侧内容列，两端沿用同一配色与尺寸规范。
+- 多订阅并存：`SubscriptionSource` 记录新增上次拉取时间 / 健康态 / 失败信息字段；`SubscriptionSourceStore` 新增 `enabledVideoIds`（全启用并集）与 `markFetched`（回写拉取结果）；两端源管理页逐仓库展示，支持「同步」与「删除」。
+- 多订阅合并开关：`mergeMultiSourceEnabled` 默认关闭保持「仅当前订阅」隔离语义，开启后 `applySourceSettings` 装载全部启用订阅源的并集（null 回退全部源）；同步订阅后自动更新健康态与上次同步时间。
+- 修复本地 spider 代理崩溃：`writeProxyResponse` 回写全程捕获连接断开（`Broken pipe` / 连接重置），并对服务协程加 `CoroutineExceptionHandler` 兜底，客户端中途取消不再导致进程崩溃。
+
 ## v1.0.119
 
 ### 你会感觉到
