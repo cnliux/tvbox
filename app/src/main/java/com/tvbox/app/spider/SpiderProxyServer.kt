@@ -1,6 +1,7 @@
-package com.tvbox.app.spider
+  package com.tvbox.app.spider
 
 import com.tvbox.app.util.TLog
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,7 +46,12 @@ internal object SpiderProxyServer {
     private const val M3U8_PATH = "/ads.m3u8"
     private const val LEGACY_M3U8_PATH = "/m3u8"
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // 用 SupervisorJob + 显式异常处理器兜底：单个客户端处理协程的未捕获异常
+    // 只记录不崩溃，避免拖垮整个进程。
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, e -> TLog.w(TAG) { "spider 代理客户端协程异常：${e.message}" } },
+    )
     private val activeClients = AtomicInteger(0)
 
     @Volatile
@@ -234,34 +240,40 @@ internal object SpiderProxyServer {
         val body = result[2]
         val extraHeaders = if (result.size > 3) result[3] as? Map<*, *> else null
 
-        val out = BufferedOutputStream(client.getOutputStream())
-        val head = buildString {
-            append("HTTP/1.1 $status ${reasonPhrase(status)}\r\n")
-            append("Content-Type: $contentType\r\n")
-            extraHeaders?.forEach { (rawName, rawValue) ->
-                val name = rawName?.toString().orEmpty()
-                val value = rawValue?.toString().orEmpty()
-                if (name.isEmpty() || value.isEmpty()) return@forEach
-                if (name.equals("Content-Length", true) ||
-                    name.equals("Transfer-Encoding", true) ||
-                    name.equals("Connection", true)
-                ) {
-                    return@forEach
+        // 对端（播放器/客户端）可能在响应回写期间主动断开（Broken pipe/连接重置），
+        // 属正常取消场景，捕获并记录即可，不能让它抛到协程导致整机崩溃。
+        runCatching {
+            val out = BufferedOutputStream(client.getOutputStream())
+            val head = buildString {
+                append("HTTP/1.1 $status ${reasonPhrase(status)}\r\n")
+                append("Content-Type: $contentType\r\n")
+                extraHeaders?.forEach { (rawName, rawValue) ->
+                    val name = rawName?.toString().orEmpty()
+                    val value = rawValue?.toString().orEmpty()
+                    if (name.isEmpty() || value.isEmpty()) return@forEach
+                    if (name.equals("Content-Length", true) ||
+                        name.equals("Transfer-Encoding", true) ||
+                        name.equals("Connection", true)
+                    ) {
+                        return@forEach
+                    }
+                    append("$name: $value\r\n")
                 }
-                append("$name: $value\r\n")
+                append("Connection: close\r\n\r\n")
             }
-            append("Connection: close\r\n\r\n")
+            out.write(head.toByteArray(StandardCharsets.UTF_8))
+            out.flush()
+            when (body) {
+                is InputStream -> body.use { stream -> copyStream(stream, out) }
+                is ByteArray -> out.write(body)
+                is String -> out.write(body.toByteArray(StandardCharsets.UTF_8))
+                null -> Unit
+                else -> out.write(body.toString().toByteArray(StandardCharsets.UTF_8))
+            }
+            out.flush()
+        }.onFailure { e ->
+            TLog.w(TAG) { "spider 代理响应回写失败（对端可能已断开）：${e.message}" }
         }
-        out.write(head.toByteArray(StandardCharsets.UTF_8))
-        out.flush()
-        when (body) {
-            is InputStream -> body.use { stream -> copyStream(stream, out) }
-            is ByteArray -> out.write(body)
-            is String -> out.write(body.toByteArray(StandardCharsets.UTF_8))
-            null -> Unit
-            else -> out.write(body.toString().toByteArray(StandardCharsets.UTF_8))
-        }
-        out.flush()
     }
 
     private fun copyStream(input: InputStream, output: OutputStream) {
