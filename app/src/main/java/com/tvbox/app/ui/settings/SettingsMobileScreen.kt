@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -31,9 +30,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
@@ -51,6 +50,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
@@ -66,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -86,6 +88,9 @@ import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DecoderStrategy
 import com.tvbox.app.domain.NetdiskAuth
+import com.tvbox.app.domain.SubscriptionSource
+import com.tvbox.app.domain.SubscriptionHealth
+import com.tvbox.app.domain.SubscriptionSourceStore
 import com.tvbox.app.domain.NetdiskKind
 import com.tvbox.app.domain.dangerousActionConfirmation
 import kotlinx.coroutines.launch
@@ -192,31 +197,18 @@ fun SettingsMobileScreen(
             .fillMaxSize()
             .background(TvColors.Background)
     ) {
-        // 分类详情是二级页面：手机返回手势/返回键优先回到分类入口。
-        BackHandler(enabled = selectedCategory != null) {
-            selectedCategory = null
-        }
-
-        Crossfade(targetState = selectedCategory, label = "mobile-settings-crossfade") { category ->
-            if (category == null) {
-                MobileSettingsLanding(
-                    state = state,
-                    actions = actions,
-                    onCategoryClick = { selectedCategory = it },
-                )
-            } else {
-                MobileSettingsDetail(
-                    category = category,
-                    state = state,
-                    actions = actions,
-                    onBack = { selectedCategory = null },
-                    onClearPlaybackStats = { confirmClearPlaybackStats = true },
-                    onClearHistory = { confirmClearHistory = true },
-                    onResetCategory = { confirmResetCategory = it },
-                    onOpenNetdisk = { netdiskLoginFor = it },
-                )
-            }
-        }
+        // fongmi 式横向分类导航：单级页面，无二级详情。选中分类经顶部 Tab 切换，
+        // 下方直接铺该分类的全部分组，手机返回键/手势不再进入二级页。
+        MobileSettingsLanding(
+            state = state,
+            actions = actions,
+            selectedCategory = selectedCategory ?: MobileSettingCategory.General,
+            onSelect = { selectedCategory = it },
+            onClearPlaybackStats = { confirmClearPlaybackStats = true },
+            onClearHistory = { confirmClearHistory = true },
+            onResetCategory = { confirmResetCategory = it },
+            onOpenNetdisk = { netdiskLoginFor = it },
+        )
     }
 }
 
@@ -226,7 +218,12 @@ fun SettingsMobileScreen(
 private fun MobileSettingsLanding(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    onCategoryClick: (MobileSettingCategory) -> Unit,
+    selectedCategory: MobileSettingCategory,
+    onSelect: (MobileSettingCategory) -> Unit,
+    onClearPlaybackStats: () -> Unit,
+    onClearHistory: () -> Unit,
+    onResetCategory: (MobileSettingCategory) -> Unit,
+    onOpenNetdisk: (NetdiskKind) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -255,71 +252,45 @@ private fun MobileSettingsLanding(
             )
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = 4.dp,
-                bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        // fongmi 式横向分类 Tab：8 个分类，选中项高亮，下方直接铺该分类的分组。
+        ScrollableTabRow(
+            selectedTabIndex = selectedCategory.ordinal,
+            edgePadding = 16.dp,
+            containerColor = Color.Transparent,
+            contentColor = TvColors.Accent,
+            indicator = { tabPositions ->
+                TabRowDefaults.SecondaryIndicator(
+                    Modifier.tabIndicatorOffset(tabPositions[selectedCategory.ordinal]),
+                    color = TvColors.Accent,
+                )
+            },
         ) {
-            item {
-                // 手机端「当前配置」卡：与 TV 端一致，顶部直接给出当前视频源/直播源/设备，免去逐层点进。
-                MobileSettingsHeroCard(state = state)
-            }
-            item {
-                // 方案 A：落地页「源快管」区——一张卡内 3 行竖排（视频/订阅/IPTV），
-                // 高频管理动作不必进分类再进源管理页。
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsSectionHeader("源快管", modifier = Modifier.padding(horizontal = 4.dp))
-                    SourceQuickManageCard(state = state, actions = actions)
-                }
-            }
-            item {
-                // 分类卡片：固定小集合（5 个），两列 3 行。此前两版都有「显示不正常」：
-                //   ① 写死 .height(360dp) → 第 5 张卡被挤出可视区；
-                //   ② LazyColumn.item{} 内嵌 LazyVerticalGrid → 外层滚动容器给不出确定
-                //      宽度约束，inner grid 的 Fixed(2) 塌成 wrap-content，双列退化成
-                //      单列靠左、右列空白，高度只按一列算导致内容纵向溢出。
-                // 5 张卡是固定小集合，无需 Lazy；改为确定性两列 Row 排布，宽度约束由
-                // fillMaxWidth + weight(1f) 明确给出，每张卡等宽、高度按内容自然撑开。
-                val rows = MobileSettingCategory.entries.chunked(2)
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    rows.forEach { rowCategories ->
-                        // IntrinsicSize.Min：同一行两张卡取最大内容高度，保证同行等高；
-                        // 卡片本身再带统一 minHeight，跨行也不再出现高矮不一。
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.height(IntrinsicSize.Min),
-                        ) {
-                            rowCategories.forEach { category ->
-                                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                    MobileCategoryCard(
-                                        category = category,
-                                        deviation = categoryDeviationCount(category, state.appSettings),
-                                        onClick = { onCategoryClick(category) },
-                                    )
-                                }
-                            }
-                            // 奇数行（最后只剩 1 张）补占位，保持左列卡片宽度与其它行一致
-                            if (rowCategories.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-            item {
-                Text(
-                    text = "聚合视频 v${BuildConfig.VERSION_NAME} · GPLv3 · 仅供技术研究使用",
-                    color = TvColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
+            MobileSettingCategory.entries.forEach { category ->
+                Tab(
+                    selected = category == selectedCategory,
+                    onClick = { onSelect(category) },
+                    text = {
+                        Text(
+                            text = category.title,
+                            color = if (category == selectedCategory) TvColors.Accent else TvColors.TextSecondary,
+                            fontWeight = if (category == selectedCategory) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    },
                 )
             }
         }
+
+        // 当前分类内容：无二级页面，直接铺全部分组。
+        MobileSettingsDetailBody(
+            category = selectedCategory,
+            state = state,
+            actions = actions,
+            onResetCategory = onResetCategory,
+            onOpenNetdisk = onOpenNetdisk,
+            onClearPlaybackStats = onClearPlaybackStats,
+            onClearHistory = onClearHistory,
+        )
     }
 }
 
@@ -397,85 +368,42 @@ private fun MobileCategoryCard(
 
 // ─────────────────────────── 详情页 ───────────────────────────
 
+/**
+ * 单个分类的内容区（fongmi 式单级页）：直接铺该分类的全部分组。
+ * 被横向分类 Tab（[MobileSettingsLanding]）复用。
+ */
 @Composable
-private fun MobileSettingsHeroCard(state: TvBoxUiState) {
-    SettingsHeroCard(state = state)
-}
-
-@Composable
-private fun MobileSettingsDetail(
+private fun MobileSettingsDetailBody(
     category: MobileSettingCategory,
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    onBack: () -> Unit,
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
     onOpenNetdisk: (NetdiskKind) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp, end = 16.dp, top = 12.dp,
+            bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    tint = TvColors.TextPrimary,
-                )
-            }
-            Text(
-                text = category.title,
-                color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.weight(1f))
-            if (category != MobileSettingCategory.About) {
-                val deviation = categoryDeviationCount(category, state.appSettings)
-                if (deviation > 0) {
-                    TextButton(onClick = { onResetCategory(category) }) {
-                        Text("重置本组", color = TvColors.Accent, style = MaterialTheme.typography.labelMedium)
-                    }
+        item {
+            when (category) {
+                MobileSettingCategory.General -> GeneralDetail(state, actions)
+                MobileSettingCategory.Playback -> PlaybackDetail(state, actions) {
+                    onClearPlaybackStats()
                 }
-            }
-        }
-        Text(
-            text = category.subtitle,
-            color = TvColors.TextTertiary,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(start = 20.dp),
-        )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = 8.dp,
-                bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item {
-                when (category) {
-                    MobileSettingCategory.General -> GeneralDetail(state, actions)
-                    MobileSettingCategory.Playback -> PlaybackDetail(state, actions) {
-                        onClearPlaybackStats()
-                    }
-                    MobileSettingCategory.Controls -> ControlsDetail(state, actions)
-                    MobileSettingCategory.Search -> SearchDetail(state, actions)
-                    MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenNetdisk)
-                    MobileSettingCategory.Live -> LiveDetail(state, actions)
-                    MobileSettingCategory.Data -> DataDetail(state, actions) {
-                        onClearHistory()
-                    }
-                    MobileSettingCategory.About -> AboutDetail(state, actions)
+                MobileSettingCategory.Controls -> ControlsDetail(state, actions)
+                MobileSettingCategory.Search -> SearchDetail(state, actions)
+                MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenNetdisk)
+                MobileSettingCategory.Live -> LiveDetail(state, actions)
+                MobileSettingCategory.Data -> DataDetail(state, actions) {
+                    onClearHistory()
                 }
+                MobileSettingCategory.About -> AboutDetail(state, actions)
             }
         }
     }
@@ -1043,6 +971,30 @@ private fun SourcesDetail(
                 label = if (account != null) "已登录" else "登录",
                 onClick = { onOpenNetdisk(kind) },
             )
+        }
+    }
+    SettingsGroupGap()
+    ASection("订阅仓库") {
+        val subs = state.appSettings.subscriptionSources
+        if (subs.isEmpty()) {
+            ARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
+        } else {
+            // 多订阅合并开关：开启后首页/搜索/播放聚合全部启用订阅的源。
+            ASwitchRow(
+                title = "多订阅合并",
+                subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
+                    "已开启：首页/搜索将聚合全部启用订阅的源"
+                } else {
+                    "关闭：仅加载当前订阅的源（默认）"
+                },
+                checked = state.appSettings.mergeMultiSourceEnabled,
+                onCheckedChange = actions::toggleMergeMultiSource,
+            )
+            SettingsGroupDivider()
+            subs.forEachIndexed { index, sub ->
+                if (index > 0) SettingsGroupDivider()
+                SubscriptionRepoRowMobile(sub = sub, state = state, actions = actions)
+            }
         }
     }
     SettingsGroupGap()
@@ -1970,6 +1922,73 @@ private fun ASourceQuickRow(row: SourceQuickRow, actions: TvBoxViewModel) {
                 tv = false,
                 onClick = { handleSourceQuickAction(actions, row, it) },
             )
+        }
+    }
+}
+
+/** 订阅仓库行（详情页）：健康色点 + 标题/摘要 + 同步/删除；启用状态在摘要体现。 */
+@Composable
+private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiState, actions: TvBoxViewModel) {
+    val isActive = state.appSettings.activeSubscriptionId == sub.id
+    val healthText = when (sub.healthState) {
+        SubscriptionHealth.Healthy -> "正常"
+        SubscriptionHealth.Partial -> "部分异常"
+        SubscriptionHealth.Down -> "异常"
+        SubscriptionHealth.Unknown -> "未体检"
+    }
+    val healthColor = when (sub.healthState) {
+        SubscriptionHealth.Healthy -> TvColors.Success
+        SubscriptionHealth.Partial -> TvColors.Warning
+        SubscriptionHealth.Down -> TvColors.Danger
+        SubscriptionHealth.Unknown -> TvColors.TextTertiary
+    }
+    val fetchText = if (sub.lastFetchedAtMs > 0L) {
+        "上次同步 ${java.text.DateFormat.getDateTimeInstance().format(sub.lastFetchedAtMs)}"
+    } else {
+        "尚未同步"
+    }
+    val enabledText = if (sub.enabled) "已启用" else "已禁用"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(8.dp)
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(healthColor),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (isActive) "★ ${sub.name}" else sub.name,
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "$enabledText · $healthText · $fetchText",
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(
+            enabled = sub.url.isNotBlank(),
+            onClick = { actions.syncSubscriptionSource(sub.id) },
+        ) {
+            Text("同步", color = TvColors.Accent)
+        }
+        TextButton(
+            onClick = { actions.deleteSubscriptionSource(sub.id) },
+        ) {
+            Text("删除", color = TvColors.Danger)
         }
     }
 }

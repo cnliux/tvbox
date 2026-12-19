@@ -245,6 +245,11 @@ data class AppSettings(
      */
     val activeSubscriptionId: String = "",
     /**
+     * 多订阅合并开关：开启后首页/搜索/播放的源为所有「启用」订阅的并集；
+     * 关闭（默认）则保持「仅当前订阅」的隔离语义。仅当存在多个订阅时才有差异。
+     */
+    val mergeMultiSourceEnabled: Boolean = false,
+    /**
      * 订阅源管理：导入成功的订阅记录（地址或粘贴内容），支持在视频源管理页
      * 重新同步与删除。删除时会按记录撤下该订阅导入的视频源与直播源。
      */
@@ -292,6 +297,18 @@ data class NetdiskAccount(
 )
 
 /**
+ * 订阅健康态（上次拉取结果分级）。Unknown=尚未拉取；Healthy=全部源成功；
+ * Partial=部分源成功/部分失败；Down=全部失败或拉取超时。
+ */
+@Serializable
+enum class SubscriptionHealth(val label: String) {
+    Unknown("未知"),
+    Healthy("正常"),
+    Partial("部分异常"),
+    Down("异常"),
+}
+
+/**
  * 一条已导入的订阅源记录。[videoLineIds] / [liveUrls] 记录最近一次导入实际新增的
  * 视频源 id 与直播源地址，删除订阅时按此撤下对应源（其它订阅导入的同 id 源不受影响：
  * 源 id 稳定可复现，重复导入按 id 去重）。
@@ -311,6 +328,12 @@ data class SubscriptionSource(
     val importedAtMs: Long = 0,
     /** 是否启用：禁用后该订阅的视频源不参与首页/搜索/播放，记录仍保留可随时启用。 */
     val enabled: Boolean = true,
+    /** 最近一次成功拉取/同步时间（epoch ms）；0 表示从未拉取过。 */
+    val lastFetchedAtMs: Long = 0L,
+    /** 健康态（见 [SubscriptionHealth]）。 */
+    val healthState: SubscriptionHealth = SubscriptionHealth.Unknown,
+    /** 最近一次拉取失败信息（供管理页展示）；空串表示无。 */
+    val lastError: String = "",
 )
 
 /**
@@ -355,7 +378,7 @@ object SubscriptionSourceStore {
     /**
      * 当前生效订阅的视频源 id 白名单；null 表示不做订阅隔离。
      *
-     * 对齐 FongMi/TV：同一时间只加载一份配置的站点（`VodConfig.getSites()`），
+     * 对齐 FongMi/TV：默认只加载当前生效订阅的站点（`VodConfig.getSites()`），
      * 其余订阅只保留记录、不参与首页/搜索。没有活动订阅（或记录已不存在）时
      * 返回 null，保持旧版「全部源可用」的行为。
      */
@@ -368,6 +391,34 @@ object SubscriptionSourceStore {
         // 活动订阅被禁用：不加载任何源（区别于「无活动订阅」的 null=全部源可用）。
         if (!active.enabled) return emptySet()
         return active.videoLineIds.toSet()
+    }
+
+    /**
+     * 多订阅合并模式：所有「启用」订阅的视频源 id 并集；null 表示无任何启用订阅
+     * （调用方按旧行为回退「全部源可用」）。与 [activeVideoIds] 的「仅当前订阅」语义互斥。
+     */
+    fun enabledVideoIds(subscriptions: List<SubscriptionSource>): Set<String>? {
+        val enabled = subscriptions.filter { it.enabled }.flatMapTo(mutableSetOf()) { it.videoLineIds }
+        return enabled.takeIf { it.isNotEmpty() }
+    }
+
+    /** 记录一次订阅拉取结果：写入上次拉取时间、健康态与失败信息（失败为空串）。 */
+    fun markFetched(
+        existing: List<SubscriptionSource>,
+        id: String,
+        fetchedAtMs: Long,
+        health: SubscriptionHealth,
+        lastError: String = "",
+    ): List<SubscriptionSource> {
+        val index = existing.indexOfFirst { it.id == id }
+        if (index < 0) return existing
+        return existing.toMutableList().also { list ->
+            list[index] = list[index].copy(
+                lastFetchedAtMs = fetchedAtMs,
+                healthState = health,
+                lastError = lastError,
+            )
+        }
     }
 
     /** 未被任何订阅登记的视频源 id（订阅记录上线前导入的历史源、手工添加源）。 */

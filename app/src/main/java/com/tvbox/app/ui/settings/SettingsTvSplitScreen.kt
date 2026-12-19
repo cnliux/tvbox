@@ -1,20 +1,17 @@
 package com.tvbox.app.ui.settings
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -69,10 +66,11 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalDensity
 import com.tvbox.app.BuildConfig
 import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DecoderStrategy
+import com.tvbox.app.domain.SubscriptionHealth
+import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.domain.FastSeekSetting
 import com.tvbox.app.domain.dangerousActionConfirmation
 import com.tvbox.app.domain.DeviceMode
@@ -126,16 +124,12 @@ fun SettingsTvSplitScreen(
     actions: TvBoxViewModel,
     modifier: Modifier = Modifier,
 ) {
-    var selectedCategory by remember { mutableStateOf<TvSettingCategory?>(null) }
+    var selectedCategory by remember { mutableStateOf<TvSettingCategory>(TvSettingCategory.General) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var confirmClearPlaybackStats by remember { mutableStateOf(false) }
 
-    // 分类详情是二级页面：遥控器返回键优先回到分类入口，与「返回」按钮一致。
-    // 只在详情页启用，入口页仍交给根 BackHandler 返回首页。
-    BackHandler(enabled = selectedCategory != null) {
-        selectedCategory = null
-    }
-
+    // fongmi 式单级布局：左侧纵向分类栏 + 右侧内容列。无二级详情页，
+    // 遥控器返回键直接交回根 BackHandler 返回首页。
     if (confirmClearHistory) {
         DangerConfirmDialog(
             title = "清空历史记录",
@@ -154,23 +148,18 @@ fun SettingsTvSplitScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(TvColors.Background)) {
-        Crossfade(targetState = selectedCategory, label = "tv-settings-crossfade") { category ->
-            if (category == null) {
-                TvSettingsLanding(
-                    state = state,
-                    actions = actions,
-                    onCategoryClick = { selectedCategory = it },
-                )
-            } else {
-                TvSettingsDetail(
-                    category = category,
-                    state = state,
-                    actions = actions,
-                    onBack = { selectedCategory = null },
-                    onClearHistory = { confirmClearHistory = true },
-                    onClearPlaybackStats = { confirmClearPlaybackStats = true },
-                )
-            }
+        Row(modifier = Modifier.fillMaxSize()) {
+            TvSettingsRail(
+                selectedCategory = selectedCategory,
+                onSelect = { selectedCategory = it },
+            )
+            TvSettingsDetailBody(
+                category = selectedCategory,
+                state = state,
+                actions = actions,
+                onClearHistory = { confirmClearHistory = true },
+                onClearPlaybackStats = { confirmClearPlaybackStats = true },
+            )
         }
     }
 }
@@ -178,147 +167,76 @@ fun SettingsTvSplitScreen(
 // ─────────────────────────── 入口页 ───────────────────────────
 
 @Composable
-private fun TvSettingsLanding(
-    state: TvBoxUiState,
-    actions: TvBoxViewModel,
-    onCategoryClick: (TvSettingCategory) -> Unit,
+private fun TvSettingsRail(
+    selectedCategory: TvSettingCategory,
+    onSelect: (TvSettingCategory) -> Unit,
 ) {
-    // 问题 44：双列是全屏宽电视的默认形态；分屏/小窗/竖屏盒子按「实际可用宽度」切单列，
-    // 避免 132dp 高卡片在小窗口里被 48dp 边距挤到不可读。用 BoxWithConstraints 实测窗口宽
-    // （LocalConfiguration.screenWidthDp 反映的是屏幕而非分屏窗口，不可靠）。
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // constraints.maxWidth 是像素 Int：把 900dp 阈值按当前 density 换成像素后比较（分屏窗口实测宽度）。
-        val density = LocalDensity.current
-        val twoColumnMinWidthPx = with(density) { 900.dp.toPx() }
-        val columns = if (constraints.maxWidth >= twoColumnMinWidthPx) 2 else 1
-        Column(modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = "设置",
-                color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 48.dp, end = 48.dp, top = 40.dp),
+    // 左侧纵向分类栏（fongmi 式）：固定宽度窄栏，竖排全部分类，遥控器上下聚焦切换。
+    Column(
+        modifier = Modifier
+            .width(com.tvbox.app.ui.theme.TvDimens.RailWidth)
+            .fillMaxHeight()
+            .background(TvColors.SurfaceRaised)
+            .padding(vertical = 40.dp, horizontal = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        TvSettingCategory.entries.forEach { category ->
+            TvCategoryRailItem(
+                category = category,
+                selected = category == selectedCategory,
+                onClick = { onSelect(category) },
             )
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 20.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                item { TvSettingsHeroCard(state = state) }
-                item {
-                    // 方案 A：落地页「源快管」区——三张卡横排（视频/订阅/IPTV），按钮走遥控焦点，
-                    // 高频管理动作不必进分类再进源管理页。
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SettingsSectionHeader("源快管", modifier = Modifier.padding(horizontal = 4.dp))
-                        TvSourceQuickManageRow(state = state, actions = actions)
-                    }
-                }
-                item {
-                    // 分类卡片：固定小集合（5 个，两列 3 行 / 窄窗单列 5 行）。此前两版都有「显示不正常」：
-                    //   ① 嵌套 LazyVerticalGrid + 写死 .height(420dp) → 末行「关于」被挤出可视区；
-                    //   ② FlowRow + fillMaxWidth(0.5f) → 每卡填满 50% 宽，两张 = 100% + 12dp
-                    //      spacedBy 间距 > 可用宽度，第二张被迫换行，永远一行一张、右侧大片空白
-                    //      （真机 192.168.1.45 横屏实测确认）。
-                    // 改为确定性多列 Row + weight(1f)：weight 会把 spacedBy 间距计入分配，各卡
-                    // 必然等宽同行，奇数尾行补 Spacer 占位保持列宽一致，高度仍固定不裁剪。
-                    val rows = TvSettingCategory.entries.chunked(columns)
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        rows.forEach { rowCategories ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                rowCategories.forEach { category ->
-                                    TvCategoryCard(
-                                        category = category,
-                                        onClick = { onCategoryClick(category) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                // 双列尾行占位保持左列宽度；单列时唯一卡片取满宽，不补占位。
-                                if (columns == 2 && rowCategories.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun TvSettingsHeroCard(state: TvBoxUiState) {
-    SettingsHeroCard(state = state)
-}
-
-@Composable
-private fun TvCategoryCard(
+private fun TvCategoryRailItem(
     category: TvSettingCategory,
+    selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(16.dp)
-    Box(
-        modifier = modifier
-            .height(132.dp)
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
             .clip(shape)
-            .background(TvColors.Surface)
-            .tvFocusScale(
-                shape = shape,
-                idleBorder = TvColors.SurfaceRaised,
-            )
+            .background(if (selected) TvColors.Accent.copy(alpha = 0.18f) else Color.Transparent)
+            .tvFocusScale(shape = shape, idleBorder = if (selected) TvColors.Accent.copy(alpha = 0.6f) else TvColors.SurfaceRaised)
             .clickable(role = Role.Button, onClick = onClick)
-            // 图标、标题、副标题原本各自成节点，整卡合并成一条分类播报。
             .semantics(mergeDescendants = true) {
-                contentDescription = "${category.title}，${category.subtitle}"
+                contentDescription = category.title
+                if (selected) stateDescription = "已选中"
             }
             .focusable()
-            .padding(16.dp)
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(TvColors.SurfaceRaised),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = category.icon,
-                    contentDescription = null,
-                    tint = TvColors.Accent,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Column {
-                Text(
-                    text = category.title,
-                    color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = category.subtitle,
-                    color = TvColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        Icon(
+            imageVector = category.icon,
+            contentDescription = null,
+            tint = if (selected) TvColors.Accent else TvColors.TextSecondary,
+            modifier = Modifier.size(26.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = category.title,
+            color = if (selected) TvColors.Accent else TvColors.TextSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 // ─────────────────────────── 详情页 ───────────────────────────
 
 @Composable
-private fun TvSettingsDetail(
+private fun TvSettingsDetailBody(
     category: TvSettingCategory,
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    onBack: () -> Unit,
     onClearHistory: () -> Unit,
     onClearPlaybackStats: () -> Unit,
 ) {
@@ -328,9 +246,7 @@ private fun TvSettingsDetail(
                 .fillMaxWidth()
                 .padding(start = 48.dp, end = 48.dp, top = 36.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            TvFocusButton(text = "返回", onClick = onBack)
             Text(
                 text = category.title,
                 color = TvColors.TextPrimary,
@@ -897,6 +813,29 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 
 @Composable
 private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
+    TvASection("订阅仓库") {
+        val subs = state.appSettings.subscriptionSources
+        if (subs.isEmpty()) {
+            TvARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
+        } else {
+            TvASwitchRow(
+                title = "多订阅合并",
+                subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
+                    "已开启：首页/搜索将聚合全部启用订阅的源"
+                } else {
+                    "关闭：仅加载当前订阅的源（默认）"
+                },
+                checked = state.appSettings.mergeMultiSourceEnabled,
+                onCheckedChange = actions::toggleMergeMultiSource,
+            )
+            SettingsGroupDivider()
+            subs.forEachIndexed { index, sub ->
+                if (index > 0) SettingsGroupDivider()
+                TvSubscriptionRepoRow(sub = sub, state = state, actions = actions)
+            }
+        }
+    }
+    TvSettingsGroupGap()
     TvASection("源管理") {
         // 三行源快管 = 落地页「源快管」三横排的同构放大版；IPTV 未配置时虚线橙边强调。
         sourceQuickRows(state).forEachIndexed { index, row ->
@@ -1364,6 +1303,72 @@ private fun TvAButtonRow(
             enabled = enabled,
             onClick = onClick,
             modifier = modifier,
+        )
+    }
+}
+
+/** 订阅仓库行（TV）：健康色点 + 标题/摘要 + 同步/删除焦点按钮。 */
+@Composable
+private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, actions: TvBoxViewModel) {
+    val isActive = state.appSettings.activeSubscriptionId == sub.id
+    val healthText = when (sub.healthState) {
+        SubscriptionHealth.Healthy -> "正常"
+        SubscriptionHealth.Partial -> "部分异常"
+        SubscriptionHealth.Down -> "异常"
+        SubscriptionHealth.Unknown -> "未体检"
+    }
+    val healthColor = when (sub.healthState) {
+        SubscriptionHealth.Healthy -> TvColors.Success
+        SubscriptionHealth.Partial -> TvColors.Warning
+        SubscriptionHealth.Down -> TvColors.Danger
+        SubscriptionHealth.Unknown -> TvColors.TextTertiary
+    }
+    val fetchText = if (sub.lastFetchedAtMs > 0L) {
+        "上次同步 ${java.text.DateFormat.getDateTimeInstance().format(sub.lastFetchedAtMs)}"
+    } else {
+        "尚未同步"
+    }
+    val enabledText = if (sub.enabled) "已启用" else "已禁用"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(10.dp)
+                .height(10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(healthColor),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (isActive) "★ ${sub.name}" else sub.name,
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "$enabledText · $healthText · $fetchText",
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TvFocusButton(
+            text = "同步",
+            enabled = sub.url.isNotBlank(),
+            onClick = { actions.syncSubscriptionSource(sub.id) },
+        )
+        Spacer(Modifier.width(8.dp))
+        TvFocusButton(
+            text = "删除",
+            onClick = { actions.deleteSubscriptionSource(sub.id) },
         )
     }
 }

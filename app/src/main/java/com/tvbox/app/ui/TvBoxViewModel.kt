@@ -136,6 +136,8 @@ import com.tvbox.app.domain.GlobalPlayState
 import com.tvbox.app.domain.ResolvedSite
 import com.tvbox.app.domain.ImportSourceRef
 import com.tvbox.app.domain.SubscriptionImportPlanner
+import com.tvbox.app.domain.SubscriptionHealth
+import com.tvbox.app.domain.SubscriptionSourceStore
 import com.tvbox.app.domain.FollowEntry
 import com.tvbox.app.domain.FollowPolicy
 import com.tvbox.app.domain.FollowState
@@ -5545,15 +5547,21 @@ class TvBoxViewModel(
     }
 
     /**
-     * 把设置应用到点播仓库。对齐 FongMi/TV：仓库只装载「当前订阅」的视频源，
+     * 把设置应用到点播仓库。对齐 FongMi/TV：默认仓库只装载「当前订阅」的视频源，
      * 其余订阅的源仍保存在 customVideoApiLines 里，但不在首页/搜索里混排。
-     * 没有活动订阅时保持旧行为（全部源可用）。
+     * 用户开启「多订阅合并」后改为装载所有启用订阅的源并集。
+     * 没有活动订阅（且未开合并）时保持旧行为（全部源可用）。
      */
     private fun applySourceSettings(settings: AppSettings) {
-        val activeIds = com.tvbox.app.domain.SubscriptionSourceStore.activeVideoIds(
-            subscriptions = settings.subscriptionSources,
-            activeSubscriptionId = settings.activeSubscriptionId,
-        )
+        val activeIds = if (settings.mergeMultiSourceEnabled) {
+            com.tvbox.app.domain.SubscriptionSourceStore.enabledVideoIds(settings.subscriptionSources)
+                ?: settings.customVideoApiLines.mapTo(HashSet()) { it.id }
+        } else {
+            com.tvbox.app.domain.SubscriptionSourceStore.activeVideoIds(
+                subscriptions = settings.subscriptionSources,
+                activeSubscriptionId = settings.activeSubscriptionId,
+            )
+        }
         val activeLines = if (activeIds == null) {
             settings.customVideoApiLines
         } else {
@@ -6314,6 +6322,20 @@ class TvBoxViewModel(
                 entry.url.isBlank() -> "该订阅来自粘贴导入，没有地址可供同步。"
                 else -> importSourceConfigInternal(entry.url)
             }
+            // 写回健康态：导入失败消息以「导入失败：」开头，否则视为同步成功。
+            if (entry != null && entry.url.isNotBlank()) {
+                val ok = !message.startsWith("导入失败：")
+                val health = if (ok) SubscriptionHealth.Healthy else SubscriptionHealth.Down
+                val updated = SubscriptionSourceStore.markFetched(
+                    existing = _state.value.appSettings.subscriptionSources,
+                    id = id,
+                    fetchedAtMs = System.currentTimeMillis(),
+                    health = health,
+                    lastError = if (ok) "" else message,
+                )
+                _state.update { it.copy(appSettings = it.appSettings.copy(subscriptionSources = updated)) }
+                saveSettings(_state.value.appSettings)
+            }
             _state.update { it.copy(source = it.source.copy(managerMessage = message)) }
         }
     }
@@ -6406,10 +6428,24 @@ class TvBoxViewModel(
     }
 
     /**
-     * 删除订阅源记录，并按记录撤下该订阅导入的视频源与直播源
-     * （清理逻辑与 [deleteApiLine] / 直播源删除保持同一口径：屏蔽表、默认源下标、
-     * 首页源选择都同步修正）。
+     * 多订阅合并开关：开启后首页/搜索/播放的源为所有启用订阅的并集（[applySourceSettings]）。
+     * 关闭恢复「仅当前订阅」语义。无订阅或单订阅时无实际差异。
      */
+    fun toggleMergeMultiSource(enabled: Boolean) {
+        val current = _state.value.appSettings
+        if (current.mergeMultiSourceEnabled == enabled) return
+        val settings = current.copy(mergeMultiSourceEnabled = enabled)
+        saveSettings(settings)
+        _state.update {
+            it.copy(
+                appSettings = settings,
+                source = it.source.copy(
+                    managerMessage = if (enabled) "已开启多订阅合并：首页/搜索将聚合全部启用订阅的源。" else "已关闭多订阅合并：仅加载当前订阅的源。",
+                ),
+            )
+        }
+        applySourceSettings(settings)
+    }
     fun deleteSubscriptionSource(id: String) {
         viewModelScope.launch {
             val current = _state.value.appSettings

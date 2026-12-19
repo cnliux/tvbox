@@ -226,7 +226,7 @@ internal fun readLegacySettings(
         fontScale = TvFontScale.fromStorageKey(string(SettingsStorageKeys.FONT_SCALE, TvFontScale.Normal.storageKey)),
         themeAccent = ThemeAccent.fromStorageKey(string(SettingsStorageKeys.THEME_ACCENT, ThemeAccent.Default.storageKey)),
         checkUpdatesOnStartup = boolean(SettingsStorageKeys.CHECK_UPDATES_ON_STARTUP, true),
-        playbackAgentAutoSwitchEnabled = boolean(SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH, true),
+        playbackAgentAutoSwitchEnabled = boolean(SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH, AppSettings().playbackAgentAutoSwitchEnabled),
         videoScaleMode = VideoScaleMode.fromStorageKey(string(SettingsStorageKeys.VIDEO_SCALE_MODE, "")),
         decoderStrategy = DecoderStrategy.fromStorageKey(
             string(SettingsStorageKeys.DECODER_STRATEGY, DecoderStrategy.Auto.storageKey),
