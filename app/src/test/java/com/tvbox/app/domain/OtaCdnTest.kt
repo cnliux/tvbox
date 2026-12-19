@@ -13,13 +13,14 @@ class OtaCdnTest {
         "https://github.com/cnliux/tvbox/releases/download/v1.0.2/juhe-video-v1.0.2.apk"
 
     @Test
-    fun apkCandidatesKeepOfficialSourceFirstAndDeriveProxies() {
+    fun apkCandidatesPutDerivedProxiesBeforeOfficialSourceFallback() {
         val candidates = buildOtaApkCandidates(releaseUrl)
-        assertEquals(3, candidates.size) // 官方源 + 2 条实测完整返回 APK 的代理（ghproxy.net 因残缺已移除）
-        assertEquals("官方源", candidates.first().label)
-        assertEquals(releaseUrl, candidates.first().url)
-        assertEquals("https://gh-proxy.org/$releaseUrl", candidates[1].url)
-        assertEquals("https://gh-proxy.com/$releaseUrl", candidates[2].url)
+        assertEquals(3, candidates.size) // 2 条派生代理 + 官方源兜底（ghproxy.net 因残缺已移除）
+        assertEquals("gh-proxy.org", candidates.first().id)
+        assertEquals("https://gh-proxy.org/$releaseUrl", candidates[0].url)
+        assertEquals("https://gh-proxy.com/$releaseUrl", candidates[1].url)
+        assertEquals("官方源", candidates.last().label) // GitHub 官方源最后兜底
+        assertEquals(releaseUrl, candidates.last().url)
         assertFalse(candidates.any { it.url.contains("ghproxy.net") })
         assertTrue(candidates.all { it.url.startsWith("https://") })
         assertEquals(candidates.size, candidates.distinctBy { it.id }.size)
@@ -38,11 +39,17 @@ class OtaCdnTest {
                 mirror,
             ),
         )
-        assertEquals("官方源", candidates[0].label)
-        assertEquals(mirror, candidates[1].url)
-        assertEquals("https://gh-proxy.org/$releaseUrl", candidates[2].url)
-        assertEquals(4, candidates.size) // 官方源 + mirror + 2 条代理（gh-proxy.org 与显式镜像去重）
-        assertEquals("gh-proxy.com", candidates[3].id)
+        // 显式镜像在前：gh-proxy.org 镜像占位（id=mirror-3，去重后派生代理不再重复加它），
+        // 随后是派生的 gh-proxy.com，GitHub 官方源最后兜底。
+        assertEquals("自定义镜像 1", candidates[0].label)
+        assertEquals(mirror, candidates[0].url)
+        assertEquals("mirror-3", candidates[1].id)
+        assertEquals("https://gh-proxy.org/$releaseUrl", candidates[1].url)
+        assertEquals("gh-proxy.com", candidates[2].id)
+        assertEquals("https://gh-proxy.com/$releaseUrl", candidates[2].url)
+        assertEquals(4, candidates.size) // mirror + gh-proxy.org镜像 + 1派生代理 + 官方源兜底
+        assertEquals("官方源", candidates[3].label)
+        assertEquals(releaseUrl, candidates[3].url)
         assertFalse(candidates.any { it.url.startsWith("http://") })
         assertEquals(1, candidates.count { it.url == mirror })
     }
@@ -61,13 +68,13 @@ class OtaCdnTest {
     }
 
     @Test
-    fun manifestCandidatesKeepOfficialRawFirstAndUsableCdnFallbacks() {
+    fun manifestCandidatesPutCdnFirstAndOfficialRawFallbackLast() {
         val candidates = buildOtaManifestCandidates()
-        assertEquals(7, candidates.size) // raw 官方源 + 3 代理 + 3 jsDelivr 系
-        assertEquals("GitHub raw", candidates[0].label)
-        assertEquals("https://raw.githubusercontent.com/cnliux/tvbox/main/update.json", candidates[0].url)
-        assertEquals("gh-proxy.org", candidates[1].label)
-        assertTrue(candidates[1].url.startsWith("https://gh-proxy.org/https://raw.githubusercontent.com/"))
+        assertEquals(7, candidates.size) // 3 代理 + 3 jsDelivr 系 + raw 兜底
+        assertEquals("gh-proxy.org", candidates[0].label)
+        assertTrue(candidates[0].url.startsWith("https://gh-proxy.org/https://raw.githubusercontent.com/"))
+        assertEquals("GitHub raw", candidates.last().label) // GitHub raw 最后兜底
+        assertEquals("https://raw.githubusercontent.com/cnliux/tvbox/main/update.json", candidates.last().url)
         assertTrue(candidates.any { it.label == "jsDelivr" && it.url.startsWith("https://cdn.jsdelivr.net/gh/") })
         assertFalse(candidates.any { it.label == "ghfast" || it.label == "ghproxy.link" || it.label == "cf.ghproxy.cn" })
         assertTrue(candidates.all { it.url.startsWith("https://") })
@@ -101,8 +108,10 @@ class OtaCdnTest {
     fun rankingTreatsUntestedCdnAsAvailable() {
         val candidates = buildOtaApkCandidates(releaseUrl)
         // availability 不含该线路（未探活/探活异常）应视为未知、保持原健康度排序，不误杀。
+        // 声明顺序 CDN 在前、GitHub 官方源兜底在后，无健康记录时保持该顺序。
         val ranked = rankOtaCdnCandidates(candidates, emptyMap(), nowMs = 1_000L, availability = emptyMap())
-        assertEquals("origin", ranked.first().id)
+        assertEquals("gh-proxy.org", ranked.first().id)
+        assertEquals("origin", ranked.last().id)
     }
 
     @Test
@@ -183,11 +192,13 @@ class OtaCdnTest {
     }
 
     @Test
-    fun successfulHistoryDoesNotOvertakeNeverFailedOfficialSource() {
+    fun successfulHistoryDoesNotJumpAheadOfCdnBySpeed() {
         val candidates = buildOtaApkCandidates(releaseUrl)
         val healthy = OtaCdnHealth().afterSuccess(1_000L, 800L).afterSuccess(2_000L, 500L)
         val ranked = rankOtaCdnCandidates(candidates, mapOf("gh-proxy.org" to healthy), nowMs = 3_000L)
-        assertEquals("origin", ranked.first().id)
+        // 成功历史不产生惩罚：未测速线路保持声明序，gh-proxy.org 在前，官方源仍在最后兜底。
+        assertEquals("gh-proxy.org", ranked.first().id)
+        assertEquals("origin", ranked.last().id)
         assertEquals(500L, healthy.bestSuccessMs)
     }
 

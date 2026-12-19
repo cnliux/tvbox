@@ -10,7 +10,7 @@ import java.io.IOException
  * - `update.json` 既有 8 个字段（versionCode / versionName / apkUrl / apkSha256 /
  *   apkSize / force / changelog）保持不变；`apkMirrors` 只是**可选**扩展字段，
  *   老清单没有该字段时由客户端从 `apkUrl` 派生 CDN 候选。
- * - 默认顺序必须让「官方源 / 现有主源」保持第一，避免引入无法预期的行为变化；
+ * - 顺序策略：CDN（显式镜像 / 派生代理）优先尝试，GitHub 官方源放最后作兜底；
  *   只有在本机记录到连续失败后，健康度排序才会把该线路降权。
  * - 所有派生 / 显式镜像都强制 HTTPS；原始 `apkUrl` 保持调用方给出的值不变。
  */
@@ -105,7 +105,9 @@ fun decodeOtaCdnHealth(raw: String?): OtaCdnHealth {
 }
 
 /**
- * 生成 APK 下载候选：官方源 → 清单显式镜像（可选）→ 由 GitHub Release 地址派生的代理 CDN。
+ * 生成 APK 下载候选：清单显式镜像（可选）→ 由 GitHub Release 地址派生的代理 CDN → GitHub 官方源兜底。
+ *
+ * 顺序策略：先检查 CDN（镜像 / 代理），最后才用 GitHub 官方源兜底，官方源仅作保底线路。
  *
  * - 只接受 HTTPS 的镜像 / 代理，HTTP 与空白地址会被丢弃；
  * - 按 URL 去重，避免 `apkMirrors` 与内置派生结果重复下载；
@@ -128,7 +130,7 @@ fun buildOtaApkCandidates(
         result += OtaCdnCandidate(id = id, label = label, url = trimmed)
     }
 
-    add("origin", "官方源", origin, isOrigin = true)
+    // CDN（显式镜像 + 派生代理）排在前面优先尝试，GitHub 官方源放最后作兜底。
     explicitMirrors.forEachIndexed { index, mirror ->
         add("mirror-$index", "自定义镜像 ${index + 1}", mirror)
     }
@@ -142,12 +144,13 @@ fun buildOtaApkCandidates(
             }
         }
     }
+    add("origin", "官方源", origin, isOrigin = true)
     return result
 }
 
 /**
- * 生成更新清单候选。GitHub raw 官方源保持第一，随后是按 2026-11-16 实测速率排序的 CDN；
- * jsDelivr 系对分支有缓存，只作兜底，versionCode 比对保证旧缓存不会触发降级安装。
+ * 生成更新清单候选。先走 CDN（gh-proxy 系 / jsDelivr 系），GitHub raw 官方源最后兜底；
+ * jsDelivr 系对分支有缓存，只作辅助，versionCode 比对保证旧缓存不会触发降级安装。
  *
  * 已移除：`ghfast.top`（实测极慢，2MB 下载 30s 仅 720KB）、`ghproxy.link` 与
  * `cf.ghproxy.cn`（返回 HTML 页面而非清单）。新增 gh-proxy.com 官方新域名 `gh-proxy.org`。
@@ -160,14 +163,15 @@ fun buildOtaManifestCandidates(
 ): List<OtaCdnCandidate> {
     val raw = "https://raw.githubusercontent.com/$owner/$repo/$branch/$path"
     val jsdelivrPath = "/gh/$owner/$repo@$branch/$path"
+    // 与 APK 下载策略一致：先走 CDN（代理 / jsDelivr 系），GitHub raw 最后作兜底。
     return listOf(
-        OtaCdnCandidate("manifest-raw", "GitHub raw", raw),
         OtaCdnCandidate("manifest-gh-proxy-org", "gh-proxy.org", "https://gh-proxy.org/$raw"),
         OtaCdnCandidate("manifest-gh-proxy", "gh-proxy", "https://gh-proxy.com/$raw"),
         OtaCdnCandidate("manifest-gh-proxy-hk", "gh-proxy.org(hk)", "https://hk.gh-proxy.org/$raw"),
         OtaCdnCandidate("manifest-ghproxy-net", "ghproxy.net", "https://ghproxy.net/$raw"),
         OtaCdnCandidate("manifest-jsdelivr", "jsDelivr", "https://cdn.jsdelivr.net$jsdelivrPath"),
         OtaCdnCandidate("manifest-gcore", "Gcore jsDelivr", "https://gcore.jsdelivr.net$jsdelivrPath"),
+        OtaCdnCandidate("manifest-raw", "GitHub raw", raw),
     )
 }
 
