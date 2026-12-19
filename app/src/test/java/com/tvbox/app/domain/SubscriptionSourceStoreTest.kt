@@ -80,6 +80,17 @@ class SubscriptionSourceStoreTest {
     }
 
     @Test
+    fun activeVideoIdsFallsBackToNullWhenActiveSubscriptionHasNoVideoLines() {
+        // 纯直播订阅（如 XC.json 的 lives 列表）无视频源：不应清空用户已有的视频源。
+        val subscriptions = listOf(
+            SubscriptionSource(id = "live", name = "直播源", videoLineIds = emptyList(), liveUrls = listOf("http://live")),
+            SubscriptionSource(id = "vod", name = "点播", videoLineIds = listOf("custom_1")),
+        )
+        assertEquals(null, SubscriptionSourceStore.activeVideoIds(subscriptions, "live"))
+        assertEquals(setOf("custom_1"), SubscriptionSourceStore.activeVideoIds(subscriptions, "vod"))
+    }
+
+    @Test
     fun unownedVideoIdsOnlyReturnsUnclaimedSources() {
         val subscriptions = listOf(
             SubscriptionSource(id = "s1", name = "A", videoLineIds = listOf("custom_1", "spider_2")),

@@ -390,6 +390,9 @@ object SubscriptionSourceStore {
         val active = subscriptions.firstOrNull { it.id == activeSubscriptionId } ?: return null
         // 活动订阅被禁用：不加载任何源（区别于「无活动订阅」的 null=全部源可用）。
         if (!active.enabled) return emptySet()
+        // 活动订阅没有登记任何视频源（如纯直播订阅）：视为「无可播视频源」，
+        // 回退为 null=全部源可用，避免把用户已有的其它视频源一并清空。
+        if (active.videoLineIds.isEmpty()) return null
         return active.videoLineIds.toSet()
     }
 
