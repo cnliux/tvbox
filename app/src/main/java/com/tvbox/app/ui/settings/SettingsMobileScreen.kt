@@ -50,10 +50,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
@@ -253,17 +251,11 @@ private fun MobileSettingsLanding(
         }
 
         // fongmi 式横向分类 Tab：8 个分类，选中项高亮，下方直接铺该分类的分组。
-        ScrollableTabRow(
+        PrimaryScrollableTabRow(
             selectedTabIndex = selectedCategory.ordinal,
             edgePadding = 16.dp,
             containerColor = Color.Transparent,
             contentColor = TvColors.Accent,
-            indicator = { tabPositions ->
-                TabRowDefaults.SecondaryIndicator(
-                    Modifier.tabIndicatorOffset(tabPositions[selectedCategory.ordinal]),
-                    color = TvColors.Accent,
-                )
-            },
         ) {
             MobileSettingCategory.entries.forEach { category ->
                 Tab(
