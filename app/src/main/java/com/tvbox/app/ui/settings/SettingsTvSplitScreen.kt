@@ -882,6 +882,17 @@ private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             checked = state.appSettings.sourceHealthCheckEnabled,
             onCheckedChange = actions::updateSourceHealthCheckEnabled,
         )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "打开 App 自动刷新订阅源",
+            subtitle = if (state.appSettings.autoRefreshSourcesEnabled) {
+                "开启：每次启动后台重新拉取全部订阅源，获取最新点播源与直播源"
+            } else {
+                "关闭：仅手动同步/切换订阅时更新（默认行为）"
+            },
+            checked = state.appSettings.autoRefreshSourcesEnabled,
+            onCheckedChange = actions::updateAutoRefreshSourcesEnabled,
+        )
     }
 }
 

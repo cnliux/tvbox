@@ -1082,6 +1082,17 @@ private fun SourcesDetail(
             onCheckedChange = actions::updateSourceHealthCheckEnabled,
         )
         SettingsGroupDivider()
+        ASwitchRow(
+            title = "打开 App 自动刷新订阅源",
+            subtitle = if (state.appSettings.autoRefreshSourcesEnabled) {
+                "开启：每次启动后台重新拉取全部订阅源，获取最新点播源与直播源"
+            } else {
+                "关闭：仅手动同步/切换订阅时更新（默认行为）"
+            },
+            checked = state.appSettings.autoRefreshSourcesEnabled,
+            onCheckedChange = actions::updateAutoRefreshSourcesEnabled,
+        )
+        SettingsGroupDivider()
         AChoiceChipsRow(
             title = "UA 作用域",
             subtitle = "统一自定义 / 按用途分工；所有输入都会拦截换行与控制字符",

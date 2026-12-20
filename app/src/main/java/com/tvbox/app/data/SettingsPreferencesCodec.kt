@@ -122,6 +122,7 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putString(SettingsStorageKeys.DECODER_DEVICE_WHITELIST, settings.decoderDeviceWhitelist)
     putString(SettingsStorageKeys.CUSTOM_USER_AGENT, settings.customUserAgent)
     putBoolean(SettingsStorageKeys.SOURCE_HEALTH_CHECK_ENABLED, settings.sourceHealthCheckEnabled)
+    putBoolean(SettingsStorageKeys.AUTO_REFRESH_SOURCES_ENABLED, settings.autoRefreshSourcesEnabled)
     putBoolean(SettingsStorageKeys.SOURCE_CIRCUIT_BREAKER, settings.sourceCircuitBreakerEnabled)
     putInt(SettingsStorageKeys.PLAYER_BRIGHTNESS, settings.playerBrightness)
     putBoolean(SettingsStorageKeys.AUTO_NEXT_EPISODE, settings.autoNextEpisodeEnabled)

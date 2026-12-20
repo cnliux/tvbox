@@ -909,6 +909,32 @@ class TvBoxViewModel(
             launchDeferredStartupTasks(normalizedSettings.checkUpdatesOnStartup)
             // 视频源健康管理：默认开启，启动后静默周期测速并自动排序。
             startSourceHealthMonitor()
+            // 打开 App 自动后台刷新全部订阅源（点播源 + 订阅内声明的直播源 URL）。
+            startAutoRefreshSources(normalizedSettings.autoRefreshSourcesEnabled)
+        }
+    }
+
+    /**
+     * 启动后自动后台刷新全部订阅源：对每个有可拉取地址的订阅记录重新执行导入/同步，
+     * 使点播源与订阅内声明的直播源在每次打开 App 时自动获取最新版本。
+     *
+     * 串行执行（[importSourceConfigInternal] 的 importing 标志是单次互斥的），延后到首屏之后
+     * 避开取数高峰；某个订阅失败只跳过自身，不中断其余订阅，也不阻塞启动流程。
+     */
+    private fun startAutoRefreshSources(enabled: Boolean) {
+        viewModelScope.launch {
+            if (!enabled) return@launch
+            delay(startupDeferralMs(StartupTask.LiveEpg))
+            val entries = _state.value.appSettings.subscriptionSources.filter { it.url.isNotBlank() }
+            for (entry in entries) {
+                try {
+                    importSourceConfigInternal(entry.url)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // 单条订阅失败不中断后续订阅。
+                }
+            }
         }
     }
 
@@ -3609,6 +3635,15 @@ class TvBoxViewModel(
         commitSettings(settings)
         if (enabled) {
             viewModelScope.launch { runBackgroundSourceHealthCheck() }
+        }
+    }
+
+    /** 更新「打开 App 自动刷新订阅源」开关；打开后立即后台执行一次全订阅刷新。 */
+    fun updateAutoRefreshSourcesEnabled(enabled: Boolean) {
+        val settings = _state.value.appSettings.copy(autoRefreshSourcesEnabled = enabled)
+        commitSettings(settings)
+        if (enabled) {
+            startAutoRefreshSources(enabled = true)
         }
     }
 

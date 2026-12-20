@@ -21,6 +21,12 @@ data class AppSettings(
     /** 主题强调色方案：影响全局 TvColors token 与 TV 焦点描边，默认跟随系统外观的「默认」。 */
     val themeAccent: ThemeAccent = ThemeAccent.Default,
     val checkUpdatesOnStartup: Boolean = true,
+    /**
+     * 启动后自动后台刷新全部订阅源（重新拉取点播源与订阅内声明的直播源）。
+     * 默认开启；为避免频繁重启时全量拉取拖慢启动或触发源站封禁，刷新延后到首屏之后
+     * 逐个并发执行、独立超时失败不中断。IPTV 频道列表仍按进入直播页时刷新。
+     */
+    val autoRefreshSourcesEnabled: Boolean = true,
     val playbackAgentAutoSwitchEnabled: Boolean = false,
     val videoScaleMode: VideoScaleMode = VideoScaleMode.Fit,
     /** 播放倍速（持久化）：默认 1.0，区间见 [PlayerSpeedSetting]。 */
