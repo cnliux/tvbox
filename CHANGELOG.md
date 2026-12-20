@@ -1,3 +1,15 @@
+## v1.0.123
+
+### 你会感觉到
+
+- 订阅地址导入解密更可靠：全面对齐 tvbox_decrypt.php，支持 JSON 明文、`**Base64`、`2423` Hex/AES-CBC、JPEG/PNG/BMP 伪图片内嵌配置以及多层嵌套壳（最多剥 5 层），遇到各类常见订阅格式都能正确导入。
+- 设置页完整重构：手机端改为「分区块式主页」——主页是 8 张圆润渐变分类卡组成的卡片网格，点进卡片进入该分区详情；每张卡片使用专属渐变配色，界面更轻盈、更有层次。
+
+### 功能与修复
+
+- 订阅解码器 `SubscriptionDecoder` 重构为 `decodeWith` 主流程 + `peelLayer` 多层循环剥壳（对齐 PHP 的 tvboxVerify 最多 5 层）；新增 `2423` Hex/AES-CBC 壳解析、伪图片内嵌 `**Base64` 抽取、URL-safe Base64 容错（`-`→`+`、`_`→`/`）；任何解码失败只抛固定文案的异常，不透传底层异常原文。新增 3 组测试（双层壳 / URL-safe / 伪图片）。
+- 设置页手机端 `SettingsMobileScreen` 重构：顶层按 `selectedCategory` 分流主页与详情；`MobileSettingsHome` 用 `LazyVerticalGrid` 网格铺 8 张 `MobileCategoryCard`（宽屏 3 列 / 手机 2 列）；`MobileSettingsDetailPage` 带返回按钮并复用原有分区内容；`MobileCategoryCard` 改用分类渐变背景 + 白色图标，圆角加大至 22dp。
+
 ## v1.0.122
 
 ### 你会感觉到
