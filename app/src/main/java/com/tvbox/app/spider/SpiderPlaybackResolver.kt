@@ -32,7 +32,9 @@ internal fun isDirectPlayableUrl(url: String): Boolean =
 // 直链 scheme 白名单：基础协议 + 网盘类自定义 scheme（pan/aliyun/quark/baidu/xunlei/123）。
 // 网盘 jar 的 playerContent 常直接返回这类直链；不在白名单会被当占位符去调 playerContent，
 // 进而 ExoPlayer 报"容器/编码不支持"。放行后交给播放器按其内置协议处理（或不支持则明确报错）。
-private val DIRECT_URL_REGEX = Regex("^(https?|rtmps?|rtsps?|udp|concat|magnet|proxy|pan|aliyun|quark|baidu|xunlei|123)://", RegexOption.IGNORE_CASE)
+// magnet 特例：magnet 是 `magnet:?xt=`（无 `//`）且 ExoPlayer 无法直接播放，保持"占位符"语义
+// 交给 playerContent/BT 解析处理，不放行。
+private val DIRECT_URL_REGEX = Regex("^(https?|ftps?|rtmps?|rtsps?|udp|concat|magnet|proxy|pan|aliyun|quark|baidu|xunlei|123)://", RegexOption.IGNORE_CASE)
 
 /** playerContent 返回 JSON 里我们关心的字段。 */
 internal data class SpiderPlayerContent(
@@ -139,7 +141,7 @@ internal suspend fun cacheEntryFor(
         // 解析接口可能额外返回 header（如防盗链 Referer），与 playerContent 的 header 合并。
         val merged = resolved?.headers ?: content.headers
         return resolved?.url
-            ?.takeIf { it.length > 40 && isDirectPlayableUrl(it) }
+            ?.takeIf { it.isNotBlank() && isDirectPlayableUrl(it) }
             ?.let { PlaybackPlayUrl.encode(it, merged, needsSniff = false) }
     }
     // 全局 parses 接口在播放前解析（json: 已在上面同步解析掉）；这里保留 playUrl 前缀作为嗅探页，

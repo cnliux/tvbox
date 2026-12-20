@@ -281,7 +281,7 @@ internal suspend fun resolveViaParses(
                     }
                 }.onFailure { com.tvbox.app.util.TLog.w("ParseRegistry") { "JSON 解析接口失败 ${parse.name}: ${it.message}" } }
                     .getOrNull()
-                if (parsed != null && parsed.url.length > 40 && isDirectPlayableUrl(parsed.url)) {
+                if (parsed != null && parsed.url.isNotBlank() && isDirectPlayableUrl(parsed.url)) {
                     return@withTimeoutOrNull parse to parsed
                 }
             }
