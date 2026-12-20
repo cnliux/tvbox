@@ -9,6 +9,9 @@ import java.util.concurrent.ExecutionException;
 
 public final class Js implements AutoCloseable {
 
+    /** js.eval 单次执行的超时上限：解密/加签脚本通常 <1s，5s 兜底防死循环。 */
+    private static final long EVAL_TIMEOUT_MS = 5_000L;
+
     private final Set<CompletableFuture<String>> pending = new HashSet<>();
     private boolean closed;
 
@@ -33,7 +36,29 @@ public final class Js implements AutoCloseable {
 
     public synchronized CompletableFuture<String> evalAsync(String source, String options) {
         if (closed) throw new IllegalStateException("Script owner closed");
-        throw new UnsupportedOperationException("QuickJS runtime is not available in this build");
+        // jar spider 的 js.eval 用 Rhino 纯净执行（复用 libs.rhino，无需 QuickJS native 库）。
+        // 后台线程执行，5 秒超时兜底，避免脚本死循环阻塞调用方。
+        CompletableFuture<String> result = Task.submit(() -> evalWithRhino(source), EVAL_TIMEOUT_MS);
+        pending.add(result);
+        result.whenComplete((value, error) -> release(result));
+        return result;
+    }
+
+    /** 用 Rhino 解释执行 source，返回最后表达式的字符串值；空/异常按空串兜底。 */
+    private static String evalWithRhino(String source) {
+        org.mozilla.javascript.Context cx = org.mozilla.javascript.Context.enter();
+        try {
+            cx.setOptimizationLevel(-1); // Android 无 JIT 类，必须解释执行
+            cx.setLanguageVersion(org.mozilla.javascript.Context.VERSION_ES6);
+            org.mozilla.javascript.Scriptable scope = cx.initStandardObjects();
+            Object value = cx.evaluateString(scope, source, "js-eval", 1, null);
+            if (value == null || value == org.mozilla.javascript.Scriptable.NOT_FOUND) return "";
+            return org.mozilla.javascript.Context.toString(value);
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            org.mozilla.javascript.Context.exit();
+        }
     }
 
     private synchronized void release(CompletableFuture<String> result) {

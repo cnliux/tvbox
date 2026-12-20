@@ -232,11 +232,25 @@ internal object SpiderPlaybackResolver {
                                 if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
                                 val raw = runCatching { spider.playerContent(ph.flag, ph.id, emptyList()) }
                                     .onFailure {
-                                        TLog.w("SpiderApi") { "playerContent ${ph.flag}/${ph.id} 失败: ${it.message}" }
+                                        val err = it::class.java.name + (it.message?.let { m -> ": $m" } ?: "")
+                                        TLog.w("SpiderApi") { "playerContent ${ph.flag}/${ph.id} 抛异常[${err}]" }
                                     }
                                     .getOrNull()
-                                val content = parsePlayerContentJson(raw)
-                                    ?: return@withPermit
+                                // 诊断：直接记录 playerContent 原始返回，便于定位空 url / 非直链 / 被风控响应。
+                                val trimmedRaw = raw?.trim().orEmpty()
+                                if (trimmedRaw.isNotEmpty()) {
+                                    TLog.w("SpiderApi") { "playerContent ${ph.flag}/${ph.id} 返回: ${trimmedRaw.take(300)}" }
+                                }
+                                val content = parsePlayerContentJson(trimmedRaw)
+                                if (content == null) {
+                                    val reason = when {
+                                        trimmedRaw.isEmpty() -> "返回空"
+                                        isDirectPlayableUrl(trimmedRaw) -> "直链判定异常"
+                                        else -> "JSON 无有效 url/playUrl 或非直链"
+                                    }
+                                    TLog.w("SpiderApi") { "playerContent ${ph.flag}/${ph.id} 解析失败: $reason (raw=${trimmedRaw.take(300)})" }
+                                    return@withPermit
+                                }
                                 // 站点头做底、playerContent 显式头覆盖；缺 header 的爬虫源不再裸奔。
                                 val mergedContent = if (siteHeaders.isEmpty()) {
                                     content

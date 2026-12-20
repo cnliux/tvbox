@@ -8,11 +8,14 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * TVBox 订阅内容解码（行为对齐 TVBox 宿主 Decoder / jar-dump 的 DecoderLite）：
+ * TVBox 订阅内容解码（行为对齐 tvbox_decrypt.php 的 tvboxVerify）：
  * 1. JSON 明文直通；
- * 2. "XXXXXXXX**" 前缀 Base64 壳；
+ * 2. "XXXXXXXX**" Base64 壳（宽容 URL-Safe 变体），可多层嵌套；
  * 3. "2423..." Hex/AES-CBC 壳（key 在 `$#..#$` 之间、iv 取末尾 13 个字符，不足 16 位补 0）；
- * 4. `./ ../` 相对路径修正（jx/.ext 常见写法），`__JS1__/__JS2__` 还原为 `./ ../`。
+ * 4. JPEG/PNG/BMP 伪图片内嵌 "**" Base64 配置（从图片二进制中抽出密文再解壳）；
+ * 5. 明文/解密结果前后带 // 注释、HTML 包裹时提取 JSON；`./ ../` 相对路径修正，`__JS1__/__JS2__` 还原。
+ *
+ * 解壳主流程最多剥 5 层壳（对齐 PHP tvboxVerify），支持 Base64 与 2423-AES 任意交替嵌套。
  *
  * 容错约定：任何一步失败都只抛固定文案的 [IllegalArgumentException]，
  * 不把底层异常原文（可能含密文/密钥片段/URL）回传给 UI；
@@ -21,6 +24,8 @@ import javax.crypto.spec.SecretKeySpec
 object SubscriptionDecoder {
 
     private const val BLOCK = 16
+    /** 解壳层数上限，与 tvbox_decrypt.php 一致：常规发布最多双层，5 层兜底防极端嵌套。 */
+    private const val MAX_LAYERS = 5
     private const val EMPTY_ERROR = "订阅内容为空"
     private const val BASE64_ERROR = "订阅 Base64 解码失败"
     private const val HEX_ERROR = "订阅 Hex 解码失败"
@@ -30,13 +35,16 @@ object SubscriptionDecoder {
     /** 先匹配 `../` 再匹配 `./`，一次 replace 不会把替换结果里的 `./` 再处理一遍。 */
     private val relativeRef = Regex("""\.\./|\./""")
 
+    /** 伪图片内嵌 Base64 配置：JPEG/PNG/BMP 图片里 `**` 之后的 Base64（含 = ），遇非 Base64 字符截止。 */
+    private val embeddedBase64 = Regex("""\*\*([A-Za-z0-9+/=]{16,})""")
+
     fun decode(url: String, raw: String): String {
         // 线上默认解码器仍走 android.util.Base64（行为不变）；JVM 单测可用 decodeWith 注入 java.util.Base64。
         return decodeWith(url, raw, ::androidBase64)
     }
 
     /**
-     * 可注入 base64 解码器的解码入口，供 JVM 单测覆盖 [base64Shell] 的 Base64 分支，
+     * 可注入 base64 解码器的解码入口，供 JVM 单测覆盖 [peelLayer] 的 Base64 分支，
      * 避免依赖 android.util.Base64（纯 JVM 无法直接调用）。线上 [decode] 行为与此等价。
      */
     internal fun decodeWith(url: String, raw: String, base64Decoder: (String) -> ByteArray): String {
@@ -44,16 +52,54 @@ object SubscriptionDecoder {
         if (text.isEmpty()) throw IllegalArgumentException(EMPTY_ERROR)
         if (text.startsWith("\uFEFF")) text = text.drop(1).trim()
         if (text.isEmpty()) throw IllegalArgumentException(EMPTY_ERROR)
-        if (text.startsWith("{") || text.startsWith("[")) {
-            return fix(url, text)
+        if (startsJsonCandidate(text)) return fix(url, extractJsonPayload(text))
+        // 伪图片格式接口（JPEG/PNG/BMP 内嵌 "**" Base64 配置）：先抽出密文段，避免把
+        // 图片二进制喂给 Base64 解码器导致失败（对齐 PHP httpGet/tvboxVerify 的 extractFromImage）。
+        if (text.contains("**")) {
+            embeddedBase64.find(text)?.let { match ->
+                text = "**" + match.groupValues[1]
+            }
         }
-        if (text.contains("**")) text = base64Shell(text, base64Decoder)
-        // 2423 前缀判断必须在剔除空白之后：部分发布者按字节对在 hex 里插换行，
-        // 原文开头是「24\n23」，先判前缀会漏掉整条密文壳。
-        val compact = text.filterNot { it.isWhitespace() }
-        if (compact.startsWith("2423")) text = cbcShell(compact)
+        // 解壳主流程：最多剥 5 层 Base64 / 2423-AES 壳，每剥一层后判断是否已是 JSON。
+        repeat(MAX_LAYERS) {
+            val peeled = peelLayer(text, base64Decoder) ?: return@repeat
+            text = peeled
+            if (startsJsonCandidate(text)) return@repeat
+        }
         if (text.isBlank()) throw IllegalArgumentException(EMPTY_ERROR)
         return fix(url, extractJsonPayload(text))
+    }
+
+    /** 判断文本是否已能提取出 JSON（对齐 PHP 的 extractJsonCandidate 开头判定）。 */
+    private fun startsJsonCandidate(text: String): Boolean {
+        if (text.isEmpty()) return false
+        return extractJsonPayload(text).let { it.startsWith("{") || it.startsWith("[") }
+    }
+
+    /**
+     * 剥一层壳：优先 "**" Base64（宽容 URL-Safe），再试 "2423" Hex-AES。
+     * 返回剥出的明文，剥不动（既无 ** 也无 2423 前缀）返回 null。
+     */
+    private fun peelLayer(text: String, base64Decoder: (String) -> ByteArray): String? {
+        val index = text.indexOf("**")
+        if (index >= 0) {
+            val encoded = text.substring(index + 2).filterNot { it.isWhitespace() }
+            // URL-Safe 变体容错：- → +、_ → /（对齐 PHP b64Decode）。
+            val sanitized = encoded.replace('-', '+').replace('_', '/')
+            if (sanitized.isEmpty()) throw IllegalArgumentException(BASE64_ERROR)
+            val bytes = runCatching { base64Decoder(sanitized) }
+                .getOrElse { throw IllegalArgumentException(BASE64_ERROR) }
+            val decoded = runCatching { String(bytes, StandardCharsets.UTF_8) }
+                .getOrElse { throw IllegalArgumentException(BASE64_ERROR) }
+            if (decoded.isBlank()) throw IllegalArgumentException(BASE64_ERROR)
+            return decoded
+        }
+        // 2423 前缀判断必须在剔除空白之后：部分发布者按字节对在 hex 里插换行，
+        // 原文开头是「24\n23」，先判前缀会漏掉整条密文壳。
+        if (text.filterNot { it.isWhitespace() }.startsWith("2423")) {
+            return cbcShell(text.filterNot { it.isWhitespace() })
+        }
+        return null
     }
 
     /**
@@ -85,22 +131,9 @@ object SubscriptionDecoder {
         return stripped.substring(start, end + 1)
     }
 
-    /** android.util.Base64 的适配实现；与既有 [base64Shell] 的 Base64.DEFAULT 解码一致。 */
+    /** android.util.Base64 的适配实现；与既有 [peelLayer] 的 Base64.DEFAULT 解码一致。 */
     private fun androidBase64(encoded: String): ByteArray =
         Base64.decode(encoded, Base64.DEFAULT)
-
-    private fun base64Shell(data: String, base64Decoder: (String) -> ByteArray): String {
-        val index = data.indexOf("**")
-        if (index < 8) return data
-        val encoded = data.substring(index + 2).filterNot { it.isWhitespace() }
-        if (encoded.isEmpty()) throw IllegalArgumentException(BASE64_ERROR)
-        val bytes = runCatching { base64Decoder(encoded) }
-            .getOrElse { throw IllegalArgumentException(BASE64_ERROR) }
-        val decoded = runCatching { String(bytes, StandardCharsets.UTF_8) }
-            .getOrElse { throw IllegalArgumentException(BASE64_ERROR) }
-        if (decoded.isBlank()) throw IllegalArgumentException(BASE64_ERROR)
-        return decoded
-    }
 
     private fun cbcShell(data: String): String {
         // decoded 保留原始大小写（key/iv 是 AES 字节，大小写敏感：A 与 a 是不同的

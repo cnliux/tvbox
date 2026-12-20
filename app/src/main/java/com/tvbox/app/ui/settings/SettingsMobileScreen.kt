@@ -30,9 +30,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
@@ -67,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -74,6 +80,8 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -195,44 +203,47 @@ fun SettingsMobileScreen(
             .fillMaxSize()
             .background(TvColors.Background)
     ) {
-        // fongmi 式横向分类导航：单级页面，无二级详情。选中分类经顶部 Tab 切换，
-        // 下方直接铺该分类的全部分组，手机返回键/手势不再进入二级页。
-        MobileSettingsLanding(
-            state = state,
-            actions = actions,
-            selectedCategory = selectedCategory ?: MobileSettingCategory.General,
-            onSelect = { selectedCategory = it },
-            onClearPlaybackStats = { confirmClearPlaybackStats = true },
-            onClearHistory = { confirmClearHistory = true },
-            onResetCategory = { confirmResetCategory = it },
-            onOpenNetdisk = { netdiskLoginFor = it },
-        )
+        // 分区块式主页：selectedCategory 为空显示分区卡片主页，否则显示该分区详情（带返回）。
+        val currentCategory = selectedCategory
+        if (currentCategory == null) {
+            MobileSettingsHome(
+                state = state,
+                actions = actions,
+                onOpenCategory = { selectedCategory = it },
+            )
+        } else {
+            MobileSettingsDetailPage(
+                category = currentCategory,
+                state = state,
+                actions = actions,
+                onBack = { selectedCategory = null },
+                onResetCategory = { confirmResetCategory = it },
+                onOpenNetdisk = { netdiskLoginFor = it },
+                onClearPlaybackStats = { confirmClearPlaybackStats = true },
+                onClearHistory = { confirmClearHistory = true },
+            )
+        }
     }
 }
 
-// ─────────────────────────── 入口页：分类卡片网格（对齐 TV 版） ───────────────────────────
+// ─────────────────────────── 分区块式主页：分区卡片流 ───────────────────────────
 
+/** 设置主页：顶部大标题 + 偏离计数，下方为 8 张圆润渐变分类卡的 LazyVerticalGrid。 */
 @Composable
-private fun MobileSettingsLanding(
+private fun MobileSettingsHome(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    selectedCategory: MobileSettingCategory,
-    onSelect: (MobileSettingCategory) -> Unit,
-    onClearPlaybackStats: () -> Unit,
-    onClearHistory: () -> Unit,
-    onResetCategory: (MobileSettingCategory) -> Unit,
-    onOpenNetdisk: (NetdiskKind) -> Unit,
+    onOpenCategory: (MobileSettingCategory) -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
-        // 顶部栏：大标题 + 偏离默认计数
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -250,32 +261,82 @@ private fun MobileSettingsLanding(
             )
         }
 
-        // fongmi 式横向分类 Tab：8 个分类，选中项高亮，下方直接铺该分类的分组。
-        PrimaryScrollableTabRow(
-            selectedTabIndex = selectedCategory.ordinal,
-            edgePadding = 16.dp,
-            containerColor = Color.Transparent,
-            contentColor = TvColors.Accent,
+        val density = LocalDensity.current
+        val windowInfo = LocalWindowInfo.current
+        val widthDp = with(density) { windowInfo.containerSize.width.toDp().value }
+        val span = if (widthDp >= 480) 3 else 2
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(span),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            MobileSettingCategory.entries.forEach { category ->
-                Tab(
-                    selected = category == selectedCategory,
-                    onClick = { onSelect(category) },
-                    text = {
-                        Text(
-                            text = category.title,
-                            color = if (category == selectedCategory) TvColors.Accent else TvColors.TextSecondary,
-                            fontWeight = if (category == selectedCategory) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                        )
-                    },
+            items(
+                items = MobileSettingCategory.entries,
+                key = { it.name },
+            ) { category ->
+                val deviation = categoryDeviationCount(category, state.appSettings)
+                MobileCategoryCard(
+                    category = category,
+                    deviation = deviation,
+                    onClick = { onOpenCategory(category) },
                 )
             }
         }
+    }
+}
 
-        // 当前分类内容：无二级页面，直接铺全部分组。
+/** 分区详情页：顶部返回按钮 + 分类标题，下方复用 MobileSettingsDetailBody 铺该分区全部分组。 */
+@Composable
+private fun MobileSettingsDetailPage(
+    category: MobileSettingCategory,
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onBack: () -> Unit,
+    onResetCategory: (MobileSettingCategory) -> Unit,
+    onOpenNetdisk: (NetdiskKind) -> Unit,
+    onClearPlaybackStats: () -> Unit,
+    onClearHistory: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars),
+    ) {
+        // 顶栏：返回 + 分类标题（副标题），圆润渐变点缀。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = TvColors.TextPrimary,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Column {
+                Text(
+                    text = category.title,
+                    color = TvColors.TextPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = category.subtitle,
+                    color = TvColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+        }
+
         MobileSettingsDetailBody(
-            category = selectedCategory,
+            category = category,
             state = state,
             actions = actions,
             onResetCategory = onResetCategory,
@@ -292,19 +353,27 @@ private fun MobileCategoryCard(
     deviation: Int,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    // 圆润渐变卡片：左上往右下的分类渐变，图标盒用高亮端半透明白，文字用纯白与半透明白，
+    // 卡片悬浮圆润、带轻微上提感（顶部高亮、底部暗端），观感更轻盈。
+    val shape = RoundedCornerShape(22.dp)
+    val onCard = Color.White
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .heightIn(min = 124.dp)
+            .heightIn(min = 132.dp)
             .clip(shape)
-            .background(TvColors.Surface)
-            .border(1.dp, TvColors.SurfaceRaised, shape)
+            .background(
+                brush = Brush.linearGradient(
+                    colors = listOf(category.gradientStart, category.gradientEnd),
+                    start = Offset.Zero,
+                    end = Offset.Infinite,
+                ),
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = "${category.title}，${category.subtitle}"
             }
-            .padding(16.dp),
+            .padding(18.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -317,30 +386,30 @@ private fun MobileCategoryCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(TvColors.Accent.copy(alpha = 0.16f)),
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(onCard.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = category.icon,
                         contentDescription = null,
-                        tint = TvColors.Accent,
-                        modifier = Modifier.size(22.dp),
+                        tint = onCard,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 if (deviation > 0) {
                     Text(
                         text = "$deviation 项偏离",
-                        color = TvColors.TextSecondary,
+                        color = onCard.copy(alpha = 0.9f),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
             }
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = category.title,
-                    color = TvColors.TextPrimary,
+                    color = onCard,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -348,7 +417,7 @@ private fun MobileCategoryCard(
                 )
                 Text(
                     text = category.subtitle,
-                    color = TvColors.TextTertiary,
+                    color = onCard.copy(alpha = 0.75f),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -361,8 +430,8 @@ private fun MobileCategoryCard(
 // ─────────────────────────── 详情页 ───────────────────────────
 
 /**
- * 单个分类的内容区（fongmi 式单级页）：直接铺该分类的全部分组。
- * 被横向分类 Tab（[MobileSettingsLanding]）复用。
+ * 单个分类的内容区：直接铺该分类的全部分组。
+ * 被分区详情页（[MobileSettingsDetailPage]）复用。
  */
 @Composable
 private fun MobileSettingsDetailBody(

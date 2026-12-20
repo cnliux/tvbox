@@ -160,4 +160,33 @@ class SubscriptionDecoderTest {
         val raw = "这不是一份配置，只是普通说明文字"
         assertEquals(raw, decoder(jvmBase64)("https://x.example", raw))
     }
+
+    @Test
+    fun doubleBase64ShellIsDecoded() {
+        // 外层 Base64 包内层 Base64：必须剥两层才能得到 JSON（对齐 PHP tvboxVerify 多层壳）。
+        val payload = "{\"sites\":[{\"name\":\"源A\"}]}"
+        val inner = "**" + Base64.getEncoder().encodeToString(payload.toByteArray())
+        val outer = "XXXXXXXX**" + Base64.getEncoder().encodeToString(inner.toByteArray())
+        assertEquals(payload, decoder(jvmBase64)("https://x.example", outer))
+    }
+
+    @Test
+    fun urlSafeBase64ShellIsDecoded() {
+        // URL-Safe Base64 变体（- / _ / 缺省填充）：decode 前需还原为标准字符（对齐 PHP b64Decode）。
+        val payload = "{\"sites\":[{\"name\":\"源A\"}]}"
+        val std = Base64.getEncoder().encodeToString(payload.toByteArray())
+        val urlSafe = std.replace('+', '-').replace('/', '_')
+        val raw = "XXXXXXXX**$urlSafe"
+        assertEquals(payload, decoder(jvmBase64)("https://x.example", raw))
+    }
+
+    @Test
+    fun embeddedImageBase64IsExtracted() {
+        // 伪图片解密：JPEG/PNG/BMP 二进制内嵌 "**" Base64 配置，需先抽出密文段再解壳。
+        val payload = "{\"sites\":[{\"name\":\"源A\"}]}"
+        val encoded = Base64.getEncoder().encodeToString(payload.toByteArray())
+        // 用非 Base64 二进制字节模拟图片头，随后内嵌 "**" Base64。
+        val fakeJpeg = "\u0000\u0001\u0002\u00FF\u00D8\u00FF\u00E0\u0000\u0010" + "**$encoded"
+        assertEquals(payload, decoder(jvmBase64)("https://x.example", fakeJpeg))
+    }
 }
