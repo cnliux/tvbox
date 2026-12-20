@@ -418,7 +418,8 @@ public final class Net implements AutoCloseable {
         }
         NetMap<JsonElement, Result> mapping = createMap(requests.asList(), (value, index) -> batchRequest(value.getAsJsonObject()), limit);
         try {
-            return mapping.start().get().toArray(Result[]::new);
+            List<Result> results = mapping.start().get();
+            return results.toArray(new Result[0]);
         } catch (InterruptedException e) {
             throw interrupted(e);
         } catch (ExecutionException e) {

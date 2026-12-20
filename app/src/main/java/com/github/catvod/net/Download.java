@@ -21,12 +21,10 @@ import java.io.InterruptedIOException;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.net.SocketTimeoutException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
+import java.text.SimpleDateFormat;
 import java.util.HashMap;
+import java.util.List;
+import java.util.stream.Collectors;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
@@ -153,7 +151,7 @@ public final class Download implements AutoCloseable {
     public static synchronized void clearCache(File file) throws IOException {
         String path = file.getCanonicalPath();
         for (String retained : RETAINED.keySet()) if (path.equals(retained) || path.startsWith(retained + File.separator)) return;
-        if (Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        if (file.isDirectory()) {
             File[] children = file.listFiles();
             if (children == null) throw new IOException("Unable to list " + file);
             for (File child : children) clearCache(child);
@@ -348,7 +346,7 @@ public final class Download implements AutoCloseable {
         try {
             for (String suffix : PART_SUFFIXES) {
                 File source = new File(previous.getPath() + suffix);
-                if (source.isFile()) Files.copy(source.toPath(), new File(partial.getPath() + suffix).toPath());
+                if (source.isFile()) copyFile(source, new File(partial.getPath() + suffix));
             }
             prepare();
             for (String suffix : PART_SUFFIXES) Path.deleteIfExists(new File(previous.getPath() + suffix));
@@ -412,7 +410,7 @@ public final class Download implements AutoCloseable {
         if (parts > 0 && (factory == null || threads == 1)) flattenPartial();
         checkSize(offset);
         if (parts == 0 && offset > 0 && offset == length) offset--;
-        Files.createDirectories(directory.toPath());
+        if (!directory.exists() && !directory.mkdirs()) throw new IOException("Unable to create " + directory);
     }
 
     private void validatePositions() {
@@ -944,10 +942,20 @@ public final class Download implements AutoCloseable {
         }
     }
 
+    private static void copyFile(File source, File target) throws IOException {
+        try (InputStream in = new BufferedInputStream(new FileInputStream(source));
+             FileOutputStream out = new FileOutputStream(target)) {
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        }
+    }
+
     private static String identity(Request request) {
         StringBuilder value = new StringBuilder(request.method()).append('\n').append(request.url());
         Headers headers = request.headers();
-        for (String name : headers.names().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList()) appendHeaderIdentity(value, headers, name);
+        List<String> sorted = headers.names().stream().sorted(String.CASE_INSENSITIVE_ORDER).collect(Collectors.toList());
+        for (String name : sorted) appendHeaderIdentity(value, headers, name);
         return Crypto.sha256(value.toString());
     }
 
@@ -962,11 +970,15 @@ public final class Download implements AutoCloseable {
         if (etag.length() >= 2 && etag.startsWith("\"") && etag.endsWith("\"")) return etag;
         if (!etag.isEmpty()) return "";
         String modified = response.header("Last-Modified", ""), date = response.header("Date", "");
+        long age = epochSecond(date) - epochSecond(modified);
+        return age >= 60 ? modified : "";
+    }
+
+    private static long epochSecond(String value) {
         try {
-            long age = ZonedDateTime.parse(date, DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond() - ZonedDateTime.parse(modified, DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond();
-            return age >= 60 ? modified : "";
-        } catch (DateTimeParseException e) {
-            return "";
+            return new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", Locale.US).parse(value).getTime() / 1000;
+        } catch (Exception e) {
+            return 0;
         }
     }
 
