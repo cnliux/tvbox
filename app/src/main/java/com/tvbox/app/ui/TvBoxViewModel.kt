@@ -3716,7 +3716,33 @@ class TvBoxViewModel(
         if (next != current) commitSettings(next)
     }
 
-    /** 更新 UA 的单个作用域字段；输入统一经过 Header 注入清洗。 */
+    /**
+     * 保存一条用户自定义解析接口（[com.tvbox.app.domain.CustomParseLine]）。
+     * 按 name 匹配：命中则替换，未命中则追加；用于播放时对订阅自带解析的兜底。
+     */
+    fun upsertCustomParseLine(line: com.tvbox.app.domain.CustomParseLine) {
+        updateAppSettings { settings ->
+            val existing = settings.customParseLines
+            val index = existing.indexOfFirst { it.name == line.name }
+            val next = if (index < 0) existing + line else existing.toMutableList().also { it[index] = line }
+            settings.copy(customParseLines = next)
+        }
+    }
+
+    /** 删除一条用户自定义解析接口（按 name 精确匹配）。 */
+    fun deleteCustomParseLine(name: String) {
+        updateAppSettings { settings ->
+            settings.copy(customParseLines = settings.customParseLines.filterNot { it.name == name })
+        }
+    }
+
+    /** 清空全部用户自定义解析接口。 */
+    fun clearCustomParseLines() {
+        updateAppSettings { settings ->
+            if (settings.customParseLines.isEmpty()) settings else settings.copy(customParseLines = emptyList())
+        }
+    }
+
     fun updateScopedUserAgent(scope: String, value: String) {
         val sanitized = UserAgentSetting.sanitize(value)
         updateAppSettings { settings ->
@@ -5607,6 +5633,20 @@ class TvBoxViewModel(
         // 站点级 header 只对当前生效源注册，避免不同订阅同名地址互相污染。
         com.tvbox.app.data.MacCmsNetwork.setLineHeaders(
             activeLines.associate { it.baseUrl to it.header },
+        )
+        // 用户自定义解析接口兜底：与订阅自带 parses 叠加，播放无法直接解析时使用。
+        com.tvbox.app.spider.ParseRegistry.installUser(
+            settings.customParseLines.map { line ->
+                com.tvbox.app.spider.WebParse(
+                    name = line.name,
+                    type = line.type,
+                    url = line.url,
+                    flags = line.flags,
+                    headers = line.headers,
+                    click = line.click,
+                    ext = line.ext,
+                )
+            },
         )
     }
 

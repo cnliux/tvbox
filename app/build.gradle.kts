@@ -47,8 +47,8 @@ val hasReleaseSigning = listOf(
 ).all { it.isNotBlank() }
 
 // 版本号统一定义：defaultConfig 与 Release APK 文件名共用。
-val TVBOX_VERSION_NAME = "1.0.123"
-val TVBOX_VERSION_CODE = 20123
+val TVBOX_VERSION_NAME = "1.0.124"
+val TVBOX_VERSION_CODE = 20124
 
 android {
     namespace = "com.tvbox.app"

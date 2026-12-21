@@ -72,6 +72,7 @@ internal fun Preferences.rawSpeedLatencyTimes(): String? =
 internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json = legacySettingsJson) {
     putString(SettingsStorageKeys.HOME_API_LINE_ID, settings.homeApiLineId)
     putString(SettingsStorageKeys.CUSTOM_VIDEO_API_LINES, json.encodeToString(settings.customVideoApiLines))
+    putString(SettingsStorageKeys.CUSTOM_PARSE_LINES, json.encodeToString(settings.customParseLines))
     putString(SettingsStorageKeys.SUBSCRIPTION_SOURCES, json.encodeToString(settings.subscriptionSources))
     putString(SettingsStorageKeys.ACTIVE_SUBSCRIPTION_ID, settings.activeSubscriptionId)
     putString(SettingsStorageKeys.SOURCE_ORDER, json.encodeToString(settings.sourceOrder))

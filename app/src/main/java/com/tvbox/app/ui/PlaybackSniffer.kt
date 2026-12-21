@@ -73,6 +73,33 @@ internal fun PlaybackTarget.withFallbackPlaybackUserAgent(): PlaybackTarget {
  * - 嗅探包装（parse=1）：WebView 嗅探；[allowSniff]=false 时不嗅探返回 null。
  * - 嗅探失败返回 null（调用方保留占位地址走既有错误出口）。
  */
+/**
+ * 一集多源：站点可能把多个地址用 `|` 拼成一串（FongMi 的 Url bean 同口径）。
+ * 整串交给播放器会请求带 `|` 的非法地址，CDN 常回 403/500；这里取第一个 http(s) 地址。
+ */
+internal fun firstUrlOf(raw: String): String {
+    if (!raw.contains('|')) return raw
+    val parts = raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.size <= 1) return raw.trim()
+    return parts.firstOrNull { it.startsWith("http://", true) || it.startsWith("https://", true) } ?: parts.first()
+}
+
+/**
+ * 页面型播放地址：部分 spider 返回的是播放页却漏标 `parse=1`，直接当直链播会被页面服务器 403/500。
+ * 只认明确的页面后缀或 `/play` 路径，避免把无扩展名的 HLS 直链误判成页面。
+ */
+internal fun looksLikePlayPage(url: String): Boolean {
+    val path = runCatching { java.net.URI(url).path.orEmpty() }.getOrNull().orEmpty().lowercase()
+    if (path.isEmpty()) return false
+    if (path.endsWith(".html") || path.endsWith(".htm") || path.endsWith(".php") ||
+        path.endsWith(".aspx") || path.endsWith(".jsp")
+    ) {
+        return true
+    }
+    // 按路径段匹配，避免 `/player/xx.mp4` 这类被 `/play` 子串误伤。
+    return path.trim('/').split('/').any { it == "play" || it.startsWith("play-") || it.startsWith("play_") }
+}
+
 internal suspend fun resolvePlaybackTarget(
     context: Context,
     rawUrl: String,
@@ -81,12 +108,12 @@ internal suspend fun resolvePlaybackTarget(
     if (rawUrl.isBlank()) return null
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded == null) {
-        val normalized = SpiderProxyServer.normalizePlaybackUrl(rawUrl)
+        val normalized = SpiderProxyServer.normalizePlaybackUrl(firstUrlOf(rawUrl))
         return PlaybackTarget(url = normalized, headers = emptyMap(), mime = probeVodContainerMime(normalized))
             .withFallbackPlaybackUserAgent()
     }
-    if (!decoded.needsSniff) {
-        val normalized = SpiderProxyServer.normalizePlaybackUrl(decoded.url)
+    if (!decoded.needsSniff && !(allowSniff && looksLikePlayPage(decoded.url))) {
+        val normalized = SpiderProxyServer.normalizePlaybackUrl(firstUrlOf(decoded.url))
         val headers = normalizePlaybackHeaders(decoded.headers)
         return PlaybackTarget(
             url = normalized,

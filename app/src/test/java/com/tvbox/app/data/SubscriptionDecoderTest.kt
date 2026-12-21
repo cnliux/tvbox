@@ -1,6 +1,7 @@
 package com.tvbox.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +34,32 @@ class SubscriptionDecoderTest {
         val encoded = Base64.getEncoder().encodeToString(payload.toByteArray())
         val raw = "XXXXXXXX**$encoded"
         assertEquals(payload, decoder(jvmBase64)("https://x.example", raw))
+    }
+
+    @Test
+    fun pseudoImageWithBraceByteStillDecodes() {
+        // 伪图片（JPEG）二进制里恰好含 '{' 字节，且位于 ** 之前：
+        // 不能被误判成 JSON，必须走 ** 抽取分支。
+        val payload = "{\"sites\":[{\"name\":\"源A\"}]}"
+        val encoded = Base64.getEncoder().encodeToString(payload.toByteArray())
+        val bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0x7B) +
+            "**".toByteArray() + encoded.toByteArray()
+        val raw = String(bytes, Charsets.UTF_8)
+        assertEquals(payload, decoder(jvmBase64)("https://x.example/tv", raw))
+    }
+
+    @Test
+    fun inlineCommentLinesInsideArrayAreStripped() {
+        // sites 数组中间用 // 注释掉站点：kotlinx 不认注释，必须逐行剥离。
+        val raw = """
+            {"sites":[
+            {"key":"a"},
+            //{"key":"b"},
+            {"key":"c"}]}
+        """.trimIndent()
+        val out = decoder(jvmBase64)("https://x.example", raw)
+        assertTrue(out.contains("\"key\":\"c\""))
+        assertFalse(out.contains("\"key\":\"b\""))
     }
 
     @Test

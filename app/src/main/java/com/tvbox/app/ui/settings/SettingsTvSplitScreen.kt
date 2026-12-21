@@ -94,6 +94,7 @@ import com.tvbox.app.domain.learnKey
 import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
 import com.tvbox.app.ui.settings.remote.remoteBindingRows
 import com.tvbox.app.domain.UpdateChannel
+import com.tvbox.app.domain.CustomParseLine
 import com.tvbox.app.ui.EpgReminderSettingsSection
 import com.tvbox.app.ui.PinPadDialog
 import com.tvbox.app.ui.PinPadMode
@@ -107,6 +108,8 @@ import com.tvbox.app.ui.components.TvChoiceChips
 import com.tvbox.app.ui.components.QuantityChoiceChips
 import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.theme.TvColors
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 
 /**
  * TV 端设置页。
@@ -836,6 +839,8 @@ private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
     TvSettingsGroupGap()
+    ParseLinesSectionTv(state = state, actions = actions)
+    TvSettingsGroupGap()
     TvASection("源管理") {
         // 三行源快管 = 落地页「源快管」三横排的同构放大版；IPTV 未配置时虚线橙边强调。
         sourceQuickRows(state).forEachIndexed { index, row ->
@@ -1382,6 +1387,117 @@ private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, 
             onClick = { actions.deleteSubscriptionSource(sub.id) },
         )
     }
+}
+
+// ─────────────────────────── 解析接口（用户自定义 JSON 解析，TV） ───────────────────────────
+
+private val tvParseJson = Json { ignoreUnknownKeys = true; coerceInputValues = true; explicitNulls = false }
+
+private fun parseTypeLabel(type: Int): String = when (type) {
+    0 -> "WebView 嗅探"
+    1 -> "JSON 接口"
+    3 -> "聚合"
+    else -> "解析"
+}
+
+@Composable
+private fun ParseLinesSectionTv(state: TvBoxUiState, actions: TvBoxViewModel) {
+    var showEdit by remember { mutableStateOf(false) }
+    TvASection("解析接口") {
+        val lines = state.appSettings.customParseLines
+        if (lines.isEmpty()) {
+            TvARow(title = "暂无解析接口", subtitle = "通过下方按钮添加 JSON 解析接口，用于兜底无法直接播放的站点")
+        } else {
+            lines.forEachIndexed { index, line ->
+                if (index > 0) SettingsGroupDivider()
+                val title = line.name.ifBlank { line.url.ifBlank { "未命名解析" } }
+                val desc = buildString {
+                    append(parseTypeLabel(line.type))
+                    if (line.url.isNotBlank()) append(" · ${line.url}")
+                    if (line.flags.isNotEmpty()) append(" · flags=${line.flags.joinToString(",")}")
+                }
+                TvARow(title = title, subtitle = desc) {
+                    TvFocusButton(text = "删除", onClick = { actions.deleteCustomParseLine(line.name) })
+                }
+            }
+        }
+        SettingsGroupDivider()
+        TvAButtonRow(
+            title = "添加 / 编辑解析接口",
+            subtitle = "粘贴一条或多条 JSON 解析接口（FongMi parses[] 格式）",
+            text = "添加",
+            onClick = { showEdit = true },
+        )
+        SettingsGroupDivider()
+        TvAButtonRow(
+            title = "恢复默认",
+            subtitle = "清空全部自定义解析接口",
+            text = "清空",
+            enabled = lines.isNotEmpty(),
+            onClick = { actions.clearCustomParseLines() },
+        )
+    }
+    if (showEdit) {
+        AddParseLineDialogTv(actions = actions, onDismiss = { showEdit = false })
+    }
+}
+
+@Composable
+private fun AddParseLineDialogTv(actions: TvBoxViewModel, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加 / 编辑解析接口") },
+        text = {
+            Column {
+                Text(
+                    "粘贴 JSON（单个对象或数组）：{\"name\":\"...\",\"type\":0,\"url\":\"...\",\"flags\":[],\"ext\":\"{}\"}",
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(12.dp))
+                TextField(
+                    value = text,
+                    onValueChange = { text = it; error = null },
+                    placeholder = { Text("粘贴 JSON") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(error!!, color = TvColors.Danger, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                when {
+                    text.isBlank() -> error = "内容为空，请粘贴 JSON"
+                    else -> try {
+                        val decoded = runCatching {
+                            tvParseJson.decodeFromString<CustomParseLine>(text)
+                        }.getOrElse {
+                            try {
+                                tvParseJson.decodeFromString<List<CustomParseLine>>(text)
+                            } catch (e: Exception) {
+                                throw IllegalArgumentException("无法解析为解析接口", e)
+                            }
+                        }
+                        when (decoded) {
+                            is List<*> -> decoded.forEach { actions.upsertCustomParseLine(it as CustomParseLine) }
+                            is CustomParseLine -> actions.upsertCustomParseLine(decoded)
+                        }
+                        onDismiss()
+                    } catch (e: Exception) {
+                        error = "解析失败：${e.message ?: "无效的 JSON"}"
+                    }
+                }
+            }) { Text("保存", color = TvColors.Accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = TvColors.TextSecondary) }
+        },
+    )
 }
 
 /** 方案 A 规则③：chips 独占下行（不进右轨），上方标题行带当前值。 */

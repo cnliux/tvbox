@@ -191,6 +191,9 @@ internal object ParseRegistry {
     @Volatile
     private var parses: List<WebParse> = emptyList()
 
+    @Volatile
+    private var userParses: List<WebParse> = emptyList()
+
     fun install(items: List<WebParse>) {
         parses = items
     }
@@ -202,12 +205,29 @@ internal object ParseRegistry {
         install(parseWebParses(items))
     }
 
-    fun current(): List<WebParse> = parses
+    /**
+     * 安装用户自定义解析接口（来自 AppSettings.customParseLines）。
+     * 与 webtv 订阅自带 parses 叠加：订阅解析组优先，用户接口作为兜底追加在后。
+     */
+    fun installUser(items: List<WebParse>) {
+        userParses = items
+    }
+
+    /** 解析接口全部清单 = 订阅自带 parses + 用户自定义 parses（用户项兜底在后）。 */
+    fun current(): List<WebParse> = parses + userParses
 
     fun clear() {
         parses = emptyList()
+        userParses = emptyList()
     }
 }
+
+/**
+ * 解析接口全部清单的组成：订阅自带 parses + 用户自定义 parses（用户项兜底在后）。
+ *
+ * 在 g:\git\tvbox 的 [com.tvbox.app.ui.TvBoxViewModel.applySourceSettings] 中，
+ * 用户自定义 [com.tvbox.app.domain.CustomParseLine] 会被转换成运行时 [WebParse] 后安装。
+ */
 
 /**
  * 播放页的解析策略（在 WebView 嗅探前调用）：

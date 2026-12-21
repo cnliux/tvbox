@@ -419,8 +419,8 @@ fun PlayerScreen(
                 vodSniffedTargets[index]?.let { return@withLock it }
                 if (needsSniff && index in vodSniffFailedIndexes.value) return@withLock null
                 // 统一走 resolvePlaybackTarget：直链也补齐 UA 兜底与无扩展名容器类型探测；
-                // 只有嗅探目标才开 WebView（直链 allowSniff=false 零开销）。
-                val target = resolvePlaybackTarget(context, rawUrl, allowSniff = needsSniff)
+                // allowSniff 恒为 true：直链在内部提前返回，只有嗅探包装或页面型地址才开 WebView。
+                val target = resolvePlaybackTarget(context, rawUrl, allowSniff = true)
                 if (target != null) {
                     vodSniffedTargets[index] = target
                 } else if (needsSniff) {

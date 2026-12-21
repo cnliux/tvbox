@@ -72,8 +72,12 @@ object SubscriptionDecoder {
 
     /** 判断文本是否已能提取出 JSON（对齐 PHP 的 extractJsonCandidate 开头判定）。 */
     private fun startsJsonCandidate(text: String): Boolean {
-        if (text.isEmpty()) return false
-        return extractJsonPayload(text).let { it.startsWith("{") || it.startsWith("[") }
+        val trimmed = text.trimStart()
+        if (trimmed.isEmpty()) return false
+        // 必须以 { 或 [ 开头：伪图片（JPEG/PNG/BMP）的二进制里常恰好含 '{' 字节，
+        // 若按「全文搜索」判定，会把图片误当成 JSON，导致后面的 ** 伪图片抽取根本不执行。
+        if (trimmed[0] != '{' && trimmed[0] != '[') return false
+        return extractJsonPayload(trimmed).let { it.startsWith("{") || it.startsWith("[") }
     }
 
     /**
@@ -112,7 +116,8 @@ object SubscriptionDecoder {
      * 4. 完全找不到 JSON 边界则原样返回，让上层报配置格式错误。
      */
     private fun extractJsonPayload(text: String): String {
-        if (text.startsWith("{") || text.startsWith("[")) return text
+        // 先无条件按行剥离 `//` 注释行：线上配置（如饭太硬）会在 sites 数组中间用
+        // `//{...},` 注释掉站点，kotlinx JSON 不认注释，不剥离会整份解析失败。
         val stripped = text.lineSequence()
             .filterNot { it.trimStart().startsWith("//") }
             .joinToString("\n")

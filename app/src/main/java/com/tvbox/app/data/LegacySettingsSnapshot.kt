@@ -2,6 +2,7 @@ package com.tvbox.app.data
 
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.CustomVideoApiLine
+import com.tvbox.app.domain.CustomParseLine
 import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.domain.DecoderStrategy
 import com.tvbox.app.domain.DeviceMode
@@ -42,6 +43,8 @@ internal object SettingsStorageKeys {
     const val SCHEMA_VERSION = "schema_version"
     const val HOME_API_LINE_ID = "home_api_line_id"
     const val CUSTOM_VIDEO_API_LINES = "custom_video_api_lines"
+    /** 用户自定义解析接口（parses[]）：存放 [com.tvbox.app.domain.CustomParseLine] JSON 数组。 */
+    const val CUSTOM_PARSE_LINES = "custom_parse_lines"
     const val SOURCE_ORDER = "source_order"
     const val BLOCKED_SOURCE_IDS = "blocked_source_ids"
     const val LIVE_SOURCE_URLS = "live_source_urls"
@@ -206,6 +209,11 @@ internal fun readLegacySettings(
         homeApiLineId = string(SettingsStorageKeys.HOME_API_LINE_ID, AppSettings().homeApiLineId),
         customVideoApiLines = decodeLegacyCustomVideoApiLines(
             string(SettingsStorageKeys.CUSTOM_VIDEO_API_LINES, ""),
+            json,
+            onWarning,
+        ),
+        customParseLines = decodeLegacyCustomParseLines(
+            string(SettingsStorageKeys.CUSTOM_PARSE_LINES, ""),
             json,
             onWarning,
         ),
@@ -385,6 +393,18 @@ internal fun decodeLegacyCustomVideoApiLines(
     if (raw.isBlank()) return emptyList()
     return runCatching { json.decodeFromString<List<CustomVideoApiLine>>(raw) }
         .onFailure { error -> onWarning("自定义视频源配置解码失败，已回退为空列表", error) }
+        .getOrDefault(emptyList())
+}
+
+/** 用户自定义解析接口解码：损坏/未知版本一律回退空列表，不阻塞其它设置项。 */
+internal fun decodeLegacyCustomParseLines(
+    raw: String,
+    json: Json = legacySettingsJson,
+    onWarning: (String, Throwable) -> Unit = { _, _ -> },
+): List<CustomParseLine> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching { json.decodeFromString<List<CustomParseLine>>(raw) }
+        .onFailure { error -> onWarning("自定义解析接口配置解码失败，已回退为空列表", error) }
         .getOrDefault(emptyList())
 }
 

@@ -91,18 +91,29 @@ internal fun parseSiteHeaderForPlayback(headerJson: String): Map<String, String>
  *
  * 无法得到任何可播目标时返回 null，调用方保留原占位符（不比不解析差）。
  */
+/**
+ * 一集多源：生态里 playerContent 可能返回 `url1|url2` 这种用 `|` 拼接的多个地址
+ * （FongMi 的 Url bean 同口径）。整串直接交给播放器会请求带 `|` 的非法地址，
+ * CDN 通常回 403/500，因此这里取第一个可直链的地址。
+ */
+private fun firstPlayableUrl(raw: String): String {
+    val parts = raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.size <= 1) return raw.trim()
+    return parts.firstOrNull { isDirectPlayableUrl(it) } ?: parts.first()
+}
+
 internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     if (raw.isNullOrBlank()) return null
     val trimmed = raw.trim()
     // 形态 1：裸 URL。
-    if (isDirectPlayableUrl(trimmed)) return SpiderPlayerContent(url = trimmed, needsParse = false)
+    if (isDirectPlayableUrl(trimmed)) return SpiderPlayerContent(url = firstPlayableUrl(trimmed), needsParse = false)
     val root = runCatching { Json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
     val headers = parseHeaderField(root["header"])
     val playUrl = (root["playUrl"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val url = when (val urlEl = root["url"]) {
-        is JsonPrimitive -> urlEl.content.trim()
+        is JsonPrimitive -> firstPlayableUrl(urlEl.content.trim())
         is JsonArray -> urlEl
-            .mapNotNull { el -> (el as? JsonPrimitive)?.content?.trim() }
+            .mapNotNull { el -> (el as? JsonPrimitive)?.content?.trim()?.let(::firstPlayableUrl) }
             .lastOrNull { isDirectPlayableUrl(it) || playUrl.isNotBlank() }
             .orEmpty()
         else -> ""

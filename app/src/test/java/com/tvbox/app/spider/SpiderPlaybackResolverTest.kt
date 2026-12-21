@@ -64,6 +64,13 @@ class SpiderPlaybackResolverTest {
     }
 
     @Test
+    fun `一集多源按竖线拆分取第一个直链`() {
+        // 花生等站点把同一集的多个源用 `|` 拼接；整串交给播放器会请求非法地址（403/500）。
+        val raw = """{"url":"https://cdn.example.com/e1.mp4|https://cdn.example.com/e2.mp4","parse":0}"""
+        assertEquals("https://cdn.example.com/e1.mp4", parsePlayerContentJson(raw)?.url)
+    }
+
+    @Test
     fun `url 为非直链或空时返回 null`() {
         assertNull(parsePlayerContentJson("""{"url":"not-an-url","parse":0}"""))
         assertNull(parsePlayerContentJson("""{"url":"","parse":0}"""))

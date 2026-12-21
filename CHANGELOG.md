@@ -1,3 +1,18 @@
+## v1.0.124
+
+### 你会感觉到
+
+- 饭太硬等 JPEG/PNG 伪图片订阅现在能正常导入：图片二进制里恰好含 `{` 字节时不再被误判成 JSON；站点数组中间的 `//` 注释行也能正确剥离。
+- 同一集多个播放地址用 `|` 拼接的源不再 403/500：App 会取第一个可直链地址，而不是把整串丢给播放器。
+- spider 返回播放页却漏标 `parse=1` 时，会自动用 WebView 嗅探取真实直链，不再直接播 HTML 报错。
+
+### 功能与修复
+
+- `SubscriptionDecoder`：`startsJsonCandidate` 改为必须以 `{`/`[` 开头（伪图片二进制里的 `{` 不再触发误判）；`extractJsonPayload` 无条件逐行剥离 `//` 注释行（原先只在开头剥离）。新增 2 个单测，`SubscriptionDecoderTest` 19 项全过。
+- `SpiderPlaybackResolver`：新增 `firstPlayableUrl`，`playerContent` 的 `url` 支持 `|` 多源拆分，取第一个可直链地址；`url` 数组元素同样处理。
+- `PlaybackSniffer`：新增 `looksLikePlayPage`（`.html/.htm/.php/.aspx/.jsp` 后缀或 `play` 路径段），命中则转 `resolveViaParses` + WebView 嗅探；`PlayerScreen` 的 `allowSniff` 恒为 true，直链在内部提前返回，不产生额外开销。
+- 新增 `PlaybackPageDetectTest`（3 项），`SpiderPlaybackResolverTest` 23 项全过。
+
 ## v1.0.123
 
 ### 你会感觉到

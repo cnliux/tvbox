@@ -5,6 +5,12 @@ import kotlinx.serialization.Serializable
 data class AppSettings(
     val homeApiLineId: String = "",
     val customVideoApiLines: List<CustomVideoApiLine> = emptyList(),
+    /**
+     * 用户自定义解析接口（parses[]）。对标 FongMi webtv config 的 `parses` 段：
+     * 播放时与订阅自带解析接口合并使用，用于兜底无法直接播放的站点。
+     * 空列表表示未配置。运行时经 [com.tvbox.app.spider.ParseRegistry] 合并。
+     */
+    val customParseLines: List<CustomParseLine> = emptyList(),
     val sourceOrder: List<String> = emptyList(),
     val blockedSourceIds: List<String> = emptyList(),
     val liveSourceUrls: List<String> = emptyList(),
@@ -917,6 +923,28 @@ data class CustomVideoApiLine(
 fun List<CustomVideoApiLine>.toApiLines(): List<ApiLine> {
     return map { it.toApiLine() }
 }
+
+/**
+ * 一条用户自定义解析接口（parses[]），对标 FongMi webtv config 的 `parses` 元素。
+ *
+ * 字段语义与 [com.tvbox.app.spider.WebParse] 一一对应：
+ * - [type]：0=WebView 嗅探、1=JSON 接口、2=jar jsonExtend、3=jar 聚合、4=superParse；
+ * - [url]：解析接口地址（type 3 为 jar 内 Mix 类名后缀）；
+ * - [flags]：`ext.flag`，限定该接口适用的播放源 flag，空=通用；
+ * - [headers]：`ext.header`，只保留 UA/Referer/Cookie 白名单；
+ * - [click]：`click`，解析成功后的点击脚本；
+ * - [ext]：`ext` 段原文（JSON 文本），type 3 聚合解析需原样下发。
+ */
+@Serializable
+data class CustomParseLine(
+    val name: String = "",
+    val type: Int = 0,
+    val url: String = "",
+    val flags: List<String> = emptyList(),
+    val headers: Map<String, String> = emptyMap(),
+    val click: String = "",
+    val ext: String = "{}",
+)
 
 /**
  * OTA 更新渠道：决定客户端拉取哪个 update.json 版本。
