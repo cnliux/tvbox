@@ -41,6 +41,15 @@ internal class SpiderApi(
      */
     private val rawTypeIds = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
+    private companion object {
+        /**
+         * 跨实例的 type_id 原文索引（键 `siteKey#Int`）：SpiderApi 会随请求重建，
+         * 只靠实例内缓存时 categoryContent 只能拿到哈希数字（如 103501），
+         * spider 便把它当关键词搜索，返回与分类无关的内容。
+         */
+        val rawTypeIdIndex = java.util.concurrent.ConcurrentHashMap<String, String>()
+    }
+
     /** py 不支持的提示只报一次，避免每次 getVod 都刷日志。 */
     @Volatile
     private var pyReported = false
@@ -100,7 +109,10 @@ internal class SpiderApi(
             val candidate = (if (text.startsWith("[") && bracket.isNotEmpty()) bracket else text)
                 .trim().trim('"', '\'').trim()
             if (candidate.isEmpty()) return@map vod
-            val fixed = SpiderProxyServer.resolveIfProxy(candidate)
+            // 生态约定：图片地址可带 `@Header=Value` 后缀（jar 直接拼在 pic 后面），必须截断，
+            // 否则 Coil 拿到带 `@...` 的非法 URL，表现为「源有数据但海报全灰」。
+            val bare = candidate.substringBefore('@').trim().ifEmpty { candidate }
+            val fixed = SpiderProxyServer.resolveIfProxy(bare)
             val final = when {
                 // 协议相对地址补 https（Coil 不认 // 开头的地址）。
                 fixed.startsWith("//") -> "https:$fixed"
@@ -148,7 +160,10 @@ internal class SpiderApi(
                 val primitive = obj["type_id"] as? kotlinx.serialization.json.JsonPrimitive ?: return@forEach
                 val rawId = primitive.content
                 val id = com.tvbox.app.data.FlexibleTypeId.toInt(rawId)
-                if (id > 0) rawTypeIds[id] = rawId
+                if (id > 0) {
+                    rawTypeIds[id] = rawId
+                    rawTypeIdIndex["${source.siteKey}#$id"] = rawId
+                }
             }
         }
     }
@@ -187,8 +202,15 @@ internal class SpiderApi(
                     parse(raw)
                 }
                 typeId != null && typeId > 0 -> {
-                    val typeKey = rawTypeIds[typeId] ?: typeId.toString()
-                    parse(spider.categoryContent(typeKey, pg, true, extMap(extend)))
+                    var typeKey = rawTypeIds[typeId] ?: rawTypeIdIndex["${source.siteKey}#$typeId"]
+                    if (typeKey == null) {
+                        // 冷启动直接进分类时映射尚未建立：补拉一次首页重建，避免把哈希数字当关键词。
+                        runCatching { rememberTypeIds(spider.homeContent(true)) }
+                        typeKey = rawTypeIds[typeId] ?: rawTypeIdIndex["${source.siteKey}#$typeId"]
+                    }
+                    val key = typeKey ?: typeId.toString()
+                    val catRaw = spider.categoryContent(key, pg, true, extMap(extend))
+                    parse(catRaw)
                 }
                 else -> {
                     // 首页：homeContent 提供分类 + 影片，homeVideoContent 追加首屏影片。

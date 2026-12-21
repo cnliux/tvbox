@@ -868,6 +868,8 @@ class TvBoxViewModel(
                 com.tvbox.app.domain.UaScope.resolve("playback", settings)
             // 网盘账号：设置加载即推给全局持有点，播放网盘直链注入鉴权头。
             com.tvbox.app.domain.GlobalNetdiskAccounts.value = settings.netdiskAccounts
+            // 夸父盘等网盘 spider 从默认 SharedPreferences 读 quarkCookie，登录态同步过去。
+            com.tvbox.app.domain.NetdiskAuth.syncJarPrefs(settings.netdiskAccounts)
             applyLiveSourceConfig(settings)
             val availableApiLines = orderApiLines(repository.apiLines, settings.sourceOrder)
             val allApiLines = allApiLinesFor(settings)
@@ -1064,6 +1066,9 @@ class TvBoxViewModel(
             it.copy(
                 appSettings = settings,
                 selectedApiLineId = apiLineId,
+                // 切源必须离开豆瓣热播：热播是跨源的豆瓣榜单，留在该模式会让用户
+                // 选了新源却仍看到同一份豆瓣片单（源名与内容不一致）。
+                homeFeedMode = HomeFeedMode.Catalog,
                 selectedParentCategoryId = null,
                 selectedCategoryId = null,
                 categoryFilterSelections = emptyMap(),
@@ -3619,6 +3624,7 @@ class TvBoxViewModel(
             current + (kind.storageKey to kotlinx.serialization.json.Json.encodeToString(account))
         }
         com.tvbox.app.domain.GlobalNetdiskAccounts.value = next
+        com.tvbox.app.domain.NetdiskAuth.syncJarPrefs(next)
         val settings = _state.value.appSettings.copy(netdiskAccounts = next)
         commitSettings(settings)
     }
@@ -7008,7 +7014,7 @@ class TvBoxViewModel(
                         page = nextPage,
                         typeId = latest.selectedParentCategoryId,
                     )
-                    latest.isDefaultAllCategorySelection() -> repository.getMovies(
+                    latest.isDefaultAllCategorySelection() && !latest.selectedApiLineIsSpider() -> repository.getMovies(
                         apiLineId = latest.selectedApiLineId,
                         page = nextPage,
                         typeId = DEFAULT_ALL_CATEGORY_TYPE_ID,
@@ -7019,6 +7025,20 @@ class TvBoxViewModel(
                     )
                 }
             }.onSuccess { result ->
+                // 站点首页只给分类、不给影片（如 csp_Bili 的 homeContent）：默认「全部」
+                // 拉不到内容时自动落到第一个分类，否则切到这类源只会看到空列表。
+                val autoCategoryId = if (
+                    reset && result.movies.isEmpty() && result.categories.isNotEmpty() &&
+                    _state.value.isDefaultAllCategorySelection()
+                ) {
+                    pickAutoCategoryId(result.categories)
+                } else {
+                    null
+                }
+                if (autoCategoryId != null && autoCategoryId != _state.value.selectedCategoryId) {
+                    selectChildCategory(autoCategoryId)
+                    return@onSuccess
+                }
                 _state.update {
                     val blocked = it.appSettings.blockedVideoCategories
                     it.copy(
@@ -7936,6 +7956,22 @@ private fun TvBoxUiState.childCategoryIdsForSelectedParent(): List<Int> {
 
 private fun TvBoxUiState.isDefaultAllCategorySelection(): Boolean {
     return selectedParentCategoryId == null && selectedCategoryId == null
+}
+
+/** 当前源是否为 jar/JS 爬虫站点：伪 URL 形态的源不能接收 MacCMS 的「全部」type_id。 */
+private fun TvBoxUiState.selectedApiLineIsSpider(): Boolean =
+    selectedApiLine?.baseUrls?.any { it.startsWith("tvbox-spider://", ignoreCase = true) } == true
+
+/** 首页自动落分类时跳过的账号态/聚合分类（未登录时内容随机，不适合做默认页）。 */
+private val AUTO_CATEGORY_SKIP_NAMES = setOf("推荐", "观看历史", "观看记录", "历史", "最近观看")
+
+/**
+ * 首页默认「全部」拿不到影片时，选一个分类去拉内容：
+ * 优先顶级分类里第一个非账号态分类（如 B 站的「热门」），都没有时退回第一个。
+ */
+internal fun pickAutoCategoryId(categories: List<com.tvbox.app.domain.Category>): Int? {
+    val leaves = categories.filter { it.parentId <= 0 }.ifEmpty { categories }
+    return (leaves.firstOrNull { it.name.trim() !in AUTO_CATEGORY_SKIP_NAMES } ?: leaves.firstOrNull())?.id
 }
 
 private fun TvBoxUiState.playbackHealthKeyOrNull(): String? {

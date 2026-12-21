@@ -88,6 +88,21 @@ object NetdiskAuth {
         }
     }
 
+    /**
+     * 把网盘登录态同步给 spider jar：夸父盘等网盘类 spider 从宿主的默认 SharedPreferences
+     * 读 `quarkCookie`（对齐 FongMi 的存储键）。不同步会出现「未扫码登录无法观看」。
+     */
+    fun syncJarPrefs(accounts: Map<String, String>) {
+        val context = runCatching { com.github.catvod.Init.context() }.getOrNull() ?: return
+        val quark = accountOf(accounts, NetdiskKind.Quark)?.cookie.orEmpty()
+        runCatching {
+            android.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                .edit()
+                .putString("quarkCookie", quark)
+                .apply()
+        }
+    }
+
     private fun aliyunHeaders(account: NetdiskAccount): Map<String, String> {
         // 优先用缓存的 access_token：进程内缓存 > 持久化字段，未过期直接用。
         val cached = tokenCache.get(account.refreshToken)

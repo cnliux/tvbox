@@ -305,6 +305,27 @@ public class JarLoader {
         }
     }
 
+    /**
+     * 部分订阅的 ext 是带中文路径的 URL（如 json/农民影视.json）。原样交给 spider 时，
+     * 其 HTTP 客户端可能不做百分号编码，导致 404（源在列表里但规则加载不到）。
+     */
+    private static String encodeUrlIfNeeded(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        boolean ascii = true;
+        for (int i = 0; i < raw.length(); i++) {
+            if (raw.charAt(i) > 127) {
+                ascii = false;
+                break;
+            }
+        }
+        if (ascii) return raw;
+        try {
+            return new java.net.URI(raw).toASCIIString();
+        } catch (Throwable ignored) {
+            return raw;
+        }
+    }
+
     private Spider createSpider(String key, String api, String ext, String jar) {
         try {
             parseJar(null, jar);
@@ -318,7 +339,7 @@ public class JarLoader {
             spider.net = new Net();
             spider.local = new Local(key);
             try {
-                spider.init(context, ext == null ? "" : ext);
+                spider.init(context, encodeUrlIfNeeded(ext));
             } catch (Throwable initError) {
                 // 部分 spider 的 init(Context) 单参实现不接受 ext：回落单参。
                 spider.init(context);
