@@ -1,3 +1,22 @@
+## v1.0.125
+
+### 你会感觉到
+
+- 切换视频源后，首页片单会跟着换：不会再出现「顶部写着哔哩哔哩、下面还是豆瓣热播」的错位。
+- 哔哩哔哩能正常出内容了：之前把分类编号当关键词搜索，出来的是一堆无关视频；现在「热门」「电影」「电视剧」等都是真实分类内容。
+- 首页本身不返回影片的源（如哔哩哔哩）会自动落到第一个可用分类，不再停在空列表。
+- 平台直播页可以按主播/房间名搜索。
+- 农民影视能加载播放列表了（规则文件地址里的中文没编码导致 404）；瓜子等站点的海报也能正常显示（`@请求头` 后缀不再破坏图片地址）。
+
+### 功能与修复
+
+- `TvBoxViewModel`：`updateHomeApiLine` 切源时把 `homeFeedMode` 复位为 `Catalog`，源名与片单不再错位；首页「全部」拿不到影片且站点只返回分类时，用 `pickAutoCategoryId` 自动落到第一个非账号态分类（跳过「推荐/观看历史/历史」）。新增 `AutoCategoryPickTest`（4 项）。
+- `SpiderApi`：jar/JS 伪 URL 源不再接收 MacCMS 的「全部」`type_id=13`（spider 会把它当搜索关键词）；`type_id` 原文映射改为跨实例索引 `siteKey#Int`，缺失时补拉一次 `homeContent` 重建，冷启动直接进分类也能拿到正确分类。
+- `PlatformLiveScreen`：平台直播间网格加入搜索框（按主播/房间名过滤，含无匹配提示与清除），新增 `PlatformLiveSearchTest`（4 项）。
+- `JarLoader`：`ext` 含非 ASCII 字符时按 URI 规则做百分号编码再交给 spider，修复中文规则路径 404。
+- `MacCmsDtos` / `SpiderApi`：`vod_pic` 截断 `@Header=Value` 后缀，Coil 不再因非法 URL 缺封面。
+- `NetdiskAuth.syncJarPrefs`：把夸克/夸父登录态写入默认 SharedPreferences 的 `quarkCookie`，对齐 FongMi 的存储键，网盘类 spider 可直接复用登录态。
+
 ## v1.0.124
 
 ### 你会感觉到

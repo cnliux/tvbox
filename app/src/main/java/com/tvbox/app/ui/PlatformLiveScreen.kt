@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -179,6 +180,11 @@ private fun PlatformLiveSitesScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
+    // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
+    var query by remember { mutableStateOf("") }
+    val filteredRooms = remember(state.platformLiveRooms, query) {
+        filterPlatformLiveRooms(state.platformLiveRooms, query)
+    }
     val touchMode = LocalTouchMode.current
     val firstCardFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -245,6 +251,11 @@ private fun PlatformLiveParentCategoriesScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
+    // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
+    var query by remember { mutableStateOf("") }
+    val filteredRooms = remember(state.platformLiveRooms, query) {
+        filterPlatformLiveRooms(state.platformLiveRooms, query)
+    }
     val touchMode = LocalTouchMode.current
     val gridState = rememberLazyGridState()
     val firstCardFocusRequester = remember { FocusRequester() }
@@ -296,6 +307,11 @@ private fun PlatformLiveCategoriesScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
+    // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
+    var query by remember { mutableStateOf("") }
+    val filteredRooms = remember(state.platformLiveRooms, query) {
+        filterPlatformLiveRooms(state.platformLiveRooms, query)
+    }
     val touchMode = LocalTouchMode.current
     val gridState = rememberLazyGridState()
     val firstCardFocusRequester = remember { FocusRequester() }
@@ -341,6 +357,11 @@ private fun PlatformLiveRoomsScreen(
     actions: TvBoxViewModel,
     favoritesMode: Boolean = false,
 ) {
+    // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
+    var query by remember { mutableStateOf("") }
+    val filteredRooms = remember(state.platformLiveRooms, query) {
+        filterPlatformLiveRooms(state.platformLiveRooms, query)
+    }
     val touchMode = LocalTouchMode.current
     val gridState = rememberLazyGridState()
     val selectedRoomFocusRequester = remember { FocusRequester() }
@@ -444,8 +465,22 @@ private fun PlatformLiveRoomsScreen(
         loadingMoreError = if (favoritesMode) null else state.platformLiveLoadingMoreError,
         onRetryLoadMore = actions::loadMorePlatformLiveRooms,
     ) {
+        // 搜索框占满一整行；遥控端可聚焦输入，触摸端直接点。
+        item(key = "platform-live-search", span = { GridItemSpan(maxLineSpan) }) {
+            PlatformLiveSearchField(query = query, onQueryChange = { query = it })
+        }
+        if (query.isNotBlank() && filteredRooms.isEmpty()) {
+            item(key = "platform-live-search-empty", span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = "没有匹配「$query」的主播或房间",
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
         itemsIndexed(
-            state.platformLiveRooms,
+            filteredRooms,
             key = { _, room -> room.id },
         ) { index, room ->
             PlatformLiveRoomCard(
@@ -2362,4 +2397,35 @@ private const val PLATFORM_LIVE_LOG_TAG = "TVBoxPlatformLive"
 private const val LINE_LATENCY_REFRESH_INTERVAL_MS = 15_000L
 /** 任务2/3 音视频重同步：连续软卡顿采样达到该次数后，先 seekTo 强制重对齐解码时钟，再考虑硬恢复。 */
 private const val PLATFORM_LIVE_SOFT_STALL_RESYNC_THRESHOLD = 3
+
+/**
+ * 平台直播搜索过滤：按「房间标题 / 主播名」大小写不敏感匹配，空查询原样返回。
+ * 抽成纯函数，便于单测覆盖（Compose 里的本地过滤）。
+ */
+internal fun filterPlatformLiveRooms(rooms: List<PlatformLiveRoom>, query: String): List<PlatformLiveRoom> {
+    val q = query.trim()
+    if (q.isEmpty()) return rooms
+    return rooms.filter {
+        it.title.contains(q, ignoreCase = true) || it.anchor.contains(q, ignoreCase = true)
+    }
+}
+
+/** 平台直播搜索框：本地按主播/房间名过滤，输入即生效，右侧一键清除。 */
+@Composable
+private fun PlatformLiveSearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        label = { Text("搜索主播 / 房间") },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                TextButton(onClick = { onQueryChange("") }) { Text("清除") }
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+}
 

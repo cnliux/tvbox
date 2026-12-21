@@ -286,17 +286,20 @@ private fun normalizePosterUrl(raw: String, apiLine: ApiLine): String {
     val candidate = if (text.startsWith("[") && bracket.isNotEmpty()) bracket else text
     val cleaned = candidate.trim().trim('"', '\'').trim()
     if (cleaned.isEmpty()) return ""
+    // 生态约定：图片地址可带 `@Header=Value` 后缀（jar 直接拼在 pic 后面），必须截断，
+    // 否则 Coil 拿到带 `@...` 的非法 URL，表现为「源有数据但海报全灰」。
+    val bare = cleaned.substringBefore('@').trim().ifEmpty { cleaned }
     val siteRoot = runCatching {
         val uri = java.net.URI(apiLine.baseUrls.firstOrNull().orEmpty())
         if (uri.scheme != null && uri.host != null) "${uri.scheme}://${uri.host}" else ""
     }.getOrDefault("")
     return when {
-        cleaned.startsWith("//") -> "https:$cleaned"
-        cleaned.startsWith("http://", ignoreCase = true) || cleaned.startsWith("https://", ignoreCase = true) -> cleaned
+        bare.startsWith("//") -> "https:$bare"
+        bare.startsWith("http://", ignoreCase = true) || bare.startsWith("https://", ignoreCase = true) -> bare
         // 站内相对路径（/upload/x.jpg）补站点根，否则 Coil 拿到相对地址必失败（「缺少封面」）。
-        cleaned.startsWith("/") && siteRoot.isNotEmpty() -> siteRoot + cleaned
-        !cleaned.contains("://") && siteRoot.isNotEmpty() -> "$siteRoot/$cleaned"
-        else -> cleaned
+        bare.startsWith("/") && siteRoot.isNotEmpty() -> siteRoot + bare
+        !bare.contains("://") && siteRoot.isNotEmpty() -> "$siteRoot/$bare"
+        else -> bare
     }
 }
 
