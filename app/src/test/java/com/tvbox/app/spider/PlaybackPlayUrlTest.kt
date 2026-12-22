@@ -50,6 +50,25 @@ class PlaybackPlayUrlTest {
     }
 
     @Test
+    fun `jar 占位 id 编解码往返`() {
+        val id = "dm9kX2RfaWQ9MTY0MDg2JnZ1cmxfaWQ="
+        val wrapped = PlaybackPlayUrl.encode(
+            id,
+            emptyMap(),
+            needsSniff = false,
+            flag = "免费分享",
+            needsPlayerContent = true,
+            lineId = "site-1",
+        )
+        val decoded = PlaybackPlayUrl.decode(wrapped)!!
+        assertEquals(id, decoded.url)
+        assertEquals("免费分享", decoded.flag)
+        assertEquals("site-1", decoded.lineId)
+        assertTrue(decoded.needsPlayerContent)
+        assertFalse(decoded.needsSniff)
+    }
+
+    @Test
     fun `含井号的地址不包装`() {
         // '#' 是 vod_play_url 的集分隔约定，包装必须避让。
         val url = "https://cdn.example.com/e1.m3u8#tag"

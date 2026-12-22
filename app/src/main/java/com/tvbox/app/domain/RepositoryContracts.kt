@@ -52,6 +52,12 @@ interface MovieRepository {
     suspend fun getResumeDetail(apiLineId: String, id: Int): Movie? = getDetail(apiLineId, id)
 
     /**
+     * 播放时按需解析 jar 站点的占位 id（对齐 FongMi playerContent 调用时机）。
+     * 返回 tvbox-play 包装串（或直链）；非 spider 源/解析失败返回 null。
+     */
+    suspend fun resolvePlayback(apiLineId: String, flag: String, id: String): String? = null
+
+    /**
      * 原源失效时的跨源同名找片：在其余已启用源（按健康分、跳过熔断冷却中的源）里
      * 按片名匹配并返回带播放线路的完整详情；找不到返回 null。
      *

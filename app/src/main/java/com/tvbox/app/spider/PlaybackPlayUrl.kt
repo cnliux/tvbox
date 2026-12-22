@@ -32,6 +32,10 @@ private data class PlaybackPayload(
     val ck: String = "",
     /** 站点级超时秒数（sites[].timeout），嗅探时收紧预算。 */
     val to: Int = 0,
+    /** jar 站点详情里的占位 id：播放时按需调 spider.playerContent(flag,id)，详情阶段不解析。 */
+    val pr: Boolean = false,
+    /** 该集所属源 lineId（跨源详情合并后仍需回到原 jar 站点解析）。 */
+    val li: String = "",
 )
 
 /** 解码结果：直链或嗅探页地址 + 需要随请求下发的 header。 */
@@ -48,6 +52,10 @@ data class WrappedPlayback(
     val clickScript: String = "",
     /** 站点级超时秒数（sites[].timeout），嗅探时收紧预算。 */
     val timeoutSec: Int = 0,
+    /** true 表示 url 是 jar 的 playerContent 入参（占位 id），播放时才解析。 */
+    val needsPlayerContent: Boolean = false,
+    /** 该集所属源 lineId，按需解析时用于回找 jar 站点。 */
+    val lineId: String = "",
 )
 
 object PlaybackPlayUrl {
@@ -69,13 +77,15 @@ object PlaybackPlayUrl {
         parseDirective: String = "",
         clickScript: String = "",
         timeoutSec: Int = 0,
+        needsPlayerContent: Boolean = false,
+        lineId: String = "",
     ): String {
         // flag/parseDirective/clickScript/timeoutSec 只在嗅探包装里有意义；直链无 header 时不产生任何包装。
-        if (!needsSniff && headers.isEmpty()) return url
+        if (!needsSniff && !needsPlayerContent && headers.isEmpty()) return url
         if (url.contains('#')) return url
         val payload = PlaybackPayload(
             u = url, h = headers, sniff = needsSniff, f = flag, p = parseDirective,
-            ck = clickScript, to = timeoutSec,
+            ck = clickScript, to = timeoutSec, pr = needsPlayerContent, li = lineId,
         )
         val encoded = SpiderSourceCodec.base64Encode(json.encodeToString(payload).toByteArray(Charsets.UTF_8))
         return SCHEME + encoded + "/" + url
@@ -99,6 +109,8 @@ object PlaybackPlayUrl {
                 parseDirective = payload.p,
                 clickScript = payload.ck,
                 timeoutSec = payload.to,
+                needsPlayerContent = payload.pr,
+                lineId = payload.li,
             )
         }.getOrNull()
     }

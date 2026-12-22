@@ -3125,6 +3125,13 @@ class TvBoxViewModel(
         }
     }
 
+    /** 播放时按需解析 jar 站点占位 id（对齐 FongMi：只解析当前集，不再详情阶段批量解析）。 */
+    suspend fun resolvePlayback(apiLineId: String, flag: String, id: String): String? = withContext(Dispatchers.IO) {
+        runCatching { repository.resolvePlayback(apiLineId, flag, id) }
+            .onFailure { TLog.w("TvBoxViewModel") { "resolvePlayback 失败: ${it.message}" } }
+            .getOrNull()
+    }
+
     fun clearPlaybackStats() {
         viewModelScope.launch {
             runCatching { playbackHealthRepository.clear() }

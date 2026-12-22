@@ -54,6 +54,37 @@ class MacCmsVodIdTest {
     }
 
     @Test
+    fun spiderPlaceholderIsMarkedForOnDemandPlayerContent() {
+        val spiderUrl = com.tvbox.app.spider.SpiderSourceCodec.encodeWith(
+            com.tvbox.app.spider.SpiderSource(
+                api = "csp_Test",
+                siteKey = "test",
+                ext = "",
+                jar = "https://example.com/test.jar",
+            ),
+            JvmBase64::encode,
+        )
+        val spiderLine = line.copy(id = "spider_test", baseUrls = listOf(spiderUrl))
+        val raw = """
+            {
+              "list": [{
+                "vod_id": 1,
+                "vod_name": "占位 id",
+                "vod_play_from": "免费分享",
+                "vod_play_url": "第01集${'$'}dm9kX2RfaWQ9MTY0MDg2"
+              }]
+            }
+        """.trimIndent()
+        val movie = json.decodeFromString<MacCmsResponse>(raw).toPagedMovies(spiderLine).movies.single()
+        val wrapped = PlaybackPlayUrl.decode(movie.playSources.single().episodes.single().url)!!
+
+        assertEquals("dm9kX2RfaWQ9MTY0MDg2", wrapped.url)
+        assertEquals("免费分享", wrapped.flag)
+        assertEquals("spider_test", wrapped.lineId)
+        assertTrue(wrapped.needsPlayerContent)
+    }
+
+    @Test
     fun siteHeaderIsAttachedToPlaybackUrl() {
         val headerLine = line.copy(headers = mapOf("Referer" to "https://example.com/"))
         val raw = """

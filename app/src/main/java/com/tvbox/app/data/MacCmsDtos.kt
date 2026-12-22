@@ -7,6 +7,8 @@ import com.tvbox.app.domain.PagedMovies
 import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.cleanHtml
 import com.tvbox.app.spider.PlaybackPlayUrl
+import com.tvbox.app.spider.SpiderSourceCodec
+import com.tvbox.app.spider.isDirectPlayableUrl
 import com.tvbox.app.domain.isBlockedContent
 import com.tvbox.app.domain.parsePlaySources
 import kotlinx.serialization.SerialName
@@ -207,7 +209,38 @@ data class VodDto(
             duration = cleanHtml(vodDuration),
             description = cleanHtml(vodContent.ifBlank { vodBlurb }),
             playSources = parsePlaySources(vodPlayFrom, vodPlayUrl)
+                .let { sources -> markSpiderPlaceholders(sources, apiLine) }
                 .let { if (needsPlayParse) it.withSniffTargets() else it },
+        )
+    }
+}
+
+/**
+ * spider 站点详情里的占位 id（base64/裸 id/网盘 key）不在详情阶段解析，
+ * 统一打上 needsPlayerContent 标记，播放时按当前集调用一次 spider.playerContent。
+ * 直链（含 pan/quark 自定义 scheme）保持原样，避免多一次无意义请求。
+ */
+private fun markSpiderPlaceholders(sources: List<PlaySource>, apiLine: ApiLine): List<PlaySource> {
+    val isSpider = apiLine.baseUrls.firstOrNull()?.let(SpiderSourceCodec::isSpiderUrl) == true
+    if (!isSpider) return sources
+    return sources.map { source ->
+        source.copy(
+            episodes = source.episodes.map { episode ->
+                if (episode.url.isBlank() || isDirectPlayableUrl(episode.url) || PlaybackPlayUrl.isWrapped(episode.url)) {
+                    episode
+                } else {
+                    episode.copy(
+                        url = PlaybackPlayUrl.encode(
+                            url = episode.url,
+                            headers = emptyMap(),
+                            needsSniff = false,
+                            flag = source.name,
+                            needsPlayerContent = true,
+                            lineId = apiLine.id,
+                        ),
+                    )
+                }
+            },
         )
     }
 }
@@ -267,6 +300,8 @@ private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
                                 parseDirective = wrapped.parseDirective,
                                 clickScript = wrapped.clickScript,
                                 timeoutSec = wrapped.timeoutSec,
+                                needsPlayerContent = wrapped.needsPlayerContent,
+                                lineId = wrapped.lineId,
                             ),
                         )
                     } else {

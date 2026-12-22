@@ -24,6 +24,12 @@ interface MacCmsApi {
         ids: String? = null,
         extend: Map<String, String> = emptyMap(),
     ): MacCmsResponse
+
+    /**
+     * FongMi 口径：jar 站点在**播放时**按 flag/id 调一次 playerContent。
+     * 普通 MacCMS HTTP 源不需要，默认 null；返回值是 tvbox-play 包装串（或直链）。
+     */
+    suspend fun resolvePlayback(flag: String, id: String): String? = null
 }
 
 object MacCmsNetwork {

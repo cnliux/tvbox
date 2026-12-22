@@ -408,6 +408,18 @@ fun PlayerScreen(
     suspend fun resolveVodTarget(index: Int, rawUrl: String): PlaybackTarget? {
         if (rawUrl.isBlank()) return null
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
+        // FongMi 口径：jar 站点占位 id 在起播/切到该集时才调 playerContent。
+        // 解析结果仍走统一 resolvePlaybackTarget（可继续处理 header / parse / 代理）。
+        if (decoded?.needsPlayerContent == true) {
+            val lineId = decoded.lineId.ifBlank {
+                state.detailMovie?.playSources?.getOrNull(state.playerSourceIndex)?.lineId.orEmpty()
+            }
+            val resolved = actions.resolvePlayback(lineId, decoded.flag, decoded.url)
+            if (resolved.isNullOrBlank() || resolved == rawUrl) return null
+            val target = resolvePlaybackTarget(context, resolved, allowSniff = true) ?: return null
+            vodSniffedTargets[index] = target
+            return target
+        }
         val needsSniff = decoded?.needsSniff == true
         // 直链/带 header 直链与嗅探目标共用目标缓存：起播不重复探测容器类型。
         vodSniffedTargets[index]?.let { return it }
@@ -439,9 +451,9 @@ fun PlayerScreen(
             .setMediaId(state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty())
         // 队列里的其余集可能尚未解析：直链包装（带 header）在此同步解包成真实直链 + header，
         // 否则切到该集时 ExoPlayer 直接拿到 tvbox-play:// 伪协议（无法识别 scheme）；
-        // 嗅探占位集仍保留占位，由按需嗅探 effect 解析替换。
+        // 嗅探占位集与 jar 占位集仍保留占位，由各自的按需 effect 解析替换。
         val effective = target ?: com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
-            ?.takeUnless { it.needsSniff }
+            ?.takeUnless { it.needsSniff || it.needsPlayerContent }
             ?.let { wrapped ->
                 PlaybackTarget(
                     url = com.tvbox.app.spider.SpiderProxyServer.normalizePlaybackUrl(wrapped.url),
@@ -1008,7 +1020,7 @@ fun PlayerScreen(
         val startTarget = resolveVodTarget(startIndex, startRawUrl)
         if (startTarget == null && startRawUrl.isNotBlank()) {
             val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(startRawUrl)
-            if (decoded != null && decoded.needsSniff) {
+            if (decoded != null && (decoded.needsSniff || decoded.needsPlayerContent)) {
                 playbackNotice = "解析视频地址失败，可稍后重试或切换线路"
                 playbackNoticeNonce++
             }
@@ -1040,6 +1052,18 @@ fun PlayerScreen(
         val raw = source.episodes.getOrNull(index)?.url ?: return@LaunchedEffect
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw) ?: return@LaunchedEffect
         if (!isCurrentPlayback()) return@LaunchedEffect
+        // 切到尚未解析的 jar 占位集：按需 playerContent 后替换当前 MediaItem。
+        if (decoded.needsPlayerContent) {
+            val target = resolveVodTarget(index, raw) ?: return@LaunchedEffect
+            val currentUri = runCatching {
+                player.currentMediaItem?.localConfiguration?.uri?.toString()
+            }.getOrNull()
+            if (currentUri == target.url) return@LaunchedEffect
+            player.setMediaItem(buildVodMediaItem(index, raw, target), 0L)
+            player.prepare()
+            session.preparePlayback(player)
+            return@LaunchedEffect
+        }
         if (!decoded.needsSniff) {
             // 直链包装集：建队列时已同步解包（URL+header 正确）；仅当无扩展名地址缺少容器类型时
             // 补一次 mime 探测并替换当前 MediaItem，避免 E-301「容器/编码不支持」。

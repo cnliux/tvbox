@@ -244,6 +244,26 @@ class DefaultMovieRepository(
         return getDetailProgressively(apiLineId = apiLineId, id = id).lastOrNull()?.movie
     }
 
+    /**
+     * 播放时按需解析：只对该集调一次 playerContent，不再在详情阶段批量解析整部剧。
+     * lineId 可能是跨源详情合并后的源 id：优先精确匹配，再回退当前源。
+     */
+    override suspend fun resolvePlayback(apiLineId: String, flag: String, id: String): String? {
+        if (id.isBlank()) return null
+        val line = allApiLines.firstOrNull { it.id == apiLineId }
+            ?: apiLines.firstOrNull { it.id == apiLineId }
+            ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                withFallback(line, budgetMs = PLAYBACK_RESOLVE_TIMEOUT_MS) { api ->
+                    api.resolvePlayback(flag, id)
+                }
+            }.onFailure { error ->
+                Log.d(TAG, "resolvePlayback failed: lineId=${line.id} flag=$flag ${error.message}")
+            }.getOrNull()
+        }
+    }
+
     override suspend fun getResumeDetail(apiLineId: String, id: Int): Movie? = withContext(Dispatchers.IO) {
         // 历史里的 movieId 属于原源的数字命名空间；源被删除/禁用后回退到第一个可用源
         // 会用同一个 id 打开另一部影片。这里宁可返回 null 让调用方提示“源已变更”，也不跨源猜片。
@@ -911,6 +931,8 @@ class DefaultMovieRepository(
         const val MAX_PROBE_PARALLEL_SOURCES = 3
         const val SEARCH_TIMEOUT_MS = 6_000L
         const val DETAIL_SOURCE_TIMEOUT_MS = 4_000L
+        /** 起播时单次 playerContent 的预算（FongMi 按需解析口径）。 */
+        const val PLAYBACK_RESOLVE_TIMEOUT_MS = 12_000L
         /** 跨源同名找片的并发探测上限（内部限流，避免一次打满全部源）。 */
         const val ALTERNATIVE_RESOLVE_MAX_PARALLEL = 4
         /** 跨源同名找片的整体预算：超时未命中即放弃，避免救援长时间挂起。 */

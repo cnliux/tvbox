@@ -30,12 +30,6 @@ internal class SpiderApi(
 ) : MacCmsApi {
 
     /**
-     * playerContent 解析缓存（键 `flag|id` → 直链）。实例随伪 URL 在 MacCmsNetwork.api()
-     * 的 computeIfAbsent 里持久存在，所以跨详情调用复用；容量上限由 Resolver 兜底。
-     */
-    private val playUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    /**
      * 分类 id 的原始字符串（Int 映射 → 原始 type_id）。webtv 生态里 type_id 可能是
      * `"movie"` 这类字符串，发给 spider 时必须还原成原文，否则 categoryContent 拿不到数据。
      */
@@ -48,6 +42,13 @@ internal class SpiderApi(
          * spider 便把它当关键词搜索，返回与分类无关的内容。
          */
         val rawTypeIdIndex = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        /**
+         * 播放时按需解析缓存（键 `siteKey|flag|id` → tvbox-play 包装串）。
+         * SpiderApi 每次请求重建，实例级缓存无效；这里跨实例复用，避免同一集重复 playerContent。
+         */
+        val playbackCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private const val MAX_PLAYBACK_CACHE_ENTRIES = 2048
     }
 
     /** py 不支持的提示只报一次，避免每次 getVod 都刷日志。 */
@@ -182,12 +183,10 @@ internal class SpiderApi(
         runCatching {
             when {
                 !ids.isNullOrBlank() -> {
-                    // 详情：ids 可能是逗号分隔多 id。
+                    // 详情：ids 可能是逗号分隔多 id。只返回原始线路，不再批量 playerContent。
+                    // 与 FongMi 对齐：占位 id 在播放时按当前集逐条解析。
                     val idList = ids.split(',').filter { it.isNotBlank() }
-                    val detail = parse(spider.detailContent(idList))
-                    // 不确定站点（vod_play_url 是占位符 id）：在返回前批量换成 playerContent 直链。
-                    // 确定站点（已是直链）零开销跳过；预算/并发由 Resolver 内部控制。
-                    resolveDetailPlay(spider, detail)
+                    parse(spider.detailContent(idList))
                 }
                 !keyword.isNullOrBlank() -> {
                     // 站点级 searchable=0：对齐 FongMi Site.isSearchable()，该源不提供搜索能力，
@@ -231,24 +230,28 @@ internal class SpiderApi(
     }
 
     /**
-     * 详情结果里的占位符集数批量解析成直链（不确定站点）；解析失败的集保留占位符，
-     * 行为与不解析时一致，不会比现状更差。单部剧 vod_play_url 解析失败不影响其它条目。
+     * 播放时按需解析单集（FongMi 口径）：每次点播只调当前 flag/id 的 playerContent。
+     * 解析结果跨实例缓存；失败返回 null，由播放器回退到详情里的原始地址。
      */
-    private suspend fun resolveDetailPlay(spider: Spider, detail: MacCmsResponse): MacCmsResponse {
-        if (detail.list.isEmpty()) return detail
-        val updated = detail.list.map { vod ->
-            if (vod.vodPlayUrl.isBlank() || vod.vodPlayFrom.isBlank()) {
-                vod
-            } else {
-                val rebuilt = runCatching {
-                    SpiderPlaybackResolver.resolveDetailPlayUrls(
-                        spider, vod.vodPlayFrom, vod.vodPlayUrl, playUrlCache, source.click, source.timeoutSec,
-                        siteHeaders = parseSiteHeaderForPlayback(source.header),
-                    )
-                }.onFailure { TLog.w("SpiderApi") { "播放解析失败: ${it.message}" } }.getOrNull()
-                if (rebuilt.isNullOrBlank() || rebuilt == vod.vodPlayUrl) vod else vod.copy(vodPlayUrl = rebuilt)
-            }
+    override suspend fun resolvePlayback(flag: String, id: String): String? = withContext(Dispatchers.IO) {
+        val key = "${source.siteKey}|$flag|$id"
+        playbackCache[key]?.let { return@withContext it }
+        val spider = spider() ?: return@withContext null
+        val raw = runCatching { spider.playerContent(flag, id, emptyList()) }
+            .onFailure { TLog.w("SpiderApi") { "playerContent $flag/$id 抛异常: ${it.message}" } }
+            .getOrNull()?.trim().orEmpty()
+        if (raw.isEmpty()) return@withContext null
+        val content = parsePlayerContentJson(raw) ?: run {
+            TLog.w("SpiderApi") { "playerContent $flag/$id 解析失败: ${raw.take(300)}" }
+            return@withContext null
         }
-        return detail.copy(list = updated)
+        val siteHeaders = parseSiteHeaderForPlayback(source.header)
+        val merged = if (siteHeaders.isEmpty()) content else content.copy(headers = siteHeaders + content.headers)
+        val entry = runCatching { cacheEntryFor(merged, flag, source.click, source.timeoutSec) }
+            .onFailure { TLog.w("SpiderApi") { "播放条目构建失败 $flag/$id: ${it.message}" } }
+            .getOrNull() ?: return@withContext null
+        if (playbackCache.size >= MAX_PLAYBACK_CACHE_ENTRIES) playbackCache.clear()
+        playbackCache[key] = entry
+        entry
     }
 }
