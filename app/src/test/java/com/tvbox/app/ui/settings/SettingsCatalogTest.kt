@@ -1,0 +1,75 @@
+package com.tvbox.app.ui.settings
+
+import com.tvbox.app.domain.AppSettings
+import com.tvbox.app.domain.HistoryLayout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SettingsCatalogTest {
+
+    @Test
+    fun navigableCategoriesExcludeOverviewAndStayOrdered() {
+        val navigable = settingsNavigableCategories
+        assertEquals(8, navigable.size)
+        assertTrue(navigable.none { it == SettingsCategory.Overview })
+        assertEquals(SettingsCategory.entries.filter { it != SettingsCategory.Overview }, navigable)
+        assertEquals("概览", SettingsCategory.Overview.title)
+    }
+
+    @Test
+    fun everyCategoryResolvesItsGradientPalette() {
+        SettingsCategory.entries.forEach { category ->
+            assertEquals(
+                SettingCategoryPalette.gradientStart(category.ordinal),
+                category.gradientStart,
+            )
+            assertEquals(
+                SettingCategoryPalette.gradientEnd(category.ordinal),
+                category.gradientEnd,
+            )
+        }
+    }
+
+    @Test
+    fun defaultSettingsHaveZeroDeviation() {
+        val defaults = AppSettings()
+        assertEquals(0, settingsDeviationCount(defaults))
+        SettingsCategory.entries.forEach { category ->
+            assertEquals(0, settingsCategoryDeviationCount(category, defaults))
+        }
+    }
+
+    @Test
+    fun deviationCountsCoverNewlyExposedSettings() {
+        val playback = AppSettings(introSkipSeconds = 60, outroSkipSeconds = 90)
+        assertEquals(2, settingsCategoryDeviationCount(SettingsCategory.Playback, playback))
+        assertEquals(2, settingsDeviationCount(playback))
+
+        val data = AppSettings(historyLayout = HistoryLayout.Grid, guestModeActive = true)
+        assertEquals(2, settingsCategoryDeviationCount(SettingsCategory.Data, data))
+
+        val search = AppSettings(hotWordCount = 30, searchSuggestionCount = 8)
+        assertEquals(2, settingsCategoryDeviationCount(SettingsCategory.Search, search))
+    }
+
+    @Test
+    fun searchIndexMatchesAliasKeywordsAndMultiToken() {
+        assertTrue(searchSettingsIndex("  ").isEmpty())
+        val speed = searchSettingsIndex("倍速")
+        assertTrue(speed.any { it.category == SettingsCategory.Playback && it.title == "默认倍速" })
+        val ua = searchSettingsIndex("UA")
+        assertTrue(ua.any { it.category == SettingsCategory.Sources })
+        val combined = searchSettingsIndex("跳过 片头")
+        assertTrue(combined.any { it.title == "跳过片头" && it.category == SettingsCategory.Playback })
+        assertTrue(searchSettingsIndex("不存在的关键词xyz").isEmpty())
+    }
+
+    @Test
+    fun searchIndexCoversEveryNavigableCategory() {
+        val covered = settingsSearchIndex.map { it.category }.toSet()
+        settingsNavigableCategories.forEach { category ->
+            assertTrue("搜索索引缺少分类 ${category.name}", category in covered)
+        }
+    }
+}

@@ -94,6 +94,9 @@ import com.tvbox.app.domain.learnKey
 import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
 import com.tvbox.app.ui.settings.remote.remoteBindingRows
 import com.tvbox.app.domain.UpdateChannel
+import com.tvbox.app.domain.LiveInfoBannerDuration
+import com.tvbox.app.domain.LiveRemoteDirectionMapping
+import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.CustomParseLine
 import com.tvbox.app.ui.EpgReminderSettingsSection
 import com.tvbox.app.ui.PinPadDialog
@@ -127,7 +130,7 @@ fun SettingsTvSplitScreen(
     actions: TvBoxViewModel,
     modifier: Modifier = Modifier,
 ) {
-    var selectedCategory by remember { mutableStateOf<TvSettingCategory>(TvSettingCategory.General) }
+    var selectedCategory by remember { mutableStateOf<SettingsCategory>(SettingsCategory.Overview) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var confirmClearPlaybackStats by remember { mutableStateOf(false) }
     var showBilibiliLogin by remember { mutableStateOf(false) }
@@ -181,20 +184,26 @@ fun SettingsTvSplitScreen(
 
 @Composable
 private fun TvSettingsRail(
-    selectedCategory: TvSettingCategory,
-    onSelect: (TvSettingCategory) -> Unit,
+    selectedCategory: SettingsCategory,
+    onSelect: (SettingsCategory) -> Unit,
 ) {
-    // 左侧纵向分类栏（fongmi 式）：固定宽度窄栏，竖排全部分类，遥控器上下聚焦切换。
+    // 左侧分类栏：固定宽侧栏（9 个分类含概览），图标 + 标题横排，遥控上下聚焦切换。
     Column(
         modifier = Modifier
-            .width(com.tvbox.app.ui.theme.TvDimens.RailWidth)
+            .width(148.dp)
             .fillMaxHeight()
             .background(TvColors.SurfaceRaised)
-            .padding(vertical = 40.dp, horizontal = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(vertical = 28.dp, horizontal = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        TvSettingCategory.entries.forEach { category ->
+        Text(
+            text = "设置",
+            color = TvColors.TextPrimary,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 8.dp, bottom = 10.dp),
+        )
+        SettingsCategory.entries.forEach { category ->
             TvCategoryRailItem(
                 category = category,
                 selected = category == selectedCategory,
@@ -206,39 +215,48 @@ private fun TvSettingsRail(
 
 @Composable
 private fun TvCategoryRailItem(
-    category: TvSettingCategory,
+    category: SettingsCategory,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (selected) TvColors.Accent.copy(alpha = 0.18f) else Color.Transparent)
-            .tvFocusScale(shape = shape, idleBorder = if (selected) TvColors.Accent.copy(alpha = 0.6f) else TvColors.SurfaceRaised)
+            .background(
+                if (selected) category.gradientStart.copy(alpha = 0.20f)
+                else Color.Transparent
+            )
+            .tvFocusScale(
+                shape = shape,
+                idleBorder = if (selected) category.gradientStart.copy(alpha = 0.55f)
+                else TvColors.SurfaceRaised,
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = category.title
                 if (selected) stateDescription = "已选中"
             }
             .focusable()
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(
-            imageVector = category.icon,
-            contentDescription = null,
-            tint = if (selected) TvColors.Accent else TvColors.TextSecondary,
-            modifier = Modifier.size(26.dp),
+        SettingsCategoryIcon(
+            category = category,
+            size = 32.dp,
+            iconSize = 17.dp,
+            corner = 9.dp,
         )
-        Spacer(Modifier.height(6.dp))
         Text(
             text = category.title,
-            color = if (selected) TvColors.Accent else TvColors.TextSecondary,
+            color = if (selected) TvColors.TextPrimary else TvColors.TextSecondary,
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -247,51 +265,107 @@ private fun TvCategoryRailItem(
 
 @Composable
 private fun TvSettingsDetailBody(
-    category: TvSettingCategory,
+    category: SettingsCategory,
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onClearHistory: () -> Unit,
     onClearPlaybackStats: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
 ) {
+    val deviation = settingsCategoryDeviationCount(category, state.appSettings)
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 48.dp, end = 48.dp, top = 36.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = category.title,
-                color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Text(
-            text = category.subtitle,
-            color = TvColors.TextTertiary,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(start = 48.dp, end = 48.dp, top = 6.dp),
-        )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 26.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
+            item(key = "banner-${category.name}") {
+                SettingsCategoryBanner(category = category, deviation = deviation)
+            }
+            item(key = "content-${category.name}") {
                 when (category) {
-                    TvSettingCategory.General -> TvGeneralDetail(state, actions)
-                    TvSettingCategory.Playback -> TvPlaybackDetail(state, actions)
-                    TvSettingCategory.Controls -> TvControlsDetail(state, actions)
-                    TvSettingCategory.Search -> TvSearchDetail()
-                    TvSettingCategory.Sources -> TvSourcesDetail(state, actions, onOpenBilibiliLogin)
-                    TvSettingCategory.Live -> TvLiveDetail(state, actions)
-                    TvSettingCategory.Data -> TvDataDetail(state, actions, onClearHistory, onClearPlaybackStats)
-                    TvSettingCategory.About -> TvAboutDetail(state, actions)
+                    SettingsCategory.Overview -> TvOverviewDetail(
+                        state = state,
+                        actions = actions,
+                        onOpenBilibiliLogin = onOpenBilibiliLogin,
+                    )
+                    SettingsCategory.General -> TvGeneralDetail(state, actions)
+                    SettingsCategory.Playback -> TvPlaybackDetail(state, actions)
+                    SettingsCategory.Controls -> TvControlsDetail(state, actions)
+                    SettingsCategory.Search -> TvSearchDetail(state, actions)
+                    SettingsCategory.Sources -> TvSourcesDetail(state, actions, onOpenBilibiliLogin)
+                    SettingsCategory.Live -> TvLiveDetail(state, actions)
+                    SettingsCategory.Data -> TvDataDetail(state, actions, onClearHistory, onClearPlaybackStats)
+                    SettingsCategory.About -> TvAboutDetail(state, actions)
                 }
             }
         }
+    }
+}
+
+/** 电视端概览页：运行概览卡 + 高频快捷入口（遥控焦点按钮）。 */
+@Composable
+private fun TvOverviewDetail(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onOpenBilibiliLogin: () -> Unit,
+) {
+    val context = LocalContext.current
+    var showStorageCleanup by remember { mutableStateOf(false) }
+    val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
+    val deviation = settingsDeviationCount(state.appSettings)
+    SettingsHeroCard(state = state)
+    Spacer(Modifier.height(6.dp))
+    TvASection("快捷入口") {
+        TvARow(
+            title = "常用操作",
+            subtitle = if (deviation > 0) "$deviation 项设置已自定义" else "全部为默认设置",
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvFocusButton(
+                    text = if (biliLoggedIn) "B站已登录" else "B站登录",
+                    selected = biliLoggedIn,
+                    onClick = onOpenBilibiliLogin,
+                )
+                TvFocusButton(text = "清理存储", onClick = { showStorageCleanup = true })
+                if (!state.updateChecking) {
+                    TvFocusButton(
+                        text = "检查更新",
+                        onClick = { actions.checkForAppUpdate(showError = true) },
+                    )
+                } else {
+                    Text(
+                        text = "检查中…",
+                        color = TvColors.TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                }
+            }
+        }
+        SettingsGroupDivider()
+        TvARow(
+            title = "诊断与远程",
+            subtitle = state.updateError ?: "当前版本 v${BuildConfig.VERSION_NAME}",
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvFocusButton(
+                    text = "导出日志",
+                    onClick = {
+                        exportCrashLogs(context)?.let {
+                            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+                TvFocusButton(
+                    text = "远程管理",
+                    onClick = actions::openRemoteManageDialog,
+                )
+            }
+        }
+    }
+    if (showStorageCleanup) {
+        StorageCleanupDialog(onDismiss = { showStorageCleanup = false })
     }
 }
 
@@ -352,6 +426,13 @@ private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.updateChannel,
             label = { it.displayName },
             onSelect = actions::updateUpdateChannel,
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "启动时检查更新",
+            subtitle = if (state.appSettings.checkUpdatesOnStartup) "启动后在后台检查一次新版本" else "启动时不检查更新",
+            checked = state.appSettings.checkUpdatesOnStartup,
+            onCheckedChange = actions::updateStartupUpdateCheck,
         )
         SettingsGroupDivider()
         TvASwitchRow(
@@ -435,11 +516,50 @@ private fun TvPlaybackDetail(
                 if (state.appSettings.reconnectAttempts < 0) "持续" else "${state.appSettings.reconnectAttempts} 次",
         )
         SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "跳过片头",
+            subtitle = if (state.appSettings.introSkipSeconds <= 0) "不跳过" else "自动跳过每集开头 ${state.appSettings.introSkipSeconds} 秒",
+            options = listOf(0, 30, 60, 90, 120, 180),
+            selected = state.appSettings.introSkipSeconds,
+            label = { if (it <= 0) "关闭" else "${it}s" },
+            onSelect = actions::updateIntroSkipSeconds,
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "跳过片尾",
+            subtitle = if (state.appSettings.outroSkipSeconds <= 0) "不跳过" else "自动跳过每集结尾 ${state.appSettings.outroSkipSeconds} 秒",
+            options = listOf(0, 30, 60, 90, 120, 180),
+            selected = state.appSettings.outroSkipSeconds,
+            label = { if (it <= 0) "关闭" else "${it}s" },
+            onSelect = actions::updateOutroSkipSeconds,
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "剧集倒序",
+            subtitle = if (state.appSettings.episodeSortReverse) "剧集列表从最后一集排到第一集" else "按正序排列剧集",
+            checked = state.appSettings.episodeSortReverse,
+            onCheckedChange = { actions.toggleEpisodeSortReverse() },
+        )
+        SettingsGroupDivider()
+        TvATextEditorRow(
+            title = "硬解设备白名单",
+            subtitle = "逗号分隔的 Build.MODEL 前缀；仅「优先硬解」策略下生效，留空不限制",
+            value = state.appSettings.decoderDeviceWhitelist,
+            onSave = actions::updateDecoderDeviceWhitelist,
+        )
+        SettingsGroupDivider()
         TvASwitchRow(
             title = "自动下一集",
             subtitle = if (state.appSettings.autoNextEpisodeEnabled) "片尾倒计时自动进入下一集" else "已关闭",
             checked = state.appSettings.autoNextEpisodeEnabled,
             onCheckedChange = actions::updateAutoNextEpisodeEnabled,
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "播放器详细日志",
+            subtitle = if (state.appSettings.playerLogEnabled) "记录解码/缓冲/换源等详细播放日志" else "已关闭，仅保留常规日志",
+            checked = state.appSettings.playerLogEnabled,
+            onCheckedChange = actions::updatePlayerLogEnabled,
         )
         SettingsGroupDivider()
         // 播放管家自动换线：播放失败/首帧超时/频繁卡顿时按证据自动切到下一条候选线路。
@@ -483,14 +603,128 @@ private fun TvPlaybackDetail(
     }
 }
 
-/** 播放分类的「找片与AI」空态卡：TV 端 AI/语音找片能力由构建期配置决定，本版本不提供开关。 */
+/** 电视端「搜索与 AI」：AI 找片 / 隐私 / 搜索展示数量与热词管理，与手机端共享偏好。 */
 @Composable
-private fun TvSearchDetail() {
+private fun TvSearchDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     TvASection("AI 找片") {
-        TvARow(
-            title = "AI 找片 / 语音找片",
-            subtitle = "TV 端 AI/语音能力由构建期配置决定；可在手机端开启后共享账号偏好",
+        if (state.aiSearchAvailable) {
+            TvASwitchRow(
+                title = "AI 找片",
+                subtitle = if (state.appSettings.aiSearchEnabled) "只返回候选，点击卡片才查当前源" else "已关闭",
+                checked = state.appSettings.aiSearchEnabled,
+                onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiSearchEnabled = it) } },
+            )
+            SettingsGroupDivider()
+            if (state.appSettings.aiSearchEnabled) {
+                TvAButtonRow(
+                    title = "打开 AI 找片",
+                    subtitle = "输入描述 → 候选片名 → 点击后才查当前源",
+                    text = "进入",
+                    onClick = actions::openAiSearch,
+                )
+                SettingsGroupDivider()
+            }
+        } else {
+            TvAValueRow("AI 找片", "当前构建未注入 API Key，入口已隐藏（S1-04）", "未启用")
+            SettingsGroupDivider()
+        }
+        TvASwitchRow(
+            title = "语音找片",
+            subtitle = "调用系统语音识别，由系统应用持有麦克风权限",
+            checked = state.appSettings.voiceSearchEnabled,
+            onCheckedChange = { actions.updateAppSettings { s -> s.copy(voiceSearchEnabled = it) } },
         )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "未命中行为",
+            subtitle = "留在推荐页，不跳空白播放器",
+            options = listOf("stay", "search"),
+            selected = state.appSettings.aiMissBehavior,
+            label = { if (it == "search") "切普通搜索" else "留在推荐页" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(aiMissBehavior = v) } },
+        )
+    }
+    TvSettingsGroupGap()
+    TvASection("隐私与缓存") {
+        TvASwitchRow(
+            title = "文本脱敏上传",
+            subtitle = "默认开；移除历史/身份信息",
+            checked = state.appSettings.aiTextRedactionEnabled,
+            onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiTextRedactionEnabled = it) } },
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "只传片名/年份",
+            subtitle = "不传观看历史",
+            checked = state.appSettings.aiOnlyTitleYearEnabled,
+            onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiOnlyTitleYearEnabled = it) } },
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "结果缓存",
+            subtitle = "同一查询的本地缓存时长",
+            options = listOf(0, 15, 30, 60),
+            selected = state.appSettings.aiResultCacheMinutes,
+            label = { if (it == 0) "不缓存" else "$it 分钟" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(aiResultCacheMinutes = v) } },
+        )
+    }
+    TvSettingsGroupGap()
+    TvASection("搜索展示") {
+        TvAQuantityChipsRow(
+            title = "搜索热词条数",
+            subtitle = quantitySummary(state.appSettings.hotWordCount, QuantitySettings.HotWordCount, unit = " 个"),
+            value = "${state.appSettings.hotWordCount} 个",
+            setting = QuantitySettings.HotWordCount,
+            selected = state.appSettings.hotWordCount,
+            onSelect = actions::updateHotWordCount,
+        )
+        SettingsGroupDivider()
+        TvAQuantityChipsRow(
+            title = "拼音联想条数",
+            subtitle = quantitySummary(state.appSettings.searchSuggestionCount, QuantitySettings.SearchSuggestionCount, unit = " 条"),
+            value = "${state.appSettings.searchSuggestionCount} 条",
+            setting = QuantitySettings.SearchSuggestionCount,
+            selected = state.appSettings.searchSuggestionCount,
+            onSelect = actions::updateSearchSuggestionCount,
+        )
+        SettingsGroupDivider()
+        TvAQuantityChipsRow(
+            title = "豆瓣热播每页条数",
+            subtitle = quantitySummary(state.appSettings.doubanHotPageSize, QuantitySettings.DoubanHotPageSize, unit = " 条"),
+            value = "${state.appSettings.doubanHotPageSize} 条",
+            setting = QuantitySettings.DoubanHotPageSize,
+            selected = state.appSettings.doubanHotPageSize,
+            onSelect = actions::updateDoubanHotPageSize,
+        )
+        SettingsGroupDivider()
+        TvAQuantityChipsRow(
+            title = "豆瓣回退源数",
+            subtitle = quantitySummary(state.appSettings.doubanHotFallbackLines, QuantitySettings.DoubanHotFallbackLines, unit = " 条"),
+            value = "${state.appSettings.doubanHotFallbackLines} 条",
+            setting = QuantitySettings.DoubanHotFallbackLines,
+            selected = state.appSettings.doubanHotFallbackLines,
+            onSelect = actions::updateDoubanHotFallbackLines,
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "搜索历史保留",
+            subtitle = "到期自动清理搜索词记录",
+            options = listOf(0, 1, 7, 30, 90, 365),
+            selected = state.appSettings.searchHistoryTtlDays,
+            label = { searchHistoryTtlSummary(it) },
+            onSelect = actions::updateSearchHistoryTtlDays,
+        )
+        SettingsGroupDivider()
+        TvARow(
+            title = "搜索页与热词",
+            subtitle = "刷新热词或前往搜索页验证展示效果",
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TvFocusButton(text = "刷新热词", onClick = actions::refreshSearchHotWords)
+                TvFocusButton(text = "打开搜索", onClick = actions::openSearch)
+            }
+        }
     }
 }
 
@@ -546,6 +780,15 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             text = "查看",
             modifier = Modifier.focusRequester(shortcutHelpFocus),
             onClick = { showShortcutHelp = true },
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "直播遥控方向键",
+            subtitle = "直播页方向键换台 / 切线的语义（DIYP 经典为左右换台）",
+            options = LiveRemoteDirectionMapping.entries,
+            selected = state.appSettings.liveRemoteDirectionMapping,
+            label = { if (it == LiveRemoteDirectionMapping.UP_DOWN_CHANNEL) "上下换台" else "左右换台" },
+            onSelect = { v -> actions.updateAppSettings { s -> s.copy(liveRemoteDirectionMapping = v) } },
         )
     }
     TvSettingsGroupGap()
@@ -774,6 +1017,23 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onSelect = actions::updateRelatedChannelCount,
         )
         SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "直播切台横幅时长",
+            subtitle = if (state.appSettings.liveInfoBannerDurationMs <= 0L) {
+                "自动：电视 4 秒 / 手机 2 秒"
+            } else {
+                "切台后频道名横幅停留 ${state.appSettings.liveInfoBannerDurationMs / 1000.0} 秒"
+            },
+            options = LiveInfoBannerDuration.choices,
+            selected = state.appSettings.liveInfoBannerDurationMs,
+            label = {
+                if (it <= 0L) "自动"
+                else if (it % 1000L == 0L) "${it / 1000}s"
+                else String.format(java.util.Locale.US, "%.1fs", it / 1000.0)
+            },
+            onSelect = actions::updateLiveInfoBannerDurationMs,
+        )
+        SettingsGroupDivider()
         // T6-42 人因合规：少儿锁开关行。开启后遥控数字 4/5（电视直播/平台直播）入口需 PIN。
         // PIN 只存 SHA-256 摘要（统一字段 kidsLockPinHash），绝不存明文；开启但尚未设置 PIN 时引导立即设置。
         TvARow(
@@ -952,16 +1212,6 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
             onSelect = actions::updateHistoryPolicy,
         )
         SettingsGroupDivider()
-        // S1-06：搜索历史存活天数。
-        TvAChoiceChipsRow(
-            title = "搜索历史保留",
-            subtitle = "到期自动清理搜索词记录",
-            options = listOf(0, 1, 7, 30, 90, 365),
-            selected = state.appSettings.searchHistoryTtlDays,
-            label = { searchHistoryTtlSummary(it) },
-            onSelect = actions::updateSearchHistoryTtlDays,
-        )
-        SettingsGroupDivider()
         // #318 历史隐私模式：只阻止新记录写入，不清空已有历史。
         TvASwitchRow(
             title = "历史隐私模式",
@@ -975,6 +1225,40 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
             title = "历史保留条数 · 继续观看条数",
             subtitle = "超出后按最旧优先清理",
             value = "${state.appSettings.historyMaxItems} 条 · ${state.appSettings.continueWatchingMaxItems} 条",
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "首页继续观看",
+            subtitle = if (state.appSettings.homeContinueWatchingEnabled) "首页显示继续观看入口" else "首页不显示继续观看",
+            checked = state.appSettings.homeContinueWatchingEnabled,
+            onCheckedChange = actions::updateHomeContinueWatching,
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "历史布局",
+            subtitle = "仅影响手机端历史页的封面展示密度",
+            options = HistoryLayout.entries,
+            selected = state.appSettings.historyLayout,
+            label = { it.displayName },
+            onSelect = actions::updateHistoryLayout,
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "封面更新角标",
+            subtitle = if (state.appSettings.historyCoverBadgeEnabled) "有更新集数时在历史封面显示角标" else "历史封面不显示更新角标",
+            checked = state.appSettings.historyCoverBadgeEnabled,
+            onCheckedChange = actions::updateHistoryCoverBadgeEnabled,
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "访客模式",
+            subtitle = if (state.appSettings.guestModeActive) {
+                "已开启：不记录观看历史与搜索记录，重启应用自动关闭"
+            } else {
+                "关闭：正常记录观看历史与搜索记录"
+            },
+            checked = state.appSettings.guestModeActive,
+            onCheckedChange = { actions.toggleGuestMode() },
         )
     }
     TvSettingsGroupGap()
@@ -1225,11 +1509,20 @@ private fun TvRemoteKeyBindingEditorDialog(
 // ─────────────────────────── 通用组件 ───────────────────────────
 
 @Composable
-private fun TvSettingsGroup(content: @Composable () -> Unit) {
+private fun TvSettingsGroup(
+    danger: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (danger) TvColors.Danger.copy(alpha = 0.5f) else TvColors.Border.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(18.dp),
+            ),
         color = TvColors.Surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
     ) {
         Column { content() }
     }
@@ -1252,20 +1545,21 @@ private fun TvASection(
     content: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsSectionHeader(header, danger = danger, modifier = Modifier.padding(horizontal = 4.dp))
-        if (danger) {
-            Surface(
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, TvColors.Danger.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
-                color = TvColors.Surface,
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Column { content() }
-            }
-        } else {
-            TvSettingsGroup { content() }
+                    .width(3.dp)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(if (danger) TvColors.Danger else TvColors.Accent),
+            )
+            SettingsSectionHeader(header, danger = danger)
         }
+        TvSettingsGroup(danger = danger) { content() }
     }
 }
 
@@ -1313,8 +1607,12 @@ private fun TvAValueRow(title: String, subtitle: String = "", value: String) {
         Text(
             text = value,
             color = TvColors.Accent,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(TvColors.Accent.copy(alpha = 0.14f))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
@@ -1328,7 +1626,17 @@ private fun TvASwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     TvARow(title = title, subtitle = subtitle) {
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = TvColors.Background,
+                checkedTrackColor = TvColors.Accent,
+                uncheckedThumbColor = TvColors.TextSecondary,
+                uncheckedTrackColor = TvColors.SurfaceRaised,
+                uncheckedBorderColor = TvColors.Border,
+            ),
+        )
     }
 }
 
@@ -1738,15 +2046,15 @@ private fun TvFocusButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .clip(shape)
             .background(
                 when {
                     !enabled -> TvColors.SurfaceRaised.copy(alpha = 0.5f)
-                    selected -> TvColors.Accent.copy(alpha = 0.22f)
-                    else -> TvColors.SurfaceRaised
+                    selected -> TvColors.Accent.copy(alpha = 0.26f)
+                    else -> TvColors.Accent.copy(alpha = 0.14f)
                 }
             )
             .tvFocusScale(shape = shape)
@@ -1767,31 +2075,12 @@ private fun TvFocusButton(
             text = text,
             color = when {
                 !enabled -> TvColors.TextTertiary
-                selected -> TvColors.Accent
-                else -> TvColors.TextPrimary
+                else -> TvColors.Accent
             },
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
         )
     }
 }
 
-// ─────────────────────────── 分类定义（与手机端一致：8 分类同名同序） ───────────────────────────
-
-private enum class TvSettingCategory(
-    val title: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    val gradientStart: Color,
-    val gradientEnd: Color,
-) {
-    // F-07：渐变取自 SettingCategoryPalette 唯一真源（与手机版共用，杜绝两份调色板漂移）。
-    General("通用与外观", "设备·主题·更新", Icons.Default.Settings, SettingCategoryPalette.gradientStart(0), SettingCategoryPalette.gradientEnd(0)),
-    Playback("播放", "倍速·解码·音频", Icons.Default.PlayArrow, SettingCategoryPalette.gradientStart(1), SettingCategoryPalette.gradientEnd(1)),
-    Controls("手势与控制", "快捷键·键位绑定", Icons.Default.Build, SettingCategoryPalette.gradientStart(2), SettingCategoryPalette.gradientEnd(2)),
-    Search("找片与AI", "AI·语音·脱敏", Icons.Default.Search, SettingCategoryPalette.gradientStart(3), SettingCategoryPalette.gradientEnd(3)),
-    Sources("数据源与网络", "视频源·直播源·UA", Icons.AutoMirrored.Filled.List, SettingCategoryPalette.gradientStart(4), SettingCategoryPalette.gradientEnd(4)),
-    Live("直播", "EPG·选台·频道", Icons.AutoMirrored.Filled.List, SettingCategoryPalette.gradientStart(5), SettingCategoryPalette.gradientEnd(5)),
-    Data("历史与数据", "历史·备份·清理", Icons.Default.Delete, SettingCategoryPalette.gradientStart(6), SettingCategoryPalette.gradientEnd(6)),
-    About("关于", "版本·协议·更新", Icons.Default.Info, SettingCategoryPalette.gradientStart(7), SettingCategoryPalette.gradientEnd(7)),
-}
+// 分类定义统一使用 SettingsCatalog.kt 的 SettingsCategory（手机端 / 电视端共用）。

@@ -37,7 +37,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -304,6 +310,8 @@ fun SearchScreen(
                             HotSearchPanel(
                                 hotWords = hotWords,
                                 onSelect = ::searchHotWord,
+                                onRefresh = actions::refreshSearchHotWords,
+                                loading = state.searchHotWordsLoading,
                                 focusRequester = candidatesFocus.requester,
                                 modifier = Modifier.weight(1f),
                             )
@@ -412,7 +420,13 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
     }
     if (state.searchQuery.isBlank() && state.searchResults.isEmpty() && !state.searchLoading) {
         item(key = "search-hot", span = { GridItemSpan(maxLineSpan) }) {
-            HotSearchStrip(hotWords = hotWords, onSelect = onSelectHotWord, focusRequester = candidatesFocus)
+            HotSearchStrip(
+                hotWords = hotWords,
+                onSelect = onSelectHotWord,
+                onRefresh = actions::refreshSearchHotWords,
+                loading = state.searchHotWordsLoading,
+                focusRequester = candidatesFocus,
+            )
         }
         // 近期搜索：空词态下与热门搜索同屏，两条「发现型」候选区各占一条横向 chips。
         if (state.searchHistory.isNotEmpty()) {
@@ -559,6 +573,8 @@ private fun SearchControlPanel(
                 },
             singleLine = true,
             label = { Text("影片名称") },
+            shape = RoundedCornerShape(16.dp),
+            colors = searchFieldColors(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
         )
@@ -658,6 +674,8 @@ private fun SearchCompactBar(
                     },
                 singleLine = true,
                 label = { Text("影片名称") },
+                shape = RoundedCornerShape(16.dp),
+                colors = searchFieldColors(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             )
@@ -687,9 +705,22 @@ private fun SearchCompactBar(
 }
 
 @Composable
+private fun searchFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = TvColors.Surface,
+    unfocusedContainerColor = TvColors.Surface,
+    focusedTextColor = TvColors.TextPrimary,
+    unfocusedTextColor = TvColors.TextPrimary,
+    focusedBorderColor = TvColors.Accent,
+    unfocusedBorderColor = TvColors.Border,
+    cursorColor = TvColors.Accent,
+)
+
+@Composable
 private fun HotSearchPanel(
     hotWords: List<String>,
     onSelect: (String) -> Unit,
+    onRefresh: () -> Unit,
+    loading: Boolean,
     modifier: Modifier = Modifier,
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
@@ -697,14 +728,30 @@ private fun HotSearchPanel(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = "热门搜索",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 2.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "热门搜索",
+                style = MaterialTheme.typography.titleMedium,
+                color = TvColors.Warning,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (loading) "刷新中…" else "换一批",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (loading) TvColors.TextTertiary else TvColors.Accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(TvColors.SurfaceRaised)
+                    .clickable(role = Role.Button, enabled = !loading, onClick = onRefresh)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
         if (hotWords.isEmpty()) {
             Text(
-                text = "暂无热门搜索",
+                text = if (loading) "正在获取热门搜索…" else "暂无热门搜索",
                 style = MaterialTheme.typography.bodySmall,
                 color = TvColors.TextTertiary,
             )
@@ -739,14 +786,32 @@ private fun HotSearchPanel(
 private fun HotSearchStrip(
     hotWords: List<String>,
     onSelect: (String) -> Unit,
+    onRefresh: () -> Unit,
+    loading: Boolean,
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "热门搜索",
-            style = MaterialTheme.typography.titleSmall,
-            color = TvColors.Warning,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "热门搜索",
+                style = MaterialTheme.typography.titleSmall,
+                color = TvColors.Warning,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (loading) "刷新中…" else "换一批",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (loading) TvColors.TextTertiary else TvColors.Accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(TvColors.SurfaceRaised)
+                    .clickable(role = Role.Button, enabled = !loading, onClick = onRefresh)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(end = 8.dp),
@@ -781,6 +846,7 @@ private fun RelatedSearchPanel(
         Text(
             text = "相关搜索",
             style = MaterialTheme.typography.titleMedium,
+            color = TvColors.Accent,
             modifier = Modifier.padding(bottom = 2.dp),
         )
         if (suggestions.isEmpty()) {
@@ -965,7 +1031,7 @@ private fun RelatedSearchStrip(
         Text(
             text = "相关搜索",
             style = MaterialTheme.typography.titleSmall,
-            color = TvColors.Success,
+            color = TvColors.Accent,
         )
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1180,7 +1246,7 @@ private fun SearchResultsHeader(state: TvBoxUiState) {
             val totalSources = state.searchTotalSources.coerceAtLeast(1)
             val fraction = state.searchCompletedSources.coerceIn(0, totalSources).toFloat() / totalSources
             Spacer(modifier = Modifier.height(8.dp))
-            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), color = TvColors.Accent, trackColor = TvColors.SurfaceRaised)
         }
         if (state.searchError != null && state.searchResults.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -1323,6 +1389,7 @@ private fun RelatedContentStrip(
         Text(
             text = "相关内容",
             style = MaterialTheme.typography.titleMedium,
+            color = TvColors.TextPrimary,
         )
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1381,6 +1448,7 @@ private fun SearchEmptyState(query: String) {
         Text(
             text = if (query.isBlank()) "输入关键词开始搜索" else "没有找到相关影片",
             style = MaterialTheme.typography.titleMedium,
+            color = TvColors.TextPrimary,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -1416,8 +1484,8 @@ private fun SearchActionButton(
             )
             .onFocusChanged { focused = enabled && (it.isFocused || it.hasFocus) },
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (focused) TvColors.Accent else TvColors.SurfaceRaised,
-            contentColor = if (focused) Color.Black else TvColors.TextSecondary,
+            containerColor = if (focused) TvColors.Accent else TvColors.Accent.copy(alpha = 0.14f),
+            contentColor = if (focused) TvColors.Background else TvColors.Accent,
         ),
         shape = shape,
         elevation = ButtonDefaults.buttonElevation(
@@ -1536,64 +1604,117 @@ internal fun MobileSearchScreen(
             // 否则 edge-to-edge 下搜索框顶边会被状态栏压住、视觉上超出页面边界。
             Surface(
                 modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
-                color = TvColors.Surface,
-                shadowElevation = 2.dp,
+                color = TvColors.Background,
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
-                        value = fieldValue,
-                        // 只更新本地输入框：把每个字符都回写 searchQuery 会触发
-                        // LaunchedEffect 里的「回到结果顶部」，用户一边打字一边被拽回顶部。
-                        // searchQuery 代表「已提交的搜索词」，只在 submit / 热词 / 清空时改写。
-                        onValueChange = { fieldValue = it },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp),
-                        singleLine = true,
-                        placeholder = { Text("搜索影片") },
-                        trailingIcon = {
-                            if (fieldValue.text.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = fieldValue,
+                            // 只更新本地输入框：把每个字符都回写 searchQuery 会触发
+                            // LaunchedEffect 里的「回到结果顶部」，用户一边打字一边被拽回顶部。
+                            // searchQuery 代表「已提交的搜索词」，只在 submit / 热词 / 清空时改写。
+                            onValueChange = { fieldValue = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
+                            singleLine = true,
+                            placeholder = {
                                 Text(
-                                    text = "✕",
-                                    color = Color.White.copy(alpha = 0.7f),
-                                    modifier = Modifier
-                                        .clickable {
+                                    "搜索影片 / 演员 / 类型",
+                                    color = TvColors.TextTertiary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = TvColors.TextTertiary,
+                                )
+                            },
+                            trailingIcon = {
+                                if (fieldValue.text.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
                                             fieldValue = queryFieldValue("")
                                             actions.clearSearch()
-                                        }
-                                        // M-03：原约30-34dp触摸目标过小，扩到 48dp。
-                                        .heightIn(min = 48.dp)
-                                        .wrapContentHeight(Alignment.CenterVertically)
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "清空搜索词",
+                                            tint = TvColors.TextSecondary,
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { submit() }),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = TvColors.TextPrimary),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                unfocusedContainerColor = TvColors.Surface,
+                                focusedContainerColor = TvColors.Surface,
+                                unfocusedTextColor = TvColors.TextPrimary,
+                                focusedTextColor = TvColors.TextPrimary,
+                                unfocusedBorderColor = TvColors.Border,
+                                focusedBorderColor = TvColors.Accent,
+                                cursorColor = TvColors.Accent,
+                            ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (state.searchLoading) TvColors.SurfaceRaised else TvColors.Accent)
+                                .clickable(enabled = !state.searchLoading, role = Role.Button) { submit() }
+                                .padding(horizontal = 16.dp)
+                                .semantics { contentDescription = "搜索" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (state.searchLoading) "搜索中" else "搜索",
+                                color = if (state.searchLoading) TvColors.TextSecondary else TvColors.Background,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    // 状态胶囊：拼音首字母回显实际词 + 远程搜索开关（复用最新远程投屏/搜索状态）。
+                    val effective = state.searchEffectiveKeyword
+                    val remoteActive = state.remoteManageServerUrl != null && !state.remoteManageDialogVisible
+                    val showEffective = effective.isNotBlank() && effective != state.searchQuery.trim()
+                    if (showEffective || state.remoteManageServerUrl != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showEffective) {
+                                SearchInfoPill(
+                                    text = "按「$effective」搜索",
+                                    tint = TvColors.Accent,
                                 )
                             }
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { submit() }),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                            unfocusedContainerColor = TvColors.SurfaceRaised,
-                            focusedContainerColor = TvColors.SurfaceRaised,
-                            unfocusedTextColor = Color.White,
-                            focusedTextColor = Color.White,
-                            unfocusedBorderColor = TvColors.Border,
-                            focusedBorderColor = TvColors.FocusRing,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = { submit() },
-                        enabled = !state.searchLoading,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(if (state.searchLoading) "搜索中…" else "搜索")
+                            if (state.remoteManageServerUrl != null) {
+                                SearchInfoPill(
+                                    text = if (remoteActive) "关闭远程搜索" else "远程搜索",
+                                    tint = if (remoteActive) TvColors.Warning else TvColors.TextSecondary,
+                                    onClick = actions::toggleRemoteSearch,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1638,36 +1759,21 @@ internal fun MobileSearchScreen(
 
                     state.searchResults.isEmpty() && state.searchQuery.isBlank() -> {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            // 空词态 = 发现型候选：近期搜索（回溯自己搜过什么）在上，
-                            // 热门搜索（看看别人在看什么）在下，两块用不同标题色区分。
+                            // 空词态 = 发现型候选：近期搜索 / 热门搜索（可换一批）/ 相关内容，
+                            // 分别用圆角卡片分区，标题色区分来源。
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    .padding(vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 if (state.searchHistory.isNotEmpty()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                "近期搜索",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = TvColors.Accent,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Text(
-                                                "清空",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = TvColors.TextTertiary,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .clickable(role = Role.Button, onClick = actions::clearSearchHistory)
-                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                            )
-                                        }
+                                    SearchDiscoveryCard(
+                                        title = "近期搜索",
+                                        titleColor = TvColors.Accent,
+                                        actionLabel = "清空",
+                                        onAction = actions::clearSearchHistory,
+                                    ) {
                                         HotSearchChips(
                                             hotWords = state.searchHistory,
                                             onWordClick = { word ->
@@ -1679,25 +1785,34 @@ internal fun MobileSearchScreen(
                                         )
                                     }
                                 }
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(
-                                        "热门搜索",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = TvColors.Warning,
-                                    )
-                                    HotSearchChips(hotWords = hotWords, onWordClick = { word ->
-                                        fieldValue = queryFieldValue(word)
-                                        actions.updateSearchQuery(word)
-                                        actions.submitSearch()
-                                    })
+                                SearchDiscoveryCard(
+                                    title = "热门搜索",
+                                    titleColor = TvColors.Warning,
+                                    actionLabel = if (state.searchHotWordsLoading) "刷新中…" else "换一批",
+                                    onAction = if (state.searchHotWordsLoading) null else actions::refreshSearchHotWords,
+                                ) {
+                                    if (state.searchHotWordsLoading && state.searchHotWords.isEmpty()) {
+                                        Text(
+                                            "正在获取热门搜索…",
+                                            color = TvColors.TextSecondary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    } else {
+                                        HotSearchChips(
+                                            hotWords = hotWords,
+                                            onWordClick = { word ->
+                                                fieldValue = queryFieldValue(word)
+                                                actions.updateSearchQuery(word)
+                                                actions.submitSearch()
+                                            },
+                                        )
+                                    }
                                 }
                                 if (state.searchRelatedContent.isNotEmpty()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(
-                                            "相关内容",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White,
-                                        )
+                                    SearchDiscoveryCard(
+                                        title = "相关内容",
+                                        titleColor = TvColors.TextPrimary,
+                                    ) {
                                         LazyRow(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             contentPadding = PaddingValues(end = 8.dp),
@@ -1726,17 +1841,10 @@ internal fun MobileSearchScreen(
                         state.searchQuery.isNotBlank() &&
                         state.searchSuggestions.isNotEmpty() -> {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            SearchDiscoveryCard(
+                                title = "相关搜索",
+                                titleColor = TvColors.Accent,
                             ) {
-                                Text(
-                                    "相关搜索",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TvColors.Success,
-                                )
                                 HotSearchChips(
                                     hotWords = state.searchSuggestions,
                                     onWordClick = { word ->
@@ -1757,24 +1865,7 @@ internal fun MobileSearchScreen(
 
                     else -> {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val progressText = activeSearchProgressText(
-                                completedSources = state.searchCompletedSources,
-                                totalSources = state.searchTotalSources,
-                                resultCount = state.searchResults.size,
-                            ).takeIf { it.isNotEmpty() }
-                            progressText?.let {
-                                Text(it, color = TvColors.TextSecondary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-                            }
-                            state.searchError?.let {
-                                Text(it, color = TvColors.Danger,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                            }
-                            if (state.searchLoading && state.searchResults.isNotEmpty()) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
+                            MobileSearchStatusCard(state = state)
                         }
                         // 按源分组渲染：每组一个可折叠的分组头（跨整行），组内用原网格卡片。
                         visibleGroups.forEach { group ->
@@ -1824,6 +1915,125 @@ internal fun MobileSearchScreen(
     )
 }
 
+/** 手机搜索页顶部状态胶囊：拼音回显 / 远程搜索入口。 */
+@Composable
+private fun SearchInfoPill(
+    text: String,
+    tint: Color,
+    onClick: (() -> Unit)? = null,
+) {
+    val modifier = Modifier
+        .clip(RoundedCornerShape(50))
+        .background(tint.copy(alpha = 0.14f))
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .padding(horizontal = 10.dp, vertical = 5.dp)
+    Text(
+        text = text,
+        color = tint,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+/** 手机搜索页发现型分区卡：标题 + 可选右侧动作（清空/换一批）+ 内容。 */
+@Composable
+private fun SearchDiscoveryCard(
+    title: String,
+    titleColor: Color,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(TvColors.Surface)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(titleColor),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = titleColor,
+                modifier = Modifier.weight(1f),
+            )
+            if (actionLabel != null && onAction != null) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(TvColors.SurfaceRaised)
+                        .clickable(role = Role.Button, onClick = onAction)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+        content()
+    }
+}
+
+/** 手机搜索结果状态卡：进度文案 + 确定进度条 + 部分失败提示。 */
+@Composable
+private fun MobileSearchStatusCard(state: TvBoxUiState) {
+    val progressText = activeSearchProgressText(
+        completedSources = state.searchCompletedSources,
+        totalSources = state.searchTotalSources,
+        resultCount = state.searchResults.size,
+    ).takeIf { it.isNotEmpty() }
+    val progress = completedSearchProgressText(
+        completedSources = state.searchCompletedSources,
+        totalSources = state.searchTotalSources,
+        resultCount = state.searchResults.size,
+    ).takeIf { it.isNotEmpty() }
+    if (progressText == null && state.searchError == null && !state.searchLoading) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(TvColors.Surface)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val topText = progressText ?: progress
+        topText?.let {
+            Text(it, color = TvColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+        state.searchError?.let {
+            Text(it, color = TvColors.Danger, style = MaterialTheme.typography.bodySmall)
+        }
+        if (state.searchLoading && state.searchResults.isNotEmpty()) {
+            val totalSources = state.searchTotalSources.coerceAtLeast(1)
+            val fraction = state.searchCompletedSources.coerceIn(0, totalSources).toFloat() / totalSources
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth(),
+                color = TvColors.Accent,
+                trackColor = TvColors.SurfaceRaised,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HotSearchChips(
@@ -1857,7 +2067,7 @@ private fun HotSearchChips(
                     Text(
                         text = word,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White,
+                        color = TvColors.TextPrimary,
                         maxLines = 1,
                     )
                 }
@@ -1937,7 +2147,7 @@ private fun SearchResultCardMobile(
                         movie.apiLineName,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.Black,
+                        color = TvColors.Background,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2030,8 +2240,8 @@ private fun SourceFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val container = if (selected) TvColors.Success else TvColors.SurfaceRaised
-    val content = if (selected) Color.Black else Color.White.copy(alpha = 0.85f)
+    val container = if (selected) TvColors.Accent else TvColors.Surface
+    val content = if (selected) TvColors.Background else TvColors.TextSecondary
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = container,
@@ -2068,11 +2278,11 @@ private fun SearchGroupHeader(
     onToggle: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = TvColors.Border,
+        shape = RoundedCornerShape(12.dp),
+        color = TvColors.Surface,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.Button, onClick = onToggle)
             .semantics { contentDescription = "${group.sourceName}，${group.movies.size} 个结果，${if (collapsed) "已折叠" else "已展开"}" },
     ) {
@@ -2089,13 +2299,13 @@ private fun SearchGroupHeader(
                     .width(3.dp)
                     .height(18.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(TvColors.Success),
+                    .background(if (collapsed) TvColors.TextTertiary else TvColors.Accent),
             )
             Text(
                 text = group.sourceName,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = TvColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -2103,13 +2313,20 @@ private fun SearchGroupHeader(
             Text(
                 text = "${group.movies.size} 部",
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.6f),
+                color = TvColors.TextSecondary,
             )
-            Text(
-                text = if (collapsed) "▸" else "▾",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White.copy(alpha = 0.7f),
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(TvColors.SurfaceRaised)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = if (collapsed) "展开" else "收起",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TvColors.TextSecondary,
+                )
+            }
         }
     }
 }

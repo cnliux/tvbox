@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -135,50 +136,193 @@ fun epgPresenceText(state: com.tvbox.app.ui.TvBoxUiState): String =
  */
 @Composable
 fun SettingsHeroCard(state: com.tvbox.app.ui.TvBoxUiState) {
+    val s = state.appSettings
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
+    val subs = s.subscriptionSources
+    val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
+    val netdiskCount = s.netdiskAccounts.values.count { it.isNotBlank() }
+    val liveCount = s.liveSourceUrls.count { it.isNotBlank() }
+    val accountText = buildString {
+        append(if (biliLoggedIn) "B站已登录" else "B站未登录")
+        if (netdiskCount > 0) append(" · 网盘 $netdiskCount")
+    }
+    val subscriptionText = when {
+        subs.isEmpty() -> "未登记"
+        s.mergeMultiSourceEnabled -> "${subs.size} 个 · 合并"
+        else -> "${subs.size} 个"
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        TvColors.Accent.copy(alpha = 0.28f),
-                        TvColors.AccentStrong.copy(alpha = 0.12f),
+                        TvColors.Accent.copy(alpha = 0.26f),
+                        TvColors.AccentStrong.copy(alpha = 0.10f),
+                        TvColors.Surface,
                     )
                 )
             )
-            .border(1.dp, TvColors.Accent.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
-            .padding(18.dp)
+            .border(1.dp, TvColors.Accent.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+            .padding(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(TvColors.Accent))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(TvColors.Accent))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "当前配置",
+                    "运行概览",
                     color = TvColors.TextPrimary,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (state.selectedApiLine != null) "就绪" else "待配置",
+                    color = if (state.selectedApiLine != null) TvColors.Accent else TvColors.TextTertiary,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                HeroStat("视频源", state.selectedApiLine?.name ?: "未配置", Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
-                HeroStat("直播源", "${state.appSettings.liveSourceUrls.count { it.isNotEmpty() }} 条", Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
+                HeroTile("当前视频源", state.selectedApiLine?.name ?: "未配置", Modifier.weight(1f))
+                HeroTile("视频 / 直播源", "${state.apiLines.size} 个 · $liveCount 条", Modifier.weight(1f))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                HeroStat("设备", state.appSettings.deviceMode.summaryLabel(detectedMode), Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
-                HeroStat("EPG 节目单", epgPresenceText(state), Modifier.weight(1f),
-                    labelColor = TvColors.TextTertiary, labelStyle = MaterialTheme.typography.labelSmall, valueSingleLine = true)
+                HeroTile("订阅", subscriptionText, Modifier.weight(1f))
+                HeroTile("账号", accountText, Modifier.weight(1f))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HeroTile("设备", s.deviceMode.summaryLabel(detectedMode), Modifier.weight(1f))
+                HeroTile("EPG 节目单", epgPresenceText(state), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** 概览卡内的单个状态格：半透明圆角底 + 标签 + 单行值。 */
+@Composable
+private fun HeroTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(TvColors.SurfaceRaised.copy(alpha = 0.5f))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Text(
+            text = label,
+            color = TvColors.TextTertiary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            color = TvColors.TextPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 分类图标块：分类渐变小圆角方块 + 白色图标（手机列表/详情与电视导航/概览共用）。 */
+@Composable
+internal fun SettingsCategoryIcon(
+    category: SettingsCategory,
+    modifier: Modifier = Modifier,
+    size: Dp = 46.dp,
+    iconSize: Dp = 24.dp,
+    corner: Dp = 14.dp,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(corner))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(category.gradientStart, category.gradientEnd),
+                    start = androidx.compose.ui.geometry.Offset.Zero,
+                    end = androidx.compose.ui.geometry.Offset.Infinite,
+                )
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            imageVector = category.icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** 分区详情顶部渐变横幅：分类图标 + 标题/副标题 + 自定义项胶囊（手机详情与电视详情共用）。 */
+@Composable
+internal fun SettingsCategoryBanner(
+    category: SettingsCategory,
+    deviation: Int,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        category.gradientStart.copy(alpha = 0.30f),
+                        category.gradientEnd.copy(alpha = 0.55f),
+                        TvColors.Surface,
+                    )
+                )
+            )
+            .border(1.dp, category.gradientStart.copy(alpha = 0.26f), shape)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            SettingsCategoryIcon(category = category, size = 48.dp, iconSize = 26.dp, corner = 15.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = category.title,
+                    color = TvColors.TextPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = category.subtitle,
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                )
+            }
+            if (deviation > 0) {
+                Text(
+                    text = "$deviation 项自定义",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(category.gradientStart.copy(alpha = 0.18f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    color = category.gradientStart,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }

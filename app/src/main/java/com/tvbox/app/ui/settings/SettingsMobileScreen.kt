@@ -30,12 +30,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
@@ -59,6 +60,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -120,6 +122,10 @@ import com.tvbox.app.domain.QuantitySetting
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.StartupPhase
 import com.tvbox.app.domain.ThemeAccent
+import com.tvbox.app.domain.TvFontScale
+import com.tvbox.app.domain.LiveInfoBannerDuration
+import com.tvbox.app.domain.LiveRemoteDirectionMapping
+import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.UpdateChannel
 import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.RemoteKeyAction
@@ -224,6 +230,7 @@ fun SettingsMobileScreen(
                 state = state,
                 actions = actions,
                 onOpenCategory = { selectedCategory = it },
+                onOpenBilibiliLogin = { showBilibiliLogin = true },
             )
         } else {
             MobileSettingsDetailPage(
@@ -243,62 +250,330 @@ fun SettingsMobileScreen(
 
 // ─────────────────────────── 分区块式主页：分区卡片流 ───────────────────────────
 
-/** 设置主页：顶部大标题 + 偏离计数，下方为 8 张圆润渐变分类卡的 LazyVerticalGrid。 */
+/** 设置主页（重新设计）：顶部标题 + 设置搜索框 + 运行概览 + 快捷入口 + 分类列表。 */
 @Composable
 private fun MobileSettingsHome(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    onOpenCategory: (MobileSettingCategory) -> Unit,
+    onOpenCategory: (SettingsCategory) -> Unit,
+    onOpenBilibiliLogin: () -> Unit,
 ) {
+    var query by remember { mutableStateOf("") }
+    var showStorageCleanup by remember { mutableStateOf(false) }
+    val deviation = settingsDeviationCount(state.appSettings)
+    val results = remember(query) { searchSettingsIndex(query) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(TvColors.Background)
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
+        // 顶部标题与自定义项统计
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "设置",
-                color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.weight(1f))
-            val deviation = settingsDeviationCount(state.appSettings)
-            Text(
-                text = if (deviation > 0) "$deviation 项已偏离默认" else "已全部默认",
-                color = if (deviation > 0) TvColors.Accent else TvColors.TextSecondary,
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
-
-        val density = LocalDensity.current
-        val windowInfo = LocalWindowInfo.current
-        val widthDp = with(density) { windowInfo.containerSize.width.toDp().value }
-        val span = if (widthDp >= 480) 3 else 2
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(span),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            items(
-                items = MobileSettingCategory.entries,
-                key = { it.name },
-            ) { category ->
-                val deviation = categoryDeviationCount(category, state.appSettings)
-                MobileCategoryCard(
-                    category = category,
-                    deviation = deviation,
-                    onClick = { onOpenCategory(category) },
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "设置",
+                    color = TvColors.TextPrimary,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "运行状态、播放偏好与内容源集中管理",
+                    color = TvColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (deviation > 0) TvColors.Accent.copy(alpha = 0.16f) else TvColors.SurfaceRaised)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = if (deviation > 0) "$deviation 项已自定义" else "全部默认",
+                    color = if (deviation > 0) TvColors.Accent else TvColors.TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp, top = 6.dp,
+                bottom = 28.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "settings-search") {
+                SettingsSearchField(query = query, onQueryChange = { query = it })
+            }
+            if (query.isBlank()) {
+                item(key = "settings-overview") {
+                    SettingsHeroCard(state = state)
+                }
+                item(key = "settings-quick") {
+                    MobileQuickActions(
+                        state = state,
+                        actions = actions,
+                        onOpenBilibiliLogin = onOpenBilibiliLogin,
+                        onOpenStorageCleanup = { showStorageCleanup = true },
+                    )
+                }
+                item(key = "settings-categories-title") {
+                    Text(
+                        text = "设置分类",
+                        color = TvColors.TextTertiary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                items(
+                    items = settingsNavigableCategories,
+                    key = { it.name },
+                ) { category ->
+                    MobileCategoryCard(
+                        category = category,
+                        deviation = settingsCategoryDeviationCount(category, state.appSettings),
+                        onClick = { onOpenCategory(category) },
+                    )
+                }
+            } else {
+                if (results.isEmpty()) {
+                    item(key = "settings-search-empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(TvColors.Surface)
+                                .padding(vertical = 28.dp, horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "没有找到相关设置",
+                                color = TvColors.TextPrimary,
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "换个关键词试试，例如 倍速、跳过、UA、清理",
+                                color = TvColors.TextTertiary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                } else {
+                    items(
+                        items = results,
+                        key = { "${it.category.name}:${it.title}" },
+                    ) { entry ->
+                        SettingSearchResultRow(
+                            entry = entry,
+                            onClick = {
+                                query = ""
+                                onOpenCategory(entry.category)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (showStorageCleanup) {
+        StorageCleanupDialog(onDismiss = { showStorageCleanup = false })
+    }
+}
+
+/** 设置搜索框：圆角、深色底，输入即过滤下方分类与设置项。 */
+@Composable
+private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        placeholder = {
+            Text(
+                text = "搜索设置：倍速、跳过片头、UA、清理…",
+                color = TvColors.TextTertiary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = TvColors.TextTertiary,
+            )
+        },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "清除搜索词",
+                        tint = TvColors.TextTertiary,
+                    )
+                }
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = TvColors.Surface,
+            unfocusedContainerColor = TvColors.Surface,
+            focusedBorderColor = TvColors.Accent,
+            unfocusedBorderColor = TvColors.Border,
+            cursorColor = TvColors.Accent,
+            focusedTextColor = TvColors.TextPrimary,
+            unfocusedTextColor = TvColors.TextPrimary,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** 快捷入口行：4 个等宽方块，直接跳到高频操作（避免进二级分类翻找）。 */
+@Composable
+private fun MobileQuickActions(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onOpenBilibiliLogin: () -> Unit,
+    onOpenStorageCleanup: () -> Unit,
+) {
+    val context = LocalContext.current
+    val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        QuickActionTile(
+            glyph = "B",
+            label = if (biliLoggedIn) "B站已登录" else "B站登录",
+            tint = Color(0xFFFB7299),
+            onClick = onOpenBilibiliLogin,
+            modifier = Modifier.weight(1f),
+        )
+        QuickActionTile(
+            glyph = "清",
+            label = "清理存储",
+            tint = TvColors.Accent,
+            onClick = onOpenStorageCleanup,
+            modifier = Modifier.weight(1f),
+        )
+        QuickActionTile(
+            glyph = "更",
+            label = if (state.updateChecking) "检查中…" else "检查更新",
+            tint = TvColors.Warning,
+            onClick = { if (!state.updateChecking) actions.checkForAppUpdate(showError = true) },
+            modifier = Modifier.weight(1f),
+        )
+        QuickActionTile(
+            glyph = "志",
+            label = "导出日志",
+            tint = Color(0xFFB39BFF),
+            onClick = {
+                exportCrashLogs(context)?.let {
+                    android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    glyph: String,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(TvColors.Surface)
+            .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = label }
+            .padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(tint.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = glyph,
+                color = tint,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Text(
+            text = label,
+            color = TvColors.TextSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 设置搜索结果行：分类图标 + 设置名 + 所属分类，点击进入对应分类。 */
+@Composable
+private fun SettingSearchResultRow(
+    entry: SettingSearchEntry,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(TvColors.Surface)
+            .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "${entry.title}，位于${entry.category.title}" }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SettingsCategoryIcon(category = entry.category, size = 36.dp, iconSize = 19.dp, corner = 11.dp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.title,
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = entry.category.title,
+                color = TvColors.TextTertiary,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = TvColors.TextTertiary,
+        )
     }
 }
 
@@ -315,16 +590,18 @@ private fun MobileSettingsDetailPage(
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
+    val deviation = settingsCategoryDeviationCount(category, state.appSettings)
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(TvColors.Background)
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
-        // 顶栏：返回 + 分类标题（副标题），圆润渐变点缀。
+        // 顶栏：返回 + 「设置」提示 + 重置本分类入口。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -334,22 +611,31 @@ private fun MobileSettingsDetailPage(
                     tint = TvColors.TextPrimary,
                 )
             }
-            Spacer(Modifier.width(4.dp))
-            Column {
+            Text(
+                text = "设置",
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            if (deviation > 0) {
                 Text(
-                    text = category.title,
-                    color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = category.subtitle,
-                    color = TvColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "重置本分类",
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(TvColors.SurfaceRaised)
+                        .clickable(role = Role.Button) { onResetCategory(category) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                 )
             }
-            Spacer(Modifier.weight(1f))
         }
+        // 分类渐变横幅：图标 + 标题/副标题 + 自定义项数量。
+        SettingsCategoryBanner(
+            category = category,
+            deviation = deviation,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
 
         MobileSettingsDetailBody(
             category = category,
@@ -366,81 +652,62 @@ private fun MobileSettingsDetailPage(
 
 @Composable
 private fun MobileCategoryCard(
-    category: MobileSettingCategory,
+    category: SettingsCategory,
     deviation: Int,
     onClick: () -> Unit,
 ) {
-    // 圆润渐变卡片：左上往右下的分类渐变，图标盒用高亮端半透明白，文字用纯白与半透明白，
-    // 卡片悬浮圆润、带轻微上提感（顶部高亮、底部暗端），观感更轻盈。
-    val shape = RoundedCornerShape(22.dp)
-    val onCard = Color.White
-    Box(
+    // 列表型分类卡：分类渐变图标块 + 标题/摘要 + 自定义项胶囊 + 右侧箭头，信息更清爽。
+    val shape = RoundedCornerShape(18.dp)
+    Row(
         modifier = Modifier
-            .fillMaxSize()
-            .heightIn(min = 132.dp)
+            .fillMaxWidth()
             .clip(shape)
-            .background(
-                brush = Brush.linearGradient(
-                    colors = listOf(category.gradientStart, category.gradientEnd),
-                    start = Offset.Zero,
-                    end = Offset.Infinite,
-                ),
-            )
+            .background(TvColors.Surface)
+            .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
-                contentDescription = "${category.title}，${category.subtitle}"
+                contentDescription = "${category.title}，${category.subtitle}" +
+                    if (deviation > 0) "，$deviation 项已自定义" else ""
             }
-            .padding(18.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(onCard.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = category.icon,
-                        contentDescription = null,
-                        tint = onCard,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                if (deviation > 0) {
-                    Text(
-                        text = "$deviation 项偏离",
-                        color = onCard.copy(alpha = 0.9f),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = category.title,
-                    color = onCard,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = category.subtitle,
-                    color = onCard.copy(alpha = 0.75f),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        SettingsCategoryIcon(category = category, size = 46.dp, iconSize = 24.dp, corner = 14.dp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = category.title,
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = category.subtitle,
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+        if (deviation > 0) {
+            Text(
+                text = "$deviation 项",
+                color = category.gradientStart,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(category.gradientStart.copy(alpha = 0.16f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = TvColors.TextTertiary,
+        )
     }
 }
 
@@ -471,6 +738,7 @@ private fun MobileSettingsDetailBody(
     ) {
         item {
             when (category) {
+                SettingsCategory.Overview -> Unit
                 MobileSettingCategory.General -> GeneralDetail(state, actions)
                 MobileSettingCategory.Playback -> PlaybackDetail(state, actions) {
                     onClearPlaybackStats()
@@ -487,110 +755,6 @@ private fun MobileSettingsDetailBody(
         }
     }
 }
-
-// ─────────────────────────── 偏离计数 ───────────────────────────
-
-private fun settingsDeviationCount(settings: AppSettings): Int =
-    MobileSettingCategory.entries.sumOf { categoryDeviationCount(it, settings) }
-
-private fun categoryDeviationCount(category: MobileSettingCategory, settings: AppSettings): Int {
-    val d = AppSettings()
-    return when (category) {
-        MobileSettingCategory.General -> listOf(
-            settings.deviceMode != d.deviceMode,
-            settings.themeAccent != d.themeAccent,
-            // TV 端独有的字号设置也纳入统计，避免 TV 调过字号后手机端仍显示「已全部默认」。
-            settings.fontScale != d.fontScale,
-            settings.updateChannel != d.updateChannel,
-            settings.crashLogLocalOnly != d.crashLogLocalOnly,
-        ).count { it }
-        MobileSettingCategory.Playback -> listOf(
-            settings.playerSpeed != d.playerSpeed,
-            settings.playerBrightness != d.playerBrightness,
-            settings.autoNextEpisodeEnabled != d.autoNextEpisodeEnabled,
-            settings.playerGesturesEnabled != d.playerGesturesEnabled,
-            settings.autoNextCountdownSeconds != d.autoNextCountdownSeconds,
-            settings.decoderStrategy != d.decoderStrategy,
-            settings.fastSeekStepSeconds != d.fastSeekStepSeconds,
-            settings.playbackAgentAutoSwitchEnabled != d.playbackAgentAutoSwitchEnabled,
-            settings.videoScaleMode != d.videoScaleMode,
-            settings.firstPacketTimeoutMs != d.firstPacketTimeoutMs,
-            settings.reconnectAttempts != d.reconnectAttempts,
-            settings.bufferTargetMs != d.bufferTargetMs,
-            settings.backgroundPlaybackMode != d.backgroundPlaybackMode,
-            settings.audioOutputMode != d.audioOutputMode,
-        ).count { it }
-        MobileSettingCategory.Controls -> listOf(
-            settings.playerGesturesEnabled != d.playerGesturesEnabled,
-            settings.gestureLeftBrightnessEnabled != d.gestureLeftBrightnessEnabled,
-            settings.gestureRightVolumeEnabled != d.gestureRightVolumeEnabled,
-            settings.gestureHorizontalSeekEnabled != d.gestureHorizontalSeekEnabled,
-            settings.gestureDoubleTapSideEnabled != d.gestureDoubleTapSideEnabled,
-            settings.gestureDoubleTapCenterEnabled != d.gestureDoubleTapCenterEnabled,
-            settings.gestureLongPressSpeedEnabled != d.gestureLongPressSpeedEnabled,
-            settings.gesturePinchZoomEnabled != d.gesturePinchZoomEnabled,
-            settings.gestureTopSwipeBackEnabled != d.gestureTopSwipeBackEnabled,
-            settings.gestureSensitivity != d.gestureSensitivity,
-            settings.gestureEdgeGuardEnabled != d.gestureEdgeGuardEnabled,
-            settings.gestureLockEnabled != d.gestureLockEnabled,
-            settings.playerHiddenControls != d.playerHiddenControls,
-            settings.playerHiddenControlsBySurface != d.playerHiddenControlsBySurface,
-            settings.remoteKeyBindings != d.remoteKeyBindings,
-        ).count { it }
-        MobileSettingCategory.Search -> listOf(
-            settings.aiSearchEnabled != d.aiSearchEnabled,
-            settings.voiceSearchEnabled != d.voiceSearchEnabled,
-            settings.aiTextRedactionEnabled != d.aiTextRedactionEnabled,
-            settings.aiOnlyTitleYearEnabled != d.aiOnlyTitleYearEnabled,
-            settings.aiMissBehavior != d.aiMissBehavior,
-            settings.aiResultCacheMinutes != d.aiResultCacheMinutes,
-        ).count { it }
-        MobileSettingCategory.Sources -> listOf(
-            settings.sourceCircuitBreakerEnabled != d.sourceCircuitBreakerEnabled,
-            settings.customUserAgent != d.customUserAgent,
-            settings.perSourceTimeoutMs != d.perSourceTimeoutMs,
-            settings.maxParallelSourceRequests != d.maxParallelSourceRequests,
-            settings.uaScopeMode != d.uaScopeMode,
-            settings.uaForApi != d.uaForApi,
-            settings.uaForSpider != d.uaForSpider,
-            settings.uaForLive != d.uaForLive,
-            settings.uaForEpg != d.uaForEpg,
-            settings.uaForPlayback != d.uaForPlayback,
-            settings.uaForWebView != d.uaForWebView,
-            settings.uaExportRedacted != d.uaExportRedacted,
-        ).count { it }
-        MobileSettingCategory.Live -> listOf(
-            settings.epgCacheHours != d.epgCacheHours,
-            settings.epgTimezone != d.epgTimezone,
-            settings.epgUrl != d.epgUrl,
-            settings.epgOutOfRangePolicy != d.epgOutOfRangePolicy,
-            settings.platformDefaultQuality != d.platformDefaultQuality,
-            settings.flvProxyMode != d.flvProxyMode,
-            settings.lanResolverEnabled != d.lanResolverEnabled,
-            settings.lanResolverConfirmed != d.lanResolverConfirmed,
-        ).count { it }
-        MobileSettingCategory.Data -> listOf(
-            settings.updateExportBeforeInstall != d.updateExportBeforeInstall,
-            settings.updateRollbackHours != d.updateRollbackHours,
-            settings.updateStrongReminderOnly != d.updateStrongReminderOnly,
-            settings.historyPolicy != d.historyPolicy,
-            settings.searchHistoryTtlDays != d.searchHistoryTtlDays,
-            settings.historyPrivacyMode != d.historyPrivacyMode,
-            settings.historyMaxItems != d.historyMaxItems,
-            settings.kidsLockPinHash != d.kidsLockPinHash,
-            settings.screenTimeLimitMinutes != d.screenTimeLimitMinutes,
-            settings.drivingMode != d.drivingMode,
-        ).count { it }
-        MobileSettingCategory.About -> 0
-    }
-}
-
-
-
-
-
-
-
 
 @Composable
 private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
@@ -616,6 +780,15 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             label = { it.displayName },
             onSelect = actions::updateThemeAccent,
         )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "字体缩放",
+            subtitle = "全局字号与行高按比例缩放",
+            options = TvFontScale.entries,
+            selected = state.appSettings.fontScale,
+            label = { it.displayName },
+            onSelect = actions::updateFontScale,
+        )
     }
     SettingsGroupGap()
     ASection("更新") {
@@ -626,6 +799,22 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.updateChannel,
             label = { it.displayName },
             onSelect = actions::updateUpdateChannel,
+        )
+        SettingsGroupDivider()
+        ASwitchRow(
+            title = "启动时检查更新",
+            subtitle = if (state.appSettings.checkUpdatesOnStartup) "启动后在后台检查一次新版本" else "启动时不检查更新",
+            checked = state.appSettings.checkUpdatesOnStartup,
+            onCheckedChange = actions::updateStartupUpdateCheck,
+        )
+    }
+    SettingsGroupGap()
+    ASection("投屏与连接") {
+        ASwitchRow(
+            title = "DLNA 接收端",
+            subtitle = if (state.appSettings.tvDlnaRendererEnabled) "允许同一局域网内的手机投屏到本机" else "已关闭，不接受局域网 DLNA 投屏",
+            checked = state.appSettings.tvDlnaRendererEnabled,
+            onCheckedChange = { v -> actions.updateAppSettings { it.copy(tvDlnaRendererEnabled = v) } },
         )
     }
     SettingsGroupGap()
@@ -715,6 +904,67 @@ private fun SearchDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onSelect = { v -> actions.updateAppSettings { it.copy(aiResultCacheMinutes = v) } },
         )
     }
+    SettingsGroupGap()
+    ASection("搜索展示") {
+        AQuantityChipsRow(
+            title = "搜索热词条数",
+            subtitle = quantitySummary(state.appSettings.hotWordCount, QuantitySettings.HotWordCount, unit = " 个"),
+            value = "${state.appSettings.hotWordCount} 个",
+            setting = QuantitySettings.HotWordCount,
+            selected = state.appSettings.hotWordCount,
+            onSelect = actions::updateHotWordCount,
+        )
+        SettingsGroupDivider()
+        AQuantityChipsRow(
+            title = "拼音联想条数",
+            subtitle = quantitySummary(state.appSettings.searchSuggestionCount, QuantitySettings.SearchSuggestionCount, unit = " 条"),
+            value = "${state.appSettings.searchSuggestionCount} 条",
+            setting = QuantitySettings.SearchSuggestionCount,
+            selected = state.appSettings.searchSuggestionCount,
+            onSelect = actions::updateSearchSuggestionCount,
+        )
+        SettingsGroupDivider()
+        AQuantityChipsRow(
+            title = "豆瓣热播每页条数",
+            subtitle = quantitySummary(state.appSettings.doubanHotPageSize, QuantitySettings.DoubanHotPageSize, unit = " 条"),
+            value = "${state.appSettings.doubanHotPageSize} 条",
+            setting = QuantitySettings.DoubanHotPageSize,
+            selected = state.appSettings.doubanHotPageSize,
+            onSelect = actions::updateDoubanHotPageSize,
+        )
+        SettingsGroupDivider()
+        AQuantityChipsRow(
+            title = "豆瓣回退源数",
+            subtitle = quantitySummary(state.appSettings.doubanHotFallbackLines, QuantitySettings.DoubanHotFallbackLines, unit = " 条"),
+            value = "${state.appSettings.doubanHotFallbackLines} 条",
+            setting = QuantitySettings.DoubanHotFallbackLines,
+            selected = state.appSettings.doubanHotFallbackLines,
+            onSelect = actions::updateDoubanHotFallbackLines,
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "搜索历史保留",
+            subtitle = "到期自动清理搜索词记录",
+            options = listOf(0, 1, 7, 30, 90, 365),
+            selected = state.appSettings.searchHistoryTtlDays,
+            label = { searchHistoryTtlSummary(it) },
+            onSelect = actions::updateSearchHistoryTtlDays,
+        )
+        SettingsGroupDivider()
+        AButtonRow(
+            title = "刷新搜索热词",
+            subtitle = "立即重新拉取热词榜单",
+            label = "刷新",
+            onClick = actions::refreshSearchHotWords,
+        )
+        SettingsGroupDivider()
+        AButtonRow(
+            title = "打开搜索页",
+            subtitle = "前往搜索页验证热词、联想与结果展示",
+            label = "进入",
+            onClick = actions::openSearch,
+        )
+    }
 }
 
 @Composable
@@ -744,6 +994,31 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
             checked = state.appSettings.autoNextEpisodeEnabled,
             onCheckedChange = actions::updateAutoNextEpisodeEnabled,
         )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "跳过片头",
+            subtitle = if (state.appSettings.introSkipSeconds <= 0) "不跳过；开启后自动跳过每集片头" else "自动跳过每集开头 ${state.appSettings.introSkipSeconds} 秒",
+            options = listOf(0, 30, 60, 90, 120, 180),
+            selected = state.appSettings.introSkipSeconds,
+            label = { if (it <= 0) "关闭" else "${it}s" },
+            onSelect = actions::updateIntroSkipSeconds,
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "跳过片尾",
+            subtitle = if (state.appSettings.outroSkipSeconds <= 0) "不跳过；开启后自动跳过每集片尾" else "自动跳过每集结尾 ${state.appSettings.outroSkipSeconds} 秒",
+            options = listOf(0, 30, 60, 90, 120, 180),
+            selected = state.appSettings.outroSkipSeconds,
+            label = { if (it <= 0) "关闭" else "${it}s" },
+            onSelect = actions::updateOutroSkipSeconds,
+        )
+        SettingsGroupDivider()
+        ASwitchRow(
+            title = "剧集倒序",
+            subtitle = if (state.appSettings.episodeSortReverse) "剧集列表从最后一集排到第一集" else "按正序排列剧集",
+            checked = state.appSettings.episodeSortReverse,
+            onCheckedChange = { actions.toggleEpisodeSortReverse() },
+        )
     }
     SettingsGroupGap()
     ASection("解码与缓冲") {
@@ -754,6 +1029,13 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
             selected = state.appSettings.decoderStrategy,
             label = { it.displayName },
             onSelect = actions::updateDecoderStrategy,
+        )
+        SettingsGroupDivider()
+        ATextRow(
+            title = "硬解设备白名单",
+            subtitle = "逗号分隔的 Build.MODEL 前缀；仅「优先硬解」策略下生效，留空表示不限制",
+            value = state.appSettings.decoderDeviceWhitelist,
+            onSave = actions::updateDecoderDeviceWhitelist,
         )
         SettingsGroupDivider()
         AChoiceChipsRow(
@@ -797,6 +1079,13 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
             subtitle = "播放失败/首帧超时/频繁卡顿时自动切到下一条线路",
             checked = state.appSettings.playbackAgentAutoSwitchEnabled,
             onCheckedChange = { actions.updatePlaybackAgentAutoSwitch(it) },
+        )
+        SettingsGroupDivider()
+        ASwitchRow(
+            title = "播放器详细日志",
+            subtitle = if (state.appSettings.playerLogEnabled) "记录解码/缓冲/换源等详细播放日志，便于排查问题" else "已关闭，仅保留常规日志",
+            checked = state.appSettings.playerLogEnabled,
+            onCheckedChange = actions::updatePlayerLogEnabled,
         )
     }
     SettingsGroupGap()
@@ -979,6 +1268,15 @@ private fun ControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             subtitle = "标准 / 老盒子 / 无障碍 · 导出导入 remote_profile.json",
             label = "管理",
             onClick = { showProfileDialog = true },
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "直播遥控方向键",
+            subtitle = "直播页方向键换台 / 切线的语义（DIYP 经典为左右换台）",
+            options = LiveRemoteDirectionMapping.entries,
+            selected = state.appSettings.liveRemoteDirectionMapping,
+            label = { if (it == LiveRemoteDirectionMapping.UP_DOWN_CHANNEL) "上下换台" else "左右换台" },
+            onSelect = { v -> actions.updateAppSettings { s -> s.copy(liveRemoteDirectionMapping = v) } },
         )
     }
     if (showBindingEditor) {
@@ -1281,6 +1579,23 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         )
         SettingsGroupDivider()
         AChoiceChipsRow(
+            title = "直播切台横幅时长",
+            subtitle = if (state.appSettings.liveInfoBannerDurationMs <= 0L) {
+                "自动：电视 4 秒 / 手机 2 秒"
+            } else {
+                "切台后频道名横幅停留 ${state.appSettings.liveInfoBannerDurationMs / 1000.0} 秒"
+            },
+            options = LiveInfoBannerDuration.choices,
+            selected = state.appSettings.liveInfoBannerDurationMs,
+            label = {
+                if (it <= 0L) "自动"
+                else if (it % 1000L == 0L) "${it / 1000}s"
+                else String.format(java.util.Locale.US, "%.1fs", it / 1000.0)
+            },
+            onSelect = actions::updateLiveInfoBannerDurationMs,
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
             title = "FLV 连续播放代理",
             subtitle = "Go 代理为唯一路径；启动失败会回退直连",
             options = listOf("auto", "force", "off"),
@@ -1335,15 +1650,6 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
             onSelect = actions::updateHistoryPolicy,
         )
         SettingsGroupDivider()
-        AChoiceChipsRow(
-            title = "搜索历史保留",
-            subtitle = "到期自动清理搜索词记录",
-            options = listOf(0, 1, 7, 30, 90, 365),
-            selected = state.appSettings.searchHistoryTtlDays,
-            label = { searchHistoryTtlSummary(it) },
-            onSelect = actions::updateSearchHistoryTtlDays,
-        )
-        SettingsGroupDivider()
         // #318 历史隐私模式：只阻止新记录写入，不清空已有历史。
         ASwitchRow(
             title = "历史隐私模式",
@@ -1376,6 +1682,40 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
             setting = QuantitySettings.HistoryMaxItems,
             selected = state.appSettings.historyMaxItems,
             onSelect = actions::updateHistoryMaxItems,
+        )
+        SettingsGroupDivider()
+        ASwitchRow(
+            title = "首页继续观看",
+            subtitle = if (state.appSettings.homeContinueWatchingEnabled) "首页显示继续观看入口" else "首页不显示继续观看",
+            checked = state.appSettings.homeContinueWatchingEnabled,
+            onCheckedChange = actions::updateHomeContinueWatching,
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "历史布局",
+            subtitle = "仅影响手机端历史页的封面展示密度",
+            options = HistoryLayout.entries,
+            selected = state.appSettings.historyLayout,
+            label = { it.displayName },
+            onSelect = actions::updateHistoryLayout,
+        )
+        SettingsGroupDivider()
+        ASwitchRow(
+            title = "封面更新角标",
+            subtitle = if (state.appSettings.historyCoverBadgeEnabled) "有更新集数时在历史封面显示角标" else "历史封面不显示更新角标",
+            checked = state.appSettings.historyCoverBadgeEnabled,
+            onCheckedChange = actions::updateHistoryCoverBadgeEnabled,
+        )
+        SettingsGroupDivider()
+        ASwitchRow(
+            title = "访客模式",
+            subtitle = if (state.appSettings.guestModeActive) {
+                "已开启：不记录观看历史与搜索记录，重启应用自动关闭"
+            } else {
+                "关闭：正常记录观看历史与搜索记录"
+            },
+            checked = state.appSettings.guestModeActive,
+            onCheckedChange = { actions.toggleGuestMode() },
         )
     }
     SettingsGroupGap()
@@ -1666,24 +2006,25 @@ private fun ASection(
     content: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsSectionHeader(header, danger = danger, modifier = Modifier.padding(horizontal = 4.dp))
-        if (danger) {
-            Surface(
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, TvColors.Danger.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
-                color = TvColors.Surface,
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Column { content() }
-            }
-        } else {
-            SettingsGroup { content() }
+                    .width(3.dp)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(if (danger) TvColors.Danger else TvColors.Accent),
+            )
+            SettingsSectionHeader(header, danger = danger)
         }
+        SettingsGroup(danger = danger) { content() }
     }
 }
 
-/** 基础无图标行：左标题/副标题，右轨 trailing；行高约 46dp。 */
+/** 基础无图标行：左标题/副标题，右轨 trailing；行高约 56dp。 */
 @Composable
 private fun ARow(
     title: String,
@@ -1693,22 +2034,25 @@ private fun ARow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = TvColors.TextPrimary,
                 style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
             )
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
                     color = TvColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1716,15 +2060,19 @@ private fun ARow(
     }
 }
 
-/** 值行：display-only 右轨强调值。 */
+/** 值行：display-only 右轨强调值（胶囊背景）。 */
 @Composable
 private fun AValueRow(title: String, subtitle: String = "", value: String) {
     ARow(title = title, subtitle = subtitle) {
         Text(
             text = value,
             color = TvColors.Accent,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(TvColors.Accent.copy(alpha = 0.14f))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
@@ -1738,11 +2086,21 @@ private fun ASwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     ARow(title = title, subtitle = subtitle) {
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = TvColors.Background,
+                checkedTrackColor = TvColors.Accent,
+                uncheckedThumbColor = TvColors.TextSecondary,
+                uncheckedTrackColor = TvColors.SurfaceRaised,
+                uncheckedBorderColor = TvColors.Border,
+            ),
+        )
     }
 }
 
-/** 按钮行：右轨文字按钮；danger=true 红字。 */
+/** 按钮行：右轨胶囊按钮；danger=true 红字。 */
 @Composable
 private fun AButtonRow(
     title: String,
@@ -1752,9 +2110,24 @@ private fun AButtonRow(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val tint = if (danger) TvColors.Danger else TvColors.Accent
     ARow(title = title, subtitle = subtitle) {
-        TextButton(onClick = onClick, enabled = enabled) {
-            Text(label, color = if (danger) TvColors.Danger else TvColors.Accent)
+        Box(
+            modifier = Modifier
+                .heightIn(min = 38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tint.copy(alpha = if (enabled) 0.16f else 0.06f))
+                .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
+                .semantics { contentDescription = label }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                color = if (enabled) tint else tint.copy(alpha = 0.4f),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }
@@ -1769,10 +2142,26 @@ private fun AStackedRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ARow(title = title, subtitle = subtitle)
+        Column {
+            Text(
+                text = title,
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         trailing()
     }
 }
@@ -2218,11 +2607,20 @@ private fun AddParseLineDialogMobile(actions: TvBoxViewModel, onDismiss: () -> U
 // ─────────────────────────── 通用组件 ───────────────────────────
 
 @Composable
-private fun SettingsGroup(content: @Composable () -> Unit) {
+private fun SettingsGroup(
+    danger: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (danger) TvColors.Danger.copy(alpha = 0.5f) else TvColors.Border.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(18.dp),
+            ),
         color = TvColors.Surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
     ) {
         Column { content() }
     }
@@ -2231,7 +2629,7 @@ private fun SettingsGroup(content: @Composable () -> Unit) {
 /** 同一分类下拆出的多张卡片之间的间隔（详情页内联使用）。 */
 @Composable
 private fun SettingsGroupGap() {
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(14.dp))
 }
 
 /** 画面亮度滑杆行：0=跟随系统，1..100=覆盖百分比。 */
@@ -2414,20 +2812,5 @@ private fun RemoteKeyBindingEditorDialog(
 
 // ─────────────────────────── 分类定义 ───────────────────────────
 
-private enum class MobileSettingCategory(
-    val title: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    val gradientStart: Color,
-    val gradientEnd: Color,
-) {
-    // F-07：渐变取自 SettingCategoryPalette 唯一真源，下标与下列顺序一致。
-    General("通用与外观", "设备·主题·更新", Icons.Default.Settings, SettingCategoryPalette.gradientStart(0), SettingCategoryPalette.gradientEnd(0)),
-    Playback("播放", "倍速·解码·音频", Icons.Default.PlayArrow, SettingCategoryPalette.gradientStart(1), SettingCategoryPalette.gradientEnd(1)),
-    Controls("手势与控制", "手势·按钮·键位", Icons.Default.Build, SettingCategoryPalette.gradientStart(2), SettingCategoryPalette.gradientEnd(2)),
-    Search("找片与AI", "AI·语音·脱敏", Icons.Default.Search, SettingCategoryPalette.gradientStart(3), SettingCategoryPalette.gradientEnd(3)),
-    Sources("数据源与网络", "视频源·直播源·UA", Icons.AutoMirrored.Filled.List, SettingCategoryPalette.gradientStart(4), SettingCategoryPalette.gradientEnd(4)),
-    Live("直播", "平台直播·代理·EPG", Icons.Default.PlayArrow, SettingCategoryPalette.gradientStart(5), SettingCategoryPalette.gradientEnd(5)),
-    Data("历史与数据", "历史·备份·清理", Icons.Default.Delete, SettingCategoryPalette.gradientStart(6), SettingCategoryPalette.gradientEnd(6)),
-    About("关于", "版本·协议·更新", Icons.Default.Info, SettingCategoryPalette.gradientStart(7), SettingCategoryPalette.gradientEnd(7)),
-}
+// 手机端与电视端共用 SettingsCategory（见 SettingsCatalog.kt），此处仅保留本文件内的旧短名引用。
+private typealias MobileSettingCategory = SettingsCategory

@@ -3833,7 +3833,9 @@ class TvBoxViewModel(
                 // 不随本组重置就永远清不掉这条偏离项。
                 fontScale = d.fontScale,
                 updateChannel = d.updateChannel,
+                checkUpdatesOnStartup = d.checkUpdatesOnStartup,
                 crashLogLocalOnly = d.crashLogLocalOnly,
+                tvDlnaRendererEnabled = d.tvDlnaRendererEnabled,
             )
             // 播放：倍速 / 亮度 / 解码 / 网络稳定性 / 换线（手机端 PlaybackDetail 展示的标量字段）。
             "Playback" -> current.copy(
@@ -3851,6 +3853,11 @@ class TvBoxViewModel(
                 bufferTargetMs = d.bufferTargetMs,
                 backgroundPlaybackMode = d.backgroundPlaybackMode,
                 audioOutputMode = d.audioOutputMode,
+                introSkipSeconds = d.introSkipSeconds,
+                outroSkipSeconds = d.outroSkipSeconds,
+                episodeSortReverse = d.episodeSortReverse,
+                decoderDeviceWhitelist = d.decoderDeviceWhitelist,
+                playerLogEnabled = d.playerLogEnabled,
             )
             // 手势与控制：手机播放手势分项 / 灵敏度 / 误触 / 锁 / 播放器按钮显隐 / 键位绑定。
             "Controls" -> current.copy(
@@ -3869,6 +3876,7 @@ class TvBoxViewModel(
                 playerHiddenControls = d.playerHiddenControls,
                 playerHiddenControlsBySurface = d.playerHiddenControlsBySurface,
                 remoteKeyBindings = d.remoteKeyBindings,
+                liveRemoteDirectionMapping = d.liveRemoteDirectionMapping,
             )
             // 找片与 AI：AI / 语音 / 脱敏 / 未命中 / 缓存（手机端 SearchDetail 展示的标量字段）。
             "Search" -> current.copy(
@@ -3878,11 +3886,19 @@ class TvBoxViewModel(
                 aiOnlyTitleYearEnabled = d.aiOnlyTitleYearEnabled,
                 aiMissBehavior = d.aiMissBehavior,
                 aiResultCacheMinutes = d.aiResultCacheMinutes,
+                hotWordCount = d.hotWordCount,
+                searchSuggestionCount = d.searchSuggestionCount,
+                doubanHotPageSize = d.doubanHotPageSize,
+                doubanHotFallbackLines = d.doubanHotFallbackLines,
+                searchHistoryTtlDays = d.searchHistoryTtlDays,
             )
             // 数据源与网络：UA / 超时 / 并发 / 熔断（手机端 SourcesDetail 展示的标量字段）。
             "Sources" -> current.copy(
                 sourceCircuitBreakerEnabled = d.sourceCircuitBreakerEnabled,
+                sourceHealthCheckEnabled = d.sourceHealthCheckEnabled,
+                autoRefreshSourcesEnabled = d.autoRefreshSourcesEnabled,
                 customUserAgent = d.customUserAgent,
+                musicPosterApi = d.musicPosterApi,
                 perSourceTimeoutMs = d.perSourceTimeoutMs,
                 maxParallelSourceRequests = d.maxParallelSourceRequests,
                 uaScopeMode = d.uaScopeMode,
@@ -3893,6 +3909,8 @@ class TvBoxViewModel(
                 uaForPlayback = d.uaForPlayback,
                 uaForWebView = d.uaForWebView,
                 uaExportRedacted = d.uaExportRedacted,
+                lanResolverEnabled = d.lanResolverEnabled,
+                lanResolverConfirmed = d.lanResolverConfirmed,
             )
             // 直播：EPG / 平台直播清晰度 / 局域网解析。
             "Live" -> current.copy(
@@ -3902,8 +3920,11 @@ class TvBoxViewModel(
                 epgOutOfRangePolicy = d.epgOutOfRangePolicy,
                 platformDefaultQuality = d.platformDefaultQuality,
                 flvProxyMode = d.flvProxyMode,
-                lanResolverEnabled = d.lanResolverEnabled,
-                lanResolverConfirmed = d.lanResolverConfirmed,
+                liveInfoBannerDurationMs = d.liveInfoBannerDurationMs,
+                liveNumberMatchRows = d.liveNumberMatchRows,
+                liveNumberSearchLimit = d.liveNumberSearchLimit,
+                liveNumberAutoCommitMs = d.liveNumberAutoCommitMs,
+                relatedChannelCount = d.relatedChannelCount,
             )
             // 历史与数据：更新策略 / 历史 / 少儿锁 / 就寝锁 / 车载（手机端 DataDetail 展示的标量字段）。
             "Data" -> current.copy(
@@ -3911,16 +3932,39 @@ class TvBoxViewModel(
                 updateRollbackHours = d.updateRollbackHours,
                 updateStrongReminderOnly = d.updateStrongReminderOnly,
                 historyPolicy = d.historyPolicy,
-                searchHistoryTtlDays = d.searchHistoryTtlDays,
                 historyPrivacyMode = d.historyPrivacyMode,
                 historyMaxItems = d.historyMaxItems,
+                continueWatchingMaxItems = d.continueWatchingMaxItems,
+                homeContinueWatchingEnabled = d.homeContinueWatchingEnabled,
+                historyLayout = d.historyLayout,
+                historyCoverBadgeEnabled = d.historyCoverBadgeEnabled,
+                guestModeActive = d.guestModeActive,
                 kidsLockPinHash = d.kidsLockPinHash,
                 screenTimeLimitMinutes = d.screenTimeLimitMinutes,
                 drivingMode = d.drivingMode,
             )
             else -> return
         }
-        if (settings != current) commitSettings(settings)
+        if (settings != current) {
+            commitSettings(settings)
+            // 重置后同步运行时状态：搜索历史 TTL / 访客模式写入开关立即生效。
+            if (categoryName == "Search" && settings.searchHistoryTtlDays != current.searchHistoryTtlDays) {
+                searchHistory.setTtlDays(settings.searchHistoryTtlDays)
+                loadSearchHistory()
+            }
+            if (categoryName == "Data" && settings.guestModeActive != current.guestModeActive) {
+                searchHistory.isVisitorMode = settings.guestModeActive
+            }
+            if (categoryName == "Sources") {
+                if (settings.perSourceTimeoutMs != current.perSourceTimeoutMs) {
+                    repository.setPerSourceTimeoutMs(settings.perSourceTimeoutMs)
+                }
+                if (settings.customUserAgent != current.customUserAgent) {
+                    com.tvbox.app.data.network.GlobalUserAgent.value =
+                        com.tvbox.app.domain.UserAgentSetting.resolve(settings.customUserAgent)
+                }
+            }
+        }
     }
 
     /** 手机模式首次启动引导 Banner 已展示，记录该状态避免重复弹出。 */
