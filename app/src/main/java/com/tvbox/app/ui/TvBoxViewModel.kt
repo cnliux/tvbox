@@ -3619,6 +3619,11 @@ class TvBoxViewModel(
         commitSettings(settings)
     }
 
+    /** 哔哩哔哩扫码登录/退出后重置 spider 实例与播放解析缓存，使新 cookie 立即生效。 */
+    fun onBilibiliAuthChanged() {
+        com.tvbox.app.spider.SpiderRuntime.resetSpiders()
+    }
+
     /**
      * 写入/更新网盘登录账号（对标 FongMi 网盘登录）。[account] 为 null 表示登出该网盘。
      * 播放网盘直链时 [com.tvbox.app.domain.NetdiskAuth] 读取本字段注入鉴权头。

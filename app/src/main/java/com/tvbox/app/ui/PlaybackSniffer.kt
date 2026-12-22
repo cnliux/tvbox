@@ -115,10 +115,12 @@ internal suspend fun resolvePlaybackTarget(
     if (!decoded.needsSniff && !(allowSniff && looksLikePlayPage(decoded.url))) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(firstUrlOf(decoded.url))
         val headers = normalizePlaybackHeaders(decoded.headers)
+        // playerContent 声明的 format（如哔哩哔哩 DASH 的 application/dash+xml）优先于容器探测。
+        val mime = decoded.mime.ifBlank { probeVodContainerMime(normalized, headers) }
         return PlaybackTarget(
             url = normalized,
             headers = headers,
-            mime = probeVodContainerMime(normalized, headers),
+            mime = mime,
         ).withFallbackPlaybackUserAgent()
     }
     if (!allowSniff) return null
@@ -163,7 +165,7 @@ internal suspend fun resolvePlaybackTarget(
     return PlaybackTarget(
         url = sniffedUrl,
         headers = mergedHeaders,
-        mime = probeVodContainerMime(sniffedUrl, mergedHeaders),
+        mime = decoded.mime.ifBlank { probeVodContainerMime(sniffedUrl, mergedHeaders) },
     ).withFallbackPlaybackUserAgent()
 }
 

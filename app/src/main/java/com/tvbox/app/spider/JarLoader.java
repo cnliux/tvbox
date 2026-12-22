@@ -67,6 +67,18 @@ public class JarLoader {
         this.maxJarBytes = maxJarBytes > 0 ? maxJarBytes : 40L * 1024 * 1024;
     }
 
+    /** 只清空已实例化的 spider（保留 jar 的 ClassLoader），账号态变化后下次调用重新 init。 */
+    public void clearSpiders() {
+        for (Spider spider : spiders.values()) {
+            try {
+                spider.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        spiders.clear();
+        siteSpiders.clear();
+    }
+
     public void clear() {
         spiders.values().forEach(Spider::destroy);
         loaders.clear();
@@ -165,33 +177,15 @@ public class JarLoader {
                 return;
             }
             File file = jarFile(loaderKey, url);
-            boolean cached = file.isFile() && file.length() > 0;
-            // 有 hash：缓存命中且校验通过才复用；无 hash：生态配置（伪装成图片的 jar）无法校验，
-            // 缓存存在即复用（与 FongMi 一致），否则重新下载。两种情况都必须通过信任白名单。
-            if (hash.isEmpty()) {
-                if (!cached) {
-                    try {
-                        download(url, file);
-                    } catch (Exception e) {
-                        SpiderDebug.log("jar", "download failed key=%s err=%s", loaderKey, e.getMessage());
-                        SpiderJarLog.INSTANCE.failure("jar 下载失败（无 hash）key=" + loaderKey + " err=" + e.getMessage());
-                        return;
-                    }
-                }
-            } else if (!cached || !verify(file, hashType, hash)) {
-                try {
-                    download(url, file);
-                } catch (Exception e) {
-                    SpiderDebug.log("jar", "download failed key=%s err=%s", loaderKey, e.getMessage());
-                    SpiderJarLog.INSTANCE.failure("jar 下载失败 key=" + loaderKey + " err=" + e.getMessage());
-                    return;
-                }
-                if (!verify(file, hashType, hash)) {
-                    // 与 FongMi 对齐：生态配置经常「jar 更新了但 hash 没改」，hash 只作缓存命中判断，
-                    // 不作为加载门槛；jar 仍必须是本配置声明过的 URL（信任白名单照常校验）。
-                    SpiderDebug.log("jar", "hash mismatch (continue) key=%s type=%s", loaderKey, hashType);
-                    SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，按配置声明继续加载 key=" + loaderKey + " type=" + hashType);
-                }
+            // 生态配置经常「jar 更新了但 hash 没改」，旧实现每次重载都判校验失败 → 删掉正在使用的 jar
+            // 再重下，DexClassLoader 与 Init.exeLibStub() 会在窗口期取不到 jar（libstub 没加载 → 哔哩哔哩
+            // Server.x native 直接失效）。这里改为：缓存复用 + 临时文件下载 + 原子替换，并记住声明 hash。
+            try {
+                ensureJar(file, url, hashType, hash, loaderKey);
+            } catch (Exception e) {
+                SpiderDebug.log("jar", "download failed key=%s err=%s", loaderKey, e.getMessage());
+                SpiderJarLog.INSTANCE.failure("jar 下载失败 key=" + loaderKey + " err=" + e.getMessage());
+                return;
             }
             String trustType = hash.isEmpty() ? "none" : hashType;
             if (trustDecider == null || !trustDecider.confirm(url, trustType, hash, file)) {
@@ -221,6 +215,98 @@ public class JarLoader {
             load(loaderKey, file);
         } else {
             SpiderDebug.log("jar", "skipped unrecognized jar key=%s url=%s", loaderKey, url);
+        }
+    }
+
+    /**
+     * 确保缓存 jar 可用：
+     * - 缓存存在且声明 hash 未变化（或本身无 hash）：直接复用，不再重下；
+     * - 声明 hash 变化：先下载到临时文件，校验通过才原子替换，避免删除正在被类加载器使用的 jar；
+     * - 新下载仍与声明不一致（生态常见）：保留已有缓存并按声明继续加载，仅记录一次声明避免反复重下。
+     */
+    private void ensureJar(File file, String url, String hashType, String hash, String loaderKey) throws IOException {
+        String declared = hash == null ? "" : hash.trim();
+        boolean cached = file.isFile() && file.length() > 0;
+        File parent = file.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File stamp = new File(parent, file.getName() + ".declared");
+        String storedDeclared = stamp.isFile() ? readText(stamp).trim() : "";
+        if (cached) {
+            if (declared.isEmpty() || declared.equalsIgnoreCase(storedDeclared)) return;
+            if (verify(file, hashType, declared)) {
+                writeStamp(stamp, declared);
+                return;
+            }
+        }
+        File tmp = new File(parent, file.getName() + ".tmp");
+        try {
+            download(url, tmp);
+            boolean verified = declared.isEmpty() || verify(tmp, hashType, declared);
+            if (!cached) {
+                replaceFile(tmp, file);
+                writeStamp(stamp, declared);
+                if (!declared.isEmpty() && !verified) {
+                    // 与 FongMi 对齐：hash 只作缓存命中判断，不作为加载门槛；jar 仍必须通过信任白名单。
+                    SpiderDebug.log("jar", "hash mismatch (continue) key=%s type=%s", loaderKey, hashType);
+                    SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，按配置声明继续加载 key=" + loaderKey + " type=" + hashType);
+                }
+            } else if (verified) {
+                replaceFile(tmp, file);
+                writeStamp(stamp, declared);
+            } else {
+                deleteQuietly(tmp);
+                writeStamp(stamp, declared);
+                SpiderDebug.log("jar", "hash mismatch (keep cached) key=%s type=%s", loaderKey, hashType);
+                SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，沿用缓存 key=" + loaderKey + " type=" + hashType);
+            }
+        } catch (IOException e) {
+            deleteQuietly(tmp);
+            if (!cached) throw e;
+            SpiderDebug.log("jar", "download failed, keep cached key=%s err=%s", loaderKey, e.getMessage());
+            writeStamp(stamp, declared);
+        }
+    }
+
+    private static void replaceFile(File from, File to) throws IOException {
+        if (from.renameTo(to)) return;
+        // 个别文件系统 rename 不能覆盖只读目标：拷贝后删除临时文件（不删旧文件直到写入成功）。
+        try (InputStream in = new java.io.FileInputStream(from);
+             FileOutputStream out = new FileOutputStream(to)) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+            out.flush();
+        }
+        deleteQuietly(from);
+    }
+
+    private static void writeStamp(File stamp, String value) {
+        try {
+            File parent = stamp.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (FileOutputStream out = new FileOutputStream(stamp)) {
+                out.write(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String readText(File file) {
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void deleteQuietly(File file) {
+        try {
+            if (file != null && file.exists()) file.delete();
+        } catch (Exception ignored) {
         }
     }
 
@@ -339,7 +425,9 @@ public class JarLoader {
             spider.net = new Net();
             spider.local = new Local(key);
             try {
-                spider.init(context, encodeUrlIfNeeded(ext));
+                // 哔哩哔哩等站点：宿主扫码登录的 cookie 注入 ext（文件不可写时兜底；订阅有 cookie 时不覆盖）。
+                String patchedExt = com.tvbox.app.domain.BilibiliAuth.INSTANCE.patchExt(api, encodeUrlIfNeeded(ext));
+                spider.init(context, patchedExt);
             } catch (Throwable initError) {
                 // 部分 spider 的 init(Context) 单参实现不接受 ext：回落单参。
                 spider.init(context);

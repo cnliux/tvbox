@@ -333,6 +333,12 @@ object SpiderRuntime {
         }
     }
 
+    /** 账号态（如哔哩哔哩扫码登录）变化后只重置 spider 实例，保留已加载 ClassLoader 与 jar 缓存。 */
+    fun resetSpiders() {
+        loader?.clearSpiders()
+        SpiderApi.clearPlaybackCache()
+    }
+
     /** 只清空已加载的 jar ClassLoader/spider 实例缓存（切订阅/重新导入 webtv 配置时用），保留信任锚点。 */
     fun invalidateLoaders() {
         loader?.clear()

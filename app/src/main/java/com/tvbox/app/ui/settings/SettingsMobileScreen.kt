@@ -157,6 +157,16 @@ fun SettingsMobileScreen(
 
     // 网盘登录全屏详情：非空时覆盖整个设置页（WebView 登录）。
     var netdiskLoginFor by remember { mutableStateOf<NetdiskKind?>(null) }
+    // 哔哩哔哩账号页（扫码登录）：全屏覆盖。
+    var showBilibiliLogin by remember { mutableStateOf(false) }
+
+    if (showBilibiliLogin) {
+        BilibiliLoginScreen(
+            onBack = { showBilibiliLogin = false },
+            onAuthChanged = { actions.onBilibiliAuthChanged() },
+        )
+        return
+    }
 
     netdiskLoginFor?.let { kind ->
         val account = NetdiskAuth.accountOf(state.appSettings.netdiskAccounts, kind)
@@ -223,6 +233,7 @@ fun SettingsMobileScreen(
                 onBack = { selectedCategory = null },
                 onResetCategory = { confirmResetCategory = it },
                 onOpenNetdisk = { netdiskLoginFor = it },
+                onOpenBilibiliLogin = { showBilibiliLogin = true },
                 onClearPlaybackStats = { confirmClearPlaybackStats = true },
                 onClearHistory = { confirmClearHistory = true },
             )
@@ -300,6 +311,7 @@ private fun MobileSettingsDetailPage(
     onBack: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
     onOpenNetdisk: (NetdiskKind) -> Unit,
+    onOpenBilibiliLogin: () -> Unit,
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -345,6 +357,7 @@ private fun MobileSettingsDetailPage(
             actions = actions,
             onResetCategory = onResetCategory,
             onOpenNetdisk = onOpenNetdisk,
+            onOpenBilibiliLogin = onOpenBilibiliLogin,
             onClearPlaybackStats = onClearPlaybackStats,
             onClearHistory = onClearHistory,
         )
@@ -446,6 +459,7 @@ private fun MobileSettingsDetailBody(
     onClearHistory: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
     onOpenNetdisk: (NetdiskKind) -> Unit,
+    onOpenBilibiliLogin: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -463,7 +477,7 @@ private fun MobileSettingsDetailBody(
                 }
                 MobileSettingCategory.Controls -> ControlsDetail(state, actions)
                 MobileSettingCategory.Search -> SearchDetail(state, actions)
-                MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenNetdisk)
+                MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenNetdisk, onOpenBilibiliLogin)
                 MobileSettingCategory.Live -> LiveDetail(state, actions)
                 MobileSettingCategory.Data -> DataDetail(state, actions) {
                     onClearHistory()
@@ -1021,6 +1035,7 @@ private fun SourcesDetail(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onOpenNetdisk: (NetdiskKind) -> Unit,
+    onOpenBilibiliLogin: () -> Unit = {},
 ) {
     ASection("网盘登录") {
         NetdiskKind.entries.forEachIndexed { index, kind ->
@@ -1037,6 +1052,20 @@ private fun SourcesDetail(
                 onClick = { onOpenNetdisk(kind) },
             )
         }
+    }
+    SettingsGroupGap()
+    ASection("账号登录") {
+        val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
+        AButtonRow(
+            title = "哔哩哔哩",
+            subtitle = if (biliLoggedIn) {
+                "已登录 · 演唱会/相声小品/戏曲/教育等站点可用会员解析"
+            } else {
+                "未登录 · 扫码登录后支持演唱会/教育等站点播放"
+            },
+            label = if (biliLoggedIn) "已登录" else "扫码登录",
+            onClick = onOpenBilibiliLogin,
+        )
     }
     SettingsGroupGap()
     ASection("订阅仓库") {

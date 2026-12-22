@@ -1,3 +1,21 @@
+## v1.0.127
+
+**你会感觉到**：
+
+- 哔哩哔哩系列站点（哔哩哔哩、演唱会、相声小品、戏曲、少儿、小学、初中、高中、哔哩影视）恢复播放：不再点开就返回空、黑屏或 `FileNotFoundException`。
+- 酷狗音乐能正常出声：返回 `parse=1` 的 MP3 直链不再被误送进网页嗅探。
+- 设置 → 数据源与网络 → 账号登录 → 哔哩哔哩，可扫码登录或手动粘贴 Cookie；登录后会员内容用账号身份解析，退出即清除。
+
+### 功能与修复
+
+- `BilibiliPlayback`（新增）：jar 的 `Bili.playerContent` 内置宿主授权校验（`BaseApi.isOk("bili")` 在非白名单宿主恒为 true）导致直接返回空串。宿主按同一协议补全（解析 `aid+BV→cid`、`Server.x(aid, cid, qn)`、`format=application/dash+xml`、播放请求头），按 spider 类名判断，对任意订阅里的 `csp_Bili*` 站点生效。
+- `BilibiliAuth`（新增）：扫码登录（生成 / 轮询 / 过期刷新）、手动输入 Cookie、退出登录；cookie 落盘到 jar 约定的 `/sdcard/TV/.bilibili_user`，并由 `JarLoader` 在 `csp_Bili*` 的 `ext.cookie` 为空时注入兜底；`SpiderRuntime.resetSpiders()` 在登录态变化后重置 spider 与解析缓存。
+- `BilibiliLoginScreen`（新增）+ 设置页账号登录入口（手机 / TV 双端）。
+- 依赖：新增 `androidx.media3:media3-exoplayer-dash`，支持哔哩哔哩返回的 DASH（`application/dash+xml`）。
+- `SpiderPlaybackResolver`：解析 `playerContent.format` 并归一化为容器 MIME；`parse=1` 但 url 本身是媒体直链（如酷狗 MP3、带 `format` 的 DASH）时不再送 WebView 嗅探；`PlaybackPlayUrl` / `PlaybackSniffer` / `PlayerScreen` 透传 mime 到 `MediaItem.setMimeType`，解析失败兜底不再把 `tvbox-play://` 伪协议喂给播放器。
+- `JarLoader`：jar 缓存改为临时文件下载 + 原子替换并记录声明 hash，避免「hash 与声明不一致」反复删除正在使用的 jar（导致 libstub / `Server.x` 失效）。
+- 新增单测：`format` 解析、MIME 归一化、媒体直链识别、DASH 缓存条目、`parse=1` 直链不嗅探。
+
 ## v1.0.126
 
 **你会感觉到**：

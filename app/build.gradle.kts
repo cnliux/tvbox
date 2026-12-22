@@ -47,8 +47,8 @@ val hasReleaseSigning = listOf(
 ).all { it.isNotBlank() }
 
 // 版本号统一定义：defaultConfig 与 Release APK 文件名共用。
-val TVBOX_VERSION_NAME = "1.0.126"
-val TVBOX_VERSION_CODE = 20126
+val TVBOX_VERSION_NAME = "1.0.127"
+val TVBOX_VERSION_CODE = 20127
 
 android {
     namespace = "com.tvbox.app"
@@ -391,6 +391,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
+    // DASH：哔哩哔哩 csp_Bili 的 playerContent 返回 application/dash+xml（本地 MPD），
+    // 缺少 exoplayer-dash 时 DefaultMediaSourceFactory 无法为 MPD 建 MediaSource。
+    implementation(libs.androidx.media3.exoplayer.dash)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.ui)
     // FFmpeg 软解码扩展（GPL-3.0）：SoftwareOnly 档在系统软解缺失时由 FFmpeg 兜底。

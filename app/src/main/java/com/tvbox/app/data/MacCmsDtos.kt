@@ -302,6 +302,7 @@ private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
                                 timeoutSec = wrapped.timeoutSec,
                                 needsPlayerContent = wrapped.needsPlayerContent,
                                 lineId = wrapped.lineId,
+                                mime = wrapped.mime,
                             ),
                         )
                     } else {

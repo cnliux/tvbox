@@ -36,6 +36,8 @@ private data class PlaybackPayload(
     val pr: Boolean = false,
     /** 该集所属源 lineId（跨源详情合并后仍需回到原 jar 站点解析）。 */
     val li: String = "",
+    /** playerContent 的 format（如 `application/dash+xml`）：显式容器类型，避免无扩展名直链被误探测。 */
+    val m: String = "",
 )
 
 /** 解码结果：直链或嗅探页地址 + 需要随请求下发的 header。 */
@@ -56,6 +58,8 @@ data class WrappedPlayback(
     val needsPlayerContent: Boolean = false,
     /** 该集所属源 lineId，按需解析时用于回找 jar 站点。 */
     val lineId: String = "",
+    /** playerContent 声明的容器 MIME（`format` 字段，如 `application/dash+xml`）。 */
+    val mime: String = "",
 )
 
 object PlaybackPlayUrl {
@@ -79,13 +83,14 @@ object PlaybackPlayUrl {
         timeoutSec: Int = 0,
         needsPlayerContent: Boolean = false,
         lineId: String = "",
+        mime: String = "",
     ): String {
-        // flag/parseDirective/clickScript/timeoutSec 只在嗅探包装里有意义；直链无 header 时不产生任何包装。
-        if (!needsSniff && !needsPlayerContent && headers.isEmpty()) return url
+        // flag/parseDirective/clickScript/timeoutSec 只在嗅探包装里有意义；直链无 header/mime 时不产生任何包装。
+        if (!needsSniff && !needsPlayerContent && headers.isEmpty() && mime.isBlank()) return url
         if (url.contains('#')) return url
         val payload = PlaybackPayload(
             u = url, h = headers, sniff = needsSniff, f = flag, p = parseDirective,
-            ck = clickScript, to = timeoutSec, pr = needsPlayerContent, li = lineId,
+            ck = clickScript, to = timeoutSec, pr = needsPlayerContent, li = lineId, m = mime,
         )
         val encoded = SpiderSourceCodec.base64Encode(json.encodeToString(payload).toByteArray(Charsets.UTF_8))
         return SCHEME + encoded + "/" + url
@@ -111,6 +116,7 @@ object PlaybackPlayUrl {
                 timeoutSec = payload.to,
                 needsPlayerContent = payload.pr,
                 lineId = payload.li,
+                mime = payload.m,
             )
         }.getOrNull()
     }

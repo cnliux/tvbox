@@ -35,7 +35,7 @@ internal class SpiderApi(
      */
     private val rawTypeIds = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
-    private companion object {
+    internal companion object {
         /**
          * 跨实例的 type_id 原文索引（键 `siteKey#Int`）：SpiderApi 会随请求重建，
          * 只靠实例内缓存时 categoryContent 只能拿到哈希数字（如 103501），
@@ -49,6 +49,11 @@ internal class SpiderApi(
          */
         val playbackCache = java.util.concurrent.ConcurrentHashMap<String, String>()
         private const val MAX_PLAYBACK_CACHE_ENTRIES = 2048
+
+        /** 账号态/配置变化后清空按需解析缓存（旧 cookie 解析出的地址/失败结果不再复用）。 */
+        fun clearPlaybackCache() {
+            playbackCache.clear()
+        }
     }
 
     /** py 不支持的提示只报一次，避免每次 getVod 都刷日志。 */
@@ -237,10 +242,21 @@ internal class SpiderApi(
         val key = "${source.siteKey}|$flag|$id"
         playbackCache[key]?.let { return@withContext it }
         val spider = spider() ?: return@withContext null
-        val raw = runCatching { spider.playerContent(flag, id, emptyList()) }
+        var raw = runCatching { spider.playerContent(flag, id, emptyList()) }
             .onFailure { TLog.w("SpiderApi") { "playerContent $flag/$id 抛异常: ${it.message}" } }
             .getOrNull()?.trim().orEmpty()
-        if (raw.isEmpty()) return@withContext null
+        if (raw.isEmpty()) {
+            // 生态兼容：闭源 jar 的 Bili.playerContent 内置宿主授权校验，在非白名单宿主恒返回空。
+            // 宿主按同一协议补全（cookie 文件 + Server.x + DASH 格式），对任意订阅的 csp_Bili 生效。
+            val compat = BilibiliPlayback.resolve(spider, flag, id)
+            if (!compat.isNullOrBlank()) {
+                TLog.w("SpiderApi") { "playerContent $flag/$id 宿主兼容补全 （Bili 协议）" }
+                raw = compat
+            } else {
+                TLog.w("SpiderApi") { "playerContent $flag/$id 返回空（无可用播放地址）" }
+                return@withContext null
+            }
+        }
         val content = parsePlayerContentJson(raw) ?: run {
             TLog.w("SpiderApi") { "playerContent $flag/$id 解析失败: ${raw.take(300)}" }
             return@withContext null

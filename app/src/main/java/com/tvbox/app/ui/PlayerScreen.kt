@@ -458,6 +458,7 @@ fun PlayerScreen(
                 PlaybackTarget(
                     url = com.tvbox.app.spider.SpiderProxyServer.normalizePlaybackUrl(wrapped.url),
                     headers = wrapped.headers,
+                    mime = wrapped.mime,
                 ).withFallbackPlaybackUserAgent()
             }
         if (effective != null) {
@@ -476,7 +477,10 @@ fun PlayerScreen(
                 )
             }
         } else {
-            builder.setUri(rawUrl)
+            // 解析失败兜底：绝不把 tvbox-play:// 伪协议喂给 ExoPlayer（unknown protocol 崩溃/黑屏），
+            // 解包出内部地址（jar 占位 id 或嗅探页），由播放器以普通地址报错交 UI 展示「解析失败」。
+            val fallback = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)?.url?.ifBlank { rawUrl } ?: rawUrl
+            builder.setUri(fallback)
         }
         return builder.build()
     }

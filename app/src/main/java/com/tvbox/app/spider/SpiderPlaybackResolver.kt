@@ -45,7 +45,39 @@ internal data class SpiderPlayerContent(
     val headers: Map<String, String> = emptyMap(),
     /** parse 代理前缀（playerContent 的 `playUrl` 字段）：`json:` 开头走 JSON 解析接口，否则作为嗅探页前缀。 */
     val playUrl: String = "",
+    /** playerContent 的 `format` 字段（原始值，如 `application/dash+xml`）。 */
+    val format: String = "",
 )
+
+/** 常见直链媒体扩展名：用于识别「parse=1 但 url 本身就是媒体直链」的生态返回（如酷狗 MP3）。 */
+private val MEDIA_FILE_REGEX = Regex(
+    "\\.(?:m3u8|mp4|mp3|m4a|aac|flac|wav|ogg|mkv|flv|mov|webm|m4v|ts|mpd|rmvb|avi|iso)(?:$|[?#&])",
+    RegexOption.IGNORE_CASE,
+)
+
+/** url 是否带明确的媒体扩展名（忽略查询串/片段）。 */
+internal fun looksLikeDirectMediaUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) return false
+    return MEDIA_FILE_REGEX.containsMatchIn(trimmed.substringBefore('#'))
+}
+
+/**
+ * 归一化 playerContent 的 `format` 为 media3 可识别的容器 MIME：
+ * - DASH MPD → `application/dash+xml`（对应哔哩哔哩 csp_Bili 的 `f.c()`）；
+ * - HLS → `application/x-mpegURL`；其余 `video/` 开头的类型原样保留；
+ * - `application/octet-stream` 等泛型值不携带（交给扩展名/探测判断）。
+ */
+internal fun normalizePlaybackFormat(raw: String): String {
+    val text = raw.trim().lowercase()
+    if (text.isEmpty()) return ""
+    return when {
+        text.contains("dash+xml") -> "application/dash+xml"
+        text.contains("mpegurl") || text == "application/vnd.apple.mpegurl" -> "application/x-mpegURL"
+        text.startsWith("video/") -> text
+        else -> ""
+    }
+}
 
 private val HEADER_ALLOWED_KEYS = setOf("user-agent", "ua", "referer", "cookie")
 
@@ -112,6 +144,7 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     val root = runCatching { Json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
     val headers = parseHeaderField(root["header"])
     val playUrl = (root["playUrl"] as? JsonPrimitive)?.content?.trim().orEmpty()
+    val format = (root["format"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val url = when (val urlEl = root["url"]) {
         is JsonPrimitive -> firstPlayableUrl(urlEl.content.trim())
         is JsonArray -> urlEl
@@ -128,7 +161,7 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     }
     if (url.isBlank()) return null
     if (!needsParse && playUrl.isBlank() && !isDirectPlayableUrl(url)) return null
-    return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl)
+    return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl, format = format)
 }
 
 /**
@@ -143,9 +176,7 @@ internal suspend fun cacheEntryFor(
     clickScript: String = "",
     timeoutSec: Int = 0,
 ): String? {
-    if (!content.needsParse && content.playUrl.isBlank()) {
-        return PlaybackPlayUrl.encode(content.url, content.headers, needsSniff = false)
-    }
+    val format = normalizePlaybackFormat(content.format)
     if (content.playUrl.startsWith("json:", ignoreCase = true)) {
         val apiUrl = content.playUrl.substring(5).trim() + content.url
         val resolved = runCatching { fetchJsonParseUrl(apiUrl, content.headers) }
@@ -155,7 +186,20 @@ internal suspend fun cacheEntryFor(
         val merged = resolved?.headers ?: content.headers
         return resolved?.url
             ?.takeIf { it.isNotBlank() && isDirectPlayableUrl(it) }
-            ?.let { PlaybackPlayUrl.encode(it, merged, needsSniff = false) }
+            ?.let { PlaybackPlayUrl.encode(it, merged, needsSniff = false, mime = format) }
+    }
+    // parse=1 并不总是「网页需要嗅探」：酷狗 MP3 / 部分站点会返回 `{"url":"https://.../x.mp3","parse":1}`，
+    // 或像哔哩哔哩带 `format: application/dash+xml`。URL 本身是媒体直链（有扩展名或显式 format）时
+    // 直接交给播放器，否则 WebView 嗅探必然拿不到直链（原实现会把 mp3 也送进嗅探，失败后占位符泄漏）。
+    val mediaDirect = looksLikeDirectMediaUrl(content.url) || format.isNotBlank()
+    val needsWebSniff = content.playUrl.isNotBlank() || (content.needsParse && !mediaDirect)
+    if (!needsWebSniff) {
+        return PlaybackPlayUrl.encode(
+            url = content.url,
+            headers = content.headers,
+            needsSniff = false,
+            mime = format,
+        )
     }
     // 全局 parses 接口在播放前解析（json: 已在上面同步解析掉）；这里保留 playUrl 前缀作为嗅探页，
     // 并把 flag / parse 指令随包装带到播放器，由 resolveViaParses 按 ext.flag 选路。
@@ -168,6 +212,7 @@ internal suspend fun cacheEntryFor(
         parseDirective = content.playUrl,
         clickScript = clickScript,
         timeoutSec = timeoutSec,
+        mime = format,
     )
 }
 

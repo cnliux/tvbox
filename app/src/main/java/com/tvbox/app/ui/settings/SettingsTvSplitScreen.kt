@@ -130,6 +130,15 @@ fun SettingsTvSplitScreen(
     var selectedCategory by remember { mutableStateOf<TvSettingCategory>(TvSettingCategory.General) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var confirmClearPlaybackStats by remember { mutableStateOf(false) }
+    var showBilibiliLogin by remember { mutableStateOf(false) }
+
+    if (showBilibiliLogin) {
+        BilibiliLoginScreen(
+            onBack = { showBilibiliLogin = false },
+            onAuthChanged = { actions.onBilibiliAuthChanged() },
+        )
+        return
+    }
 
     // fongmi 式单级布局：左侧纵向分类栏 + 右侧内容列。无二级详情页，
     // 遥控器返回键直接交回根 BackHandler 返回首页。
@@ -162,6 +171,7 @@ fun SettingsTvSplitScreen(
                 actions = actions,
                 onClearHistory = { confirmClearHistory = true },
                 onClearPlaybackStats = { confirmClearPlaybackStats = true },
+                onOpenBilibiliLogin = { showBilibiliLogin = true },
             )
         }
     }
@@ -242,6 +252,7 @@ private fun TvSettingsDetailBody(
     actions: TvBoxViewModel,
     onClearHistory: () -> Unit,
     onClearPlaybackStats: () -> Unit,
+    onOpenBilibiliLogin: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -274,7 +285,7 @@ private fun TvSettingsDetailBody(
                     TvSettingCategory.Playback -> TvPlaybackDetail(state, actions)
                     TvSettingCategory.Controls -> TvControlsDetail(state, actions)
                     TvSettingCategory.Search -> TvSearchDetail()
-                    TvSettingCategory.Sources -> TvSourcesDetail(state, actions)
+                    TvSettingCategory.Sources -> TvSourcesDetail(state, actions, onOpenBilibiliLogin)
                     TvSettingCategory.Live -> TvLiveDetail(state, actions)
                     TvSettingCategory.Data -> TvDataDetail(state, actions, onClearHistory, onClearPlaybackStats)
                     TvSettingCategory.About -> TvAboutDetail(state, actions)
@@ -815,7 +826,25 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 }
 
 @Composable
-private fun TvSourcesDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
+private fun TvSourcesDetail(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onOpenBilibiliLogin: () -> Unit = {},
+) {
+    TvASection("账号登录") {
+        val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
+        TvAButtonRow(
+            title = "哔哩哔哩",
+            subtitle = if (biliLoggedIn) {
+                "已登录 · 演唱会/相声小品/戏曲/教育等站点可用会员解析"
+            } else {
+                "未登录 · 扫码登录后支持演唱会/教育等站点播放"
+            },
+            text = if (biliLoggedIn) "已登录" else "扫码登录",
+            onClick = onOpenBilibiliLogin,
+        )
+    }
+    TvSettingsGroupGap()
     TvASection("订阅仓库") {
         val subs = state.appSettings.subscriptionSources
         if (subs.isEmpty()) {

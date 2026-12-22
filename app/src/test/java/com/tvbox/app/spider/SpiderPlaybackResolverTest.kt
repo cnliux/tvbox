@@ -242,4 +242,64 @@ class SpiderPlaybackResolverTest {
         assertTrue(decoded.needsSniff)
         assertEquals("https://parse.example/jx/https://jx.example/play?id=1", decoded.url)
     }
+
+    // ── 哔哩哔哩 DASH / parse=1 媒体直链（生态兼容）─────────────────────────
+
+    @Test
+    fun `format 字段解析 - dash 与 header 字符串`() {
+        val raw = """{"url":"http://127.0.0.1:8877/dash.mpd?do=bili&aid=1&cid=2&qn=80","format":"application/dash+xml","header":"{\"cookie\":\"SESSDATA=x\",\"User-Agent\":\"ua\",\"Referer\":\"https://www.bilibili.com\"}"}"""
+        val result = parsePlayerContentJson(raw)!!
+        assertEquals("http://127.0.0.1:8877/dash.mpd?do=bili&aid=1&cid=2&qn=80", result.url)
+        assertEquals("application/dash+xml", result.format)
+        assertFalse(result.needsParse)
+        assertEquals("SESSDATA=x", result.headers["cookie"])
+        assertEquals("ua", result.headers["User-Agent"])
+    }
+
+    @Test
+    fun `normalizePlaybackFormat 归一化常见容器 MIME`() {
+        assertEquals("application/dash+xml", normalizePlaybackFormat("application/dash+xml"))
+        assertEquals("application/x-mpegURL", normalizePlaybackFormat("application/vnd.apple.mpegurl"))
+        assertEquals("video/mp4", normalizePlaybackFormat("video/mp4"))
+        assertEquals("", normalizePlaybackFormat("application/octet-stream"))
+        assertEquals("", normalizePlaybackFormat(""))
+    }
+
+    @Test
+    fun `looksLikeDirectMediaUrl 识别常见媒体扩展名`() {
+        assertTrue(looksLikeDirectMediaUrl("https://cdn.example.com/a.mp3?x=1"))
+        assertTrue(looksLikeDirectMediaUrl("https://cdn.example.com/live.m3u8"))
+        assertTrue(looksLikeDirectMediaUrl("https://cdn.example.com/a.mp4"))
+        assertFalse(looksLikeDirectMediaUrl("https://jx.example/play?id=1"))
+        assertTrue(looksLikeDirectMediaUrl("http://127.0.0.1:8877/dash.mpd?do=bili"))
+    }
+
+    @Test
+    fun `缓存条目 - dash 格式直链带 mime 包装且无扩展名不嗅探`() = kotlinx.coroutines.runBlocking {
+        // 哔哩哔哩 Bili.playerContent 返回：format=application/dash+xml + header，url 为本地 MPD。
+        val entry = cacheEntryFor(
+            SpiderPlayerContent(
+                url = "http://127.0.0.1:8877/dash?do=bili&aid=1&cid=2&qn=80",
+                needsParse = false,
+                headers = mapOf("cookie" to "SESSDATA=x", "User-Agent" to "ua", "Referer" to "https://www.bilibili.com"),
+                format = "application/dash+xml",
+            ),
+        )!!
+        val decoded = PlaybackPlayUrl.decode(entry)!!
+        assertFalse(decoded.needsSniff)
+        assertEquals("http://127.0.0.1:8877/dash?do=bili&aid=1&cid=2&qn=80", decoded.url)
+        assertEquals("application/dash+xml", decoded.mime)
+        assertEquals("SESSDATA=x", decoded.headers["cookie"])
+    }
+
+    @Test
+    fun `缓存条目 - parse1 但 url 是媒体直链时不再送嗅探`() = kotlinx.coroutines.runBlocking {
+        // 酷狗等生态返回 {"url":"https://.../x.mp3","parse":1}：URL 本身可播，嗅探必然失败。
+        // 无 header/format 时 encode 不产生包装：直接返回原直链，播放器不会进入嗅探。
+        val entry = cacheEntryFor(
+            SpiderPlayerContent(url = "https://cdn.example.com/x.mp3", needsParse = true),
+        )!!
+        assertEquals("https://cdn.example.com/x.mp3", entry)
+        assertEquals(false, PlaybackPlayUrl.isWrapped(entry))
+    }
 }
