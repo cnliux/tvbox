@@ -39,6 +39,7 @@ import com.tvbox.app.domain.NetdiskAccount
 import com.tvbox.app.domain.NetdiskKind
 import com.tvbox.app.ui.theme.TvColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -72,8 +73,10 @@ fun NetdiskLoginScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     // 是否已捕获并持久化过；避免重复提交。
     var captured by remember { mutableStateOf(false) }
-    // 是否正在处理（WebView 捕获轮询已开始/正在进行）。
-    var pending by remember { mutableStateOf(false) }
+    // 打开登录页时的基线 cookie（登录前），用于「登录后 cookie 新增」的通用判定。
+    var baselineCookie by remember { mutableStateOf("") }
+    // 正在轮询捕获的任务；页面跳转后重启轮询，但同一时刻只保留一个。
+    var captureJob by remember { mutableStateOf<Job?>(null) }
 
     BackHandler {
         val webView = webViewRef
@@ -179,12 +182,14 @@ fun NetdiskLoginScreen(
                             }
 
                             override fun onPageFinished(view: WebView, url: String) {
-                                if (captured || pending) return
-                                pending = true
-                                scope.launch(Dispatchers.Main) {
-                                    pollForCredential(view, kind, captured = { c, r ->
+                                if (captured) return
+                                if (baselineCookie.isEmpty()) {
+                                    baselineCookie = CookieManager.getInstance().getCookie(kind.loginUrl).orEmpty()
+                                }
+                                if (captureJob?.isActive == true) return
+                                captureJob = scope.launch(Dispatchers.Main) {
+                                    pollForCredential(view, kind, baselineCookie) { c, r ->
                                         captured = true
-                                        pending = false
                                         val account = NetdiskAccount(
                                             name = r.takeIf { it.isNotBlank() } ?: kind.displayName,
                                             refreshToken = r,
@@ -193,7 +198,7 @@ fun NetdiskLoginScreen(
                                         )
                                         onSave(account)
                                         onSaved()
-                                    })
+                                    }
                                 }
                             }
 
@@ -220,40 +225,64 @@ fun NetdiskLoginScreen(
 }
 
 /**
- * 注入 JS 轮询读取网盘登录凭据，稳定后只取一次。
- *
- * - 阿里云盘：`localStorage.getItem('token')` 解析 JSON 的 `refresh_token`；cookie 兜底。
- * - 夸克网盘：`pan.quark.cn` 域 cookie 非空即登录成功。
+ * 注入 JS 轮询读取网盘登录凭据，稳定后只取一次。判定口径不按站点写死：
+ * - 阿里云盘：`localStorage.token` 解析出 `refresh_token`（其登录态不落 cookie）；
+ * - 其余网盘：打开登录页时先记基线 cookie，登录成功后域 cookie 必然新增鉴权名
+ *   （或命中该网盘的鉴权 cookie 关键字），据此判定，避免把加载页面就下发的匿名 cookie 误判成已登录。
  */
 private suspend fun pollForCredential(
     webView: WebView,
     kind: NetdiskKind,
+    baselineCookie: String,
     captured: (cookie: String, refreshToken: String) -> Unit,
 ) {
     val cookieUrl = kind.loginUrl
     val cookieManager = CookieManager.getInstance()
-    // 轮询 5 次、间隔 1s；一旦拿到凭据即回调并停止（避免覆盖后一次轮询结果）。
-    repeat(5) {
+    val baselineNames = cookieNames(baselineCookie)
+    val markers = AUTH_COOKIE_MARKERS[kind].orEmpty()
+    // 轮询 300 次、间隔 1s：扫码/输密码的登录流程远超几秒，短轮询会漏掉登录成功那一刻。
+    repeat(300) {
         val cookie = cookieManager.getCookie(cookieUrl).orEmpty()
 
-        val refreshToken = when (kind) {
-            NetdiskKind.Aliyun -> readAliyunRefreshToken(webView)
-            NetdiskKind.Quark -> ""
-        }
+        val refreshToken = if (kind == NetdiskKind.Aliyun) readAliyunRefreshToken(webView) else ""
 
         val hasRefresh = refreshToken.isNotBlank()
-        val hasCookie = cookie.isNotBlank()
-
-        if (hasRefresh || hasCookie) {
-            captured(
-                cookie,
-                refreshToken,
+        val cookieLoggedIn = cookie.length >= MIN_COOKIE_LENGTH && (
+            markers.any { marker -> cookie.contains(marker, ignoreCase = true) } ||
+                (cookieNames(cookie) - baselineNames).isNotEmpty()
             )
+
+        if (hasRefresh || cookieLoggedIn) {
+            captured(cookie, refreshToken)
             return
         }
-        if (it < 4) delay(1000)
+        delay(1000)
     }
 }
+
+/** 提取 cookie 名集合（用于「登录后新增了鉴权 cookie」的通用判定）。 */
+private fun cookieNames(cookie: String): Set<String> =
+    cookie.split(';')
+        .mapNotNull { part -> part.substringBefore('=').trim().takeIf { it.isNotEmpty() } }
+        .toSet()
+
+/** 登录态 cookie 长度下限：匿名 cookie 通常很短，登录后才会变长。 */
+private const val MIN_COOKIE_LENGTH = 40
+
+/**
+ * 各网盘登录成功后必然出现的鉴权 cookie 关键字（对齐 FongMi 网盘登录的判定思路）。
+ * 命中任一即视为登录成功；未列出的网盘仅用「cookie 新增」判定。
+ */
+private val AUTH_COOKIE_MARKERS: Map<NetdiskKind, List<String>> = mapOf(
+    NetdiskKind.Quark to listOf("__puus"),
+    NetdiskKind.Uc to listOf("__puus", "UC_TOKEN"),
+    NetdiskKind.Yun115 to listOf("SEID="),
+    NetdiskKind.Yun123 to listOf("authorToken"),
+    NetdiskKind.Yun189 to listOf("COOKIE_LOGIN_USER"),
+    NetdiskKind.Baidu to listOf("BDUSS"),
+    NetdiskKind.Xunlei to listOf("accessToken"),
+)
+
 
 /** 阿里云盘：读 `localStorage.getItem('token')` JSON 里的 refresh_token。 */
 private suspend fun readAliyunRefreshToken(webView: WebView): String {

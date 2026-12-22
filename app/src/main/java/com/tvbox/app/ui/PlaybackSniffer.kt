@@ -17,6 +17,60 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * P2P 播放链接（磁力 / 电骡 / 迅雷）识别与归一化。
+ *
+ * 生态里部分站点（BT 资源站、磁力索引站）的 vod_play_url 直接是 `magnet:?xt=urn:btih:…`、
+ * `thunder://<base64>`、`ed2k://|file|…`。ExoPlayer 没有 BT 引擎，直接喂必然报
+ * 「unrecognized scheme / 容器不支持」，用户会误判成「源失效」去换源。
+ * 这里统一识别并归一化成 magnet/ed2k 链接，由播放页给出「复制链接 / 外部播放器打开」出口。
+ */
+internal object P2pLink {
+    private val MAGNET = Regex("^magnet:\\?", RegexOption.IGNORE_CASE)
+    private val ED2K = Regex("^ed2k://", RegexOption.IGNORE_CASE)
+    private val THUNDER = Regex("^thunder://", RegexOption.IGNORE_CASE)
+
+    /** 归一化成可交给外部 BT 客户端的链接；非 P2P 链接返回 null。 */
+    fun of(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        // 先整串判定：ed2k 自身用 `|` 分隔字段（`ed2k://|file|a.mp4|…`），
+        // 先按 `|` 切分会把合法电骡链接切碎。
+        matchWhole(text)?.let { return it }
+        if (!text.contains('|')) return null
+        for (candidate in text.split('|')) {
+            matchWhole(candidate.trim())?.let { return it }
+        }
+        return null
+    }
+
+    private fun matchWhole(value: String): String? = when {
+        MAGNET.containsMatchIn(value) -> value
+        ED2K.containsMatchIn(value) -> value
+        THUNDER.containsMatchIn(value) -> decodeThunder(value)
+        else -> null
+    }
+
+    /**
+     * `thunder://` 是 `base64("AA" + 真实地址 + "ZZ")` 的迅雷私有包装，
+     * 解出 BT/电骡/HTTP 地址后交给外部客户端；解不出返回 null。
+     */
+    private fun decodeThunder(link: String): String? = runCatching {
+        val payload = link.substringAfter("thunder://").trim()
+            .replace('-', '+')
+            .replace('_', '/')
+        if (payload.isEmpty()) return@runCatching null
+        val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
+        val decoded = String(
+            android.util.Base64.decode(padded, android.util.Base64.DEFAULT),
+            Charsets.UTF_8,
+        ).removePrefix("AA").removeSuffix("ZZ").trim()
+        decoded.takeIf {
+            MAGNET.containsMatchIn(it) || ED2K.containsMatchIn(it) || it.startsWith("http", ignoreCase = true)
+        }
+    }.getOrNull()
+}
+
 /** 嗅探结果：视频直链 + WebView 实际请求时携带的头（Referer 等防盗链信息随请求下发）。 */
 internal data class SniffResult(val url: String, val headers: Map<String, String>)
 
@@ -106,6 +160,8 @@ internal suspend fun resolvePlaybackTarget(
     allowSniff: Boolean,
 ): PlaybackTarget? {
     if (rawUrl.isBlank()) return null
+    // 磁力/电骡/迅雷链接不是 HTTP 资源，探测与嗅探都无意义（由播放页转外部客户端）。
+    if (P2pLink.of(rawUrl) != null) return null
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded == null) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(firstUrlOf(rawUrl))
@@ -149,8 +205,12 @@ internal suspend fun resolvePlaybackTarget(
     } else {
         com.tvbox.app.ui.PlaybackSniffer.DEFAULT_SNIFF_TIMEOUT_MS
     }
+    // 聚合解析（type 3，jar 内 MixWeb/MixDemo）返回的是 `proxy://do=MixWeb&flag=..&url=..`
+    // 这种内部地址，WebView 无法加载 `proxy://` scheme，必须先转成本地代理真实地址再嗅探，
+    // 否则嗅探恒定超时、表现为「能出详情但解析不出真实播放地址」（对齐 FongMi 的 proxy 转发）。
+    val sniffPage = SpiderProxyServer.resolveIfProxy(resolved.sniffUrl)
     val sniffed = PlaybackSniffer.sniff(
-        context, resolved.sniffUrl, resolved.sniffHeaders,
+        context, sniffPage, resolved.sniffHeaders,
         timeoutMs = sniffTimeoutMs, clickScript = clickScript,
     ) ?: return null
     // WebView 实际请求头只挑 Referer/Cookie/UA：浏览器杂项头（Accept/Sec-* 等）不宜原样透传给数据源；

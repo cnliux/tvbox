@@ -13,6 +13,27 @@ class WebParseTest {
     private fun parseObj(raw: String): JsonObject = WebTvConfig.json.parseToJsonElement(raw).jsonObject
 
     @Test
+    fun `解析接口组 - type2 保留并可构造 extUrl`() {
+        val parsed = parseWebParses(
+            listOf(
+                parseObj("""{"name":"扩展","type":2,"url":"All","ext":{"flag":["qq"]}}"""),
+                parseObj("""{"name":"空","type":2,"url":""}"""),
+            ),
+        )
+        // type 2 与 type 3 一样是 jar 类名后缀（Json{url}），缺 url 的丢弃。
+        assertEquals(1, parsed.size)
+        assertEquals(2, parsed[0].type)
+        // ext 非空且 url 无 query 时 extUrl 原样返回（对齐 FongMi Parse.extUrl）。
+        assertEquals("All", parseExtUrl(parsed[0]))
+        val withQuery = WebParse(type = 1, url = "https://jx.example/?url=", ext = """{"flag":["qq"]}""")
+        val extUrl = parseExtUrl(withQuery)
+        assertTrue(extUrl.startsWith("https://jx.example/?cat_ext="))
+        assertTrue(extUrl.endsWith("&url="))
+        // 空 ext 不追加参数。
+        assertEquals("https://jx.example/?url=", parseExtUrl(withQuery.copy(ext = "{}")))
+    }
+
+    @Test
     fun `解析接口组 - type 为数字或字符串都接受`() {
         val items = listOf(
             parseObj("""{"name":"云","type":0,"url":"https:\/\/jx.example\/?url="}"""),
@@ -186,5 +207,36 @@ class WebParseTest {
         assertEquals(false, array.needsParse)
 
         listOf("not json", "{}", """{"url":""}""").forEach { assertNull(parseMixParseResult(it)) }
+    }
+
+    @Test
+    fun `聚合解析 - MixWeb 返回的 proxy 地址保留且顶层 ua 透传`() {
+        // MixWeb.parse 的真实返回形态（jar com.github.catvod.parser.MixWeb）：
+        // 内部代理地址 + parse=1 + 顶层 ua，宿主需转成本地代理后交给 WebView 嗅探。
+        val mix = parseMixParseResult(
+            """{"url":"proxy://do=MixWeb&flag=abc&url=aHR0cA==","parse":1,"ua":"Mozilla/5.0 Chrome/94"}""",
+        )!!
+        assertEquals("proxy://do=MixWeb&flag=abc&url=aHR0cA==", mix.url)
+        assertEquals(true, mix.needsParse)
+        assertEquals("Mozilla/5.0 Chrome/94", mix.headers["User-Agent"])
+
+        // 已显式声明 User-Agent 时不覆盖。
+        val explicit = parseMixParseResult(
+            """{"url":"proxy://do=MixWeb","parse":1,"ua":"UA-FROM-MIX","header":{"User-Agent":"UA-EXPLICIT"}}""",
+        )!!
+        assertEquals("UA-EXPLICIT", explicit.headers["User-Agent"])
+    }
+
+    @Test
+    fun `聚合解析 - proxy 内部地址转本地代理，其它地址原样`() {
+        val base = "http://127.0.0.1:9978/proxy"
+        assertEquals(
+            "http://127.0.0.1:9978/proxy?do=MixWeb&flag=abc&url=aHR0cA==",
+            toLocalProxyUrl("proxy://do=MixWeb&flag=abc&url=aHR0cA==", base),
+        )
+        // 非 proxy 地址不改写
+        assertEquals("https://cdn.example.com/a.m3u8", toLocalProxyUrl("https://cdn.example.com/a.m3u8", base))
+        // 本地代理不可用时保持原样，不产出半截地址
+        assertEquals("proxy://do=MixWeb", toLocalProxyUrl("proxy://do=MixWeb", ""))
     }
 }

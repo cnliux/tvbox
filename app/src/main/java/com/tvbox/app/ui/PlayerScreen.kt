@@ -385,6 +385,8 @@ fun PlayerScreen(
     val finishedBackFocus = remember { FocusRequester() }
     var bufferingPlaybackKey by remember { mutableStateOf<String?>(null) }
     var bufferingCheckNonce by remember { mutableIntStateOf(0) }
+    // 当前集是磁力/电骡/迅雷链接（ExoPlayer 无法播放）：非空时弹「复制/外部播放器」出口。
+    var p2pLink by remember(movie.apiLineId, movie.id) { mutableStateOf<String?>(null) }
 
     // ---- parse=1 嗅探（tvbox-play 包装集，参考 webtv ParseJob 的按需解析口径）----
     // 解析结果按线路缓存（index → 目标），切影片/线路重建；嗅探互斥，低内存盒子不开并发 WebView。
@@ -1021,6 +1023,15 @@ fun PlayerScreen(
         // 起播前解析当前集：嗅探占位集（parse=1）先出直链再建队列；其余集保持原始地址，
         // 播放到达时由嗅探兜底 effect 按需解析。普通直链零开销直通。
         val startRawUrl = source.episodes.getOrNull(startIndex)?.url.orEmpty()
+        // 磁力/电骡/迅雷链接：ExoPlayer 无 BT 引擎，不建源（否则必报 unrecognized scheme，
+        // 用户会误判为源失效），改为弹「复制链接 / 外部播放器打开」。
+        val startP2p = P2pLink.of(startRawUrl)
+        p2pLink = startP2p
+        if (startP2p != null) {
+            player.stop()
+            player.clearMediaItems()
+            return@LaunchedEffect
+        }
         val startTarget = resolveVodTarget(startIndex, startRawUrl)
         if (startTarget == null && startRawUrl.isNotBlank()) {
             val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(startRawUrl)
@@ -1054,6 +1065,10 @@ fun PlayerScreen(
     LaunchedEffect(player, source, state.playerEpisodeIndex, vodSniffRequestNonce) {
         val index = state.playerEpisodeIndex
         val raw = source.episodes.getOrNull(index)?.url ?: return@LaunchedEffect
+        // 自动续播/手动切集落到磁力/电骡集：同样给出外部客户端出口，不做无意义的嗅探。
+        val p2p = P2pLink.of(raw)
+        p2pLink = p2p
+        if (p2p != null) return@LaunchedEffect
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw) ?: return@LaunchedEffect
         if (!isCurrentPlayback()) return@LaunchedEffect
         // 切到尚未解析的 jar 占位集：按需 playerContent 后替换当前 MediaItem。
@@ -1945,6 +1960,44 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 164.dp),
+            )
+        }
+        p2pLink?.let { link ->
+            AlertDialog(
+                onDismissRequest = { p2pLink = null },
+                title = { Text("磁力/电骡链接") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("本集是 P2P 链接，应用内置播放器不支持 BT 下载。")
+                        Text(link, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(
+                            android.content.ClipData.newPlainText("P2P", link),
+                        )
+                        playbackNotice = "已复制链接"
+                        playbackNoticeNonce++
+                        p2pLink = null
+                    }) { Text("复制链接") }
+                },
+                dismissButton = {
+                    Button(onClick = {
+                        val intent = android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(link),
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        val opened = runCatching { context.startActivity(intent) }.isSuccess
+                        if (!opened) {
+                            playbackNotice = "未找到可打开该链接的应用，请复制后到 BT 客户端使用"
+                            playbackNoticeNonce++
+                        }
+                        p2pLink = null
+                    }) { Text("外部播放器") }
+                },
             )
         }
         if (canCast && castDialogVisible) {

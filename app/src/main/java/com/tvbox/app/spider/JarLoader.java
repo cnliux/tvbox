@@ -135,6 +135,35 @@ public class JarLoader {
         }
     }
 
+    /**
+     * 远程 jar 自带的 native 保护壳（guard）在当前系统不可用时（例如 Android 7.1 不支持它解密后的
+     * 内存 dex 加载），`Init.loader()` 会返回 null；此时实例化受保护类会在 native 里对空对象
+     * 调用 JNI（obj == null → SIGABRT 直接杀进程）。提前识别并跳过该站点，避免整机闪退。
+     */
+    private static boolean isGuardBroken(DexClassLoader loader, Class<?> clz) {
+        if (!isGuardClass(clz)) return false;
+        try {
+            Class<?> init = loader.loadClass("com.github.catvod.spider.Init");
+            Method loaderMethod;
+            try {
+                loaderMethod = init.getMethod("loader");
+            } catch (NoSuchMethodException ignored) {
+                return false;
+            }
+            return loaderMethod.invoke(null) == null;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static boolean isGuardClass(Class<?> clz) {
+        for (Class<?> c = clz; c != null && c != Object.class; c = c.getSuperclass()) {
+            if ("com.github.catvod.spider.BaseSpiderGuard".equals(c.getName())) return true;
+        }
+        String name = clz.getName();
+        return name.startsWith("com.github.catvod.spider.") && name.endsWith("Guard");
+    }
+
     private void invokeProxy(String key, DexClassLoader loader) {
         try {
             Class<?> clz = loader.loadClass("com.github.catvod.spider.Proxy");
@@ -420,6 +449,10 @@ public class JarLoader {
             if (loader == null) return new SpiderNull();
             String className = spiderClassName(api);
             Class<?> clz = loader.loadClass("com.github.catvod.spider." + className);
+            if (isGuardBroken(loader, clz)) {
+                SpiderJarLog.INSTANCE.failure("jar 保护壳在当前系统不可用，跳过站点 " + className);
+                return new SpiderNull();
+            }
             Spider spider = (Spider) clz.newInstance();
             spider.siteKey = key;
             spider.net = new Net();

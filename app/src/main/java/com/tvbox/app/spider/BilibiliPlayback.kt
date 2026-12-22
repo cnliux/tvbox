@@ -60,8 +60,82 @@ internal object BilibiliPlayback {
             second
         }
         val qn = if (flag.contains("普画")) "80" else "127"
-        val url = serverX(spider, aid, cid, qn) ?: return null
-        return buildResult(url, cid, headers)
+        // 1) 首选 jar native 的 DASH 本地代理（画质最高、带音轨）。
+        val local = serverX(spider, aid, cid, qn)
+        if (local != null && localServerReachable(local)) {
+            return buildResult(local, cid, headers, "application/dash+xml")
+        }
+        if (local != null) {
+            TLog.w(TAG) { "本地 DASH 代理不可达（jar Init 未起服务），回退官方 playurl" }
+        }
+        // 2) 回退官方 playurl：durl 是带音轨的完整 mp4，ExoPlayer 可直接播放。
+        //    兼容模式下 jar 的本地服务未起（Server.x 返回空或连接被拒）时，这里是唯一可用链路。
+        val direct = fetchPlayUrlDurl(aid, cid, qn, headers)
+        if (direct.isNullOrBlank()) {
+            TLog.w(TAG) { "官方 playurl 也未取到 durl（aid=$aid cid=$cid qn=$qn）" }
+            return null
+        }
+        return buildResult(direct, cid, headers, "video/mp4")
+    }
+
+    /** 本地代理是否可访问：只对 127.0.0.1/localhost 做一次轻量 GET，避免把连接被拒的地址交给播放器。 */
+    private fun localServerReachable(url: String): Boolean {
+        val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+        if (host != "127.0.0.1" && host != "localhost") return true
+        return runCatching {
+            val client = HttpClients.content.newBuilder()
+                .connectTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val request = Request.Builder().url(url).get().build()
+            client.newCall(request).execute().use { it.isSuccessful }
+        }.onFailure { TLog.w(TAG) { "本地代理探测失败: ${it.message}" } }.getOrDefault(false)
+    }
+
+    /**
+     * 官方 playurl 取 durl 直链（同 jar 的取流口径，但不需要本地服务）：
+     * 先按 fnval=1 取渐进式（登录态下可拿到较高清晰度），再用 html5 平台兜底（匿名可用）。
+     */
+    private fun fetchPlayUrlDurl(
+        aid: String,
+        cid: String,
+        qn: String,
+        headers: Map<String, String>,
+    ): String? {
+        val candidates = listOf(
+            "https://api.bilibili.com/x/player/playurl?avid=$aid&cid=$cid&qn=$qn&fnval=1&fnver=0&fourk=0",
+            "https://api.bilibili.com/x/player/playurl?avid=$aid&cid=$cid&qn=$qn&fnval=0&fnver=0&fourk=0&platform=html5&high_quality=1",
+        )
+        for (api in candidates) {
+            val url = requestDurl(api, headers)
+            if (!url.isNullOrBlank()) return url
+        }
+        return null
+    }
+
+    /** 请求 playurl 并返回 durl 首个地址（多 CDN 时取 backup_url 兜底）。 */
+    private fun requestDurl(api: String, headers: Map<String, String>): String? {
+        return runCatching {
+            val builder = Request.Builder().url(api).get()
+            headers.forEach { (key, value) -> builder.header(key, value) }
+            HttpClients.content.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string().orEmpty()
+                val root = json.parseToJsonElement(body).jsonObject
+                val code = (root["code"] as? JsonPrimitive)?.contentOrNull
+                if (code != null && code != "0") {
+                    TLog.w(TAG) { "playurl 返回 code=$code ${(root["message"] as? JsonPrimitive)?.contentOrNull.orEmpty()}" }
+                    return@use null
+                }
+                val data = root["data"] as? JsonObject ?: return@use null
+                val durl = data["durl"] as? kotlinx.serialization.json.JsonArray ?: return@use null
+                val first = durl.firstOrNull() as? JsonObject ?: return@use null
+                val main = (first["url"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (main.isNotEmpty()) return@use main
+                val backup = first["backup_url"] as? kotlinx.serialization.json.JsonArray
+                (backup?.firstOrNull() as? JsonPrimitive)?.contentOrNull?.trim()
+            }
+        }.onFailure { TLog.w(TAG) { "playurl 请求失败: ${it.message}" } }.getOrNull()
     }
 
     /** BV 号 / 缺少 cid 时通过 view 接口换取 cid（与 jar 内部一致，另补 bvid 兜底）。 */
@@ -96,14 +170,14 @@ internal object BilibiliPlayback {
         }.onFailure { TLog.w(TAG) { "Server.x 调用失败: ${it.message}" } }.getOrNull()
     }
 
-    private fun buildResult(url: String, cid: String, headers: Map<String, String>): String {
+    private fun buildResult(url: String, cid: String, headers: Map<String, String>, format: String): String {
         val headerJson = buildJsonObject {
             headers.forEach { (key, value) -> put(key, JsonPrimitive(value)) }
         }.toString()
         return buildJsonObject {
             put("url", JsonPrimitive(url))
             put("danmaku", JsonPrimitive(DANMAKU_PREFIX + cid))
-            put("format", JsonPrimitive("application/dash+xml"))
+            put("format", JsonPrimitive(format))
             put("header", JsonPrimitive(headerJson))
         }.toString()
     }

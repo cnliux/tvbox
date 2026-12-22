@@ -274,10 +274,27 @@ data class AppSettings(
     val netdiskAccounts: Map<String, String> = emptyMap(),
 )
 
-/** 支持的网盘类型（对标 FongMi 网盘登录，现阶段先做阿里云盘 + 夸克）。 */
-enum class NetdiskKind(val storageKey: String, val displayName: String, val loginUrl: String) {
-    Aliyun("aliyun", "阿里云盘", "https://www.aliyundrive.com/"),
-    Quark("quark", "夸克网盘", "https://pan.quark.cn/"),
+/**
+ * 支持的网盘类型（对标 FongMi 网盘登录）。
+ *
+ * [jarPrefKey] 是 spider jar 从宿主默认 SharedPreferences 读取的键名（反编译 jar 字符串确认），
+ * 登录成功后由 [NetdiskAuth.syncJarPrefs] 写入，网盘类 spider 才能拿到登录态；
+ * null 表示该网盘 jar 侧无约定键，仅由宿主按 host 注入 Cookie/Authorization（见 [NetdiskAuth.authHeadersFor]）。
+ */
+enum class NetdiskKind(
+    val storageKey: String,
+    val displayName: String,
+    val loginUrl: String,
+    val jarPrefKey: String? = null,
+) {
+    Aliyun("aliyun", "阿里云盘", "https://www.aliyundrive.com/", null),
+    Quark("quark", "夸克网盘", "https://pan.quark.cn/", "quarkCookie"),
+    Uc("uc", "UC网盘", "https://drive.uc.cn/", "ucCookie"),
+    Yun115("yun115", "115网盘", "https://115.com/", "yun115Cookie"),
+    Yun123("yun123", "123云盘", "https://www.123pan.com/", "yun123Account"),
+    Yun189("yun189", "天翼云盘", "https://cloud.189.cn/", null),
+    Baidu("baidu", "百度网盘", "https://pan.baidu.com/", "baiduCookie"),
+    Xunlei("xunlei", "迅雷云盘", "https://pan.xunlei.com/", "xunleiAccount"),
     ;
 
     companion object {

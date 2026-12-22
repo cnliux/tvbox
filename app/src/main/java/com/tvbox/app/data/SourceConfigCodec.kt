@@ -93,9 +93,12 @@ object SourceConfigCodec {
         val sites = root["sites"] as? JsonArray ?: return false
         val hasSpiderSite = sites.any { element ->
             (element as? JsonObject)?.let {
+                val api = (it.stringOrNull("api") ?: "").trim()
                 it.intOrNull("type") == 3L ||
-                    (it.stringOrNull("api") ?: "").trim().startsWith("csp_", ignoreCase = true) ||
-                    com.tvbox.app.spider.SpiderSource.isJsApi(it.stringOrNull("api") ?: "")
+                    api.startsWith("csp_", ignoreCase = true) ||
+                    com.tvbox.app.spider.SpiderSource.isJsApi(api) ||
+                    // 省略 csp_ 前缀的裸 jar 类名（全局 spider 可用时才算 spider 站点）。
+                    (hasSpider && BARE_CLASS_NAME.matches(api))
             } == true
         }
         return hasSpider && hasSpiderSite
@@ -115,7 +118,9 @@ object SourceConfigCodec {
         var skipped = 0
         var pyCount = 0
         config.sites.forEach { site ->
-            val api = site.api.trim()
+            // jar 先解析：api 归一（裸类名补 csp_ 前缀）需要知道是否有 jar 可用。
+            val jar = site.resolveJar(globalSpider)
+            val api = normalizeSpiderApi(site.api, jar)
             val name = site.name.ifBlank { site.key }
             // 站点分发按 api 形态决定（对齐 FongMi）：csp_ → jar spider；.js → JS spider；
             // .py → 保留建模但无运行时；http → MacCMS 直连。不再按 type 粗暴丢弃 type 0/4。
@@ -123,7 +128,6 @@ object SourceConfigCodec {
                 api.startsWith("csp_", ignoreCase = true) ||
                     com.tvbox.app.spider.SpiderSource.isJsApi(api) ||
                     com.tvbox.app.spider.SpiderSource.isPyApi(api) -> {
-                    val jar = site.resolveJar(globalSpider)
                     if (api.startsWith("csp_", ignoreCase = true) && jar.isBlank()) {
                         // csp_ 站点没有可用 jar（站点级与全局 spider 都为空）：无法实例化入口类。
                         skipped++
@@ -256,28 +260,30 @@ object SourceConfigCodec {
                 if (target.isNullOrBlank()) { skipped++; return@forEach }
                 val name = (item.stringOrNull("name") ?: item.stringOrNull("key") ?: "").trim()
                     .ifBlank { target.substringAfter("//").substringBefore('/') }
+                val jar = item.stringOrNull("jar").orEmpty().ifBlank { globalSpider }
+                // api 形态归一：裸类名（如 `Bili`/`XYQHiker`）在有 jar 时补 `csp_` 前缀。
+                val api = normalizeSpiderApi(target, jar)
                 // 站点分发按 api 形态决定（对齐 FongMi），不再按 type 粗暴丢弃：
                 // csp_ → jar spider（type 0/3）；.js → JS spider（type 3/4）；
                 // .py → 保留建模（无 Python 运行时，导入后明确提示）；http → MacCMS 直连（type 1）。
                 when {
-                    target.startsWith("csp_", ignoreCase = true) ||
-                        com.tvbox.app.spider.SpiderSource.isJsApi(target) ||
-                        com.tvbox.app.spider.SpiderSource.isPyApi(target) -> {
-                        val jar = item.stringOrNull("jar").orEmpty().ifBlank { globalSpider }
-                        if (target.startsWith("csp_", ignoreCase = true) && jar.isBlank()) {
+                    api.startsWith("csp_", ignoreCase = true) ||
+                        com.tvbox.app.spider.SpiderSource.isJsApi(api) ||
+                        com.tvbox.app.spider.SpiderSource.isPyApi(api) -> {
+                        if (api.startsWith("csp_", ignoreCase = true) && jar.isBlank()) {
                             // csp_ 站点没有站点级 jar、配置也没有全局 spider：无法实例化入口类。
                             skipped++
                             return@forEach
                         }
-                        if (com.tvbox.app.spider.SpiderSource.isPyApi(target)) pyCount++
+                        if (com.tvbox.app.spider.SpiderSource.isPyApi(api)) pyCount++
                         lines += spiderPseudoLine(
-                            api = target,
-                            siteKey = (item.stringOrNull("key") ?: target).trim(),
+                            api = api,
+                            siteKey = (item.stringOrNull("key") ?: api).trim(),
                             name = name,
                             ext = item.jsonFieldAsString("ext"),
                             jar = jar,
                             type = type?.toInt()
-                                ?: if (target.startsWith("csp_", ignoreCase = true)) 3 else 4,
+                                ?: if (api.startsWith("csp_", ignoreCase = true)) 3 else 4,
                             searchable = item.intOrNull("searchable")?.let { it != 0L } ?: true,
                             quickSearch = item.intOrNull("quickSearch")?.let { it != 0L } ?: false,
                             filterable = item.intOrNull("filterable")?.let { it != 0L } ?: true,
@@ -404,6 +410,24 @@ object SourceConfigCodec {
         )
     }
 
+
+    /** 裸类名 api：生态里部分配置直接写 jar 入口类名（省略 `csp_` 前缀）。 */
+    private val BARE_CLASS_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*$")
+
+    /**
+     * 归一化站点 api 形态：把「裸 jar 类名」补成 `csp_<类名>`。
+     *
+     * 宿主与 FongMi 一样按 api 形态分发站点（csp_ → jar spider、.js → JS、http → MacCMS）。
+     * 订阅里存在 `{"api": "Bili"}`、`{"api": "XYQHiker", "ext": "https://…/rule.json"}` 这类写法，
+     * 不补前缀会被当成无效地址整站丢弃。只有确实有 jar 可用时才补，避免把普通域名误判成类名。
+     */
+    private fun normalizeSpiderApi(rawApi: String, jar: String): String {
+        val api = rawApi.trim()
+        if (api.isEmpty()) return api
+        if (api.startsWith("csp_", ignoreCase = true)) return api
+        if (jar.isBlank()) return api
+        return if (BARE_CLASS_NAME.matches(api)) "csp_$api" else api
+    }
 
     /**
      * 归一化配置里的**视频接口**地址：去掉 query/fragment，并补成带尾斜杠的 MacCms 目录形式。

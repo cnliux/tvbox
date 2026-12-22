@@ -111,11 +111,8 @@ internal object SpiderProxyServer {
      * 其他地址原样返回，避免非代理链路产生额外开销。
      */
     fun resolveIfProxy(url: String): String {
-        val trimmed = url.trim()
-        if (!trimmed.startsWith("proxy://", ignoreCase = true)) return url
-        val port = ensureStarted()
-        if (port <= 0) return url
-        return "http://$HOST:$port/proxy?" + trimmed.substring(8)
+        if (!url.trim().startsWith("proxy://", ignoreCase = true)) return url
+        return toLocalProxyUrl(url, baseUrl())
     }
 
     /** 供 JsEnv.getProxyUrl 等调用：返回不带问号的本地代理地址前缀。 */
@@ -327,4 +324,18 @@ internal object SpiderProxyServer {
         503 -> "Service Unavailable"
         else -> "Status"
     }
+}
+
+/**
+ * `proxy://do=...` → `<localProxyBase>?do=...`；非 proxy 地址或本地代理不可用时原样返回。
+ *
+ * 抽成纯函数以便单测：聚合解析（jar `MixWeb`/`MixDemo`）会把播放页包装成 `proxy://`
+ * 内部地址交给宿主，WebView 无法加载该 scheme，嗅探前必须完成这次转换，
+ * 否则表现为「能出详情但解析不出真实播放地址」（对齐 FongMi 的 proxy 转发）。
+ */
+internal fun toLocalProxyUrl(url: String, localProxyBase: String): String {
+    val trimmed = url.trim()
+    if (!trimmed.startsWith("proxy://", ignoreCase = true)) return url
+    if (localProxyBase.isBlank()) return url
+    return localProxyBase.trimEnd('/') + "?" + trimmed.substring(8)
 }

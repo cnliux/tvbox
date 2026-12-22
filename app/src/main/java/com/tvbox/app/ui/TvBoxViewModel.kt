@@ -10,6 +10,7 @@ import com.tvbox.app.data.AppUpdateRepository
 import com.tvbox.app.data.DefaultMovieRepository
 import com.tvbox.app.data.SourceConfigCodec
 import com.tvbox.app.data.SourceConfigFetcher
+import com.tvbox.app.data.displayHostOf
 import com.tvbox.app.data.SubscriptionDecoder
 import com.tvbox.app.data.DefaultLiveRepository
 import com.tvbox.app.data.DefaultDoubanHotRepository
@@ -3673,6 +3674,86 @@ class TvBoxViewModel(
         viewModelScope.launch { runBackgroundSourceHealthCheck(force = true) }
     }
 
+    /**
+     * 逐站可用性巡检：对每个已启用源走一遍「首页 → 详情 → 取流」链路，
+     * 逐环节记录失败点（首页超时/首页空/详情失败/无播放地址/取流失败）。
+     *
+     * 只依赖仓库契约（[MovieRepository]），不含任何站点特例，因此对新导入的订阅自动生效。
+     * 结果写入 [SourceManagerUiState.auditSummary]，供设置页的源管理卡片展示。
+     */
+    fun runPlayabilityAudit() {
+        if (_state.value.source.auditRunning) return
+        viewModelScope.launch {
+            val lines = _state.value.apiLines
+            if (lines.isEmpty()) {
+                _state.update {
+                    it.copy(source = it.source.copy(auditSummary = "没有可巡检的视频源"))
+                }
+                return@launch
+            }
+            _state.update {
+                it.copy(source = it.source.copy(auditRunning = true, auditSummary = "巡检中 0/${lines.size}"))
+            }
+            val perSourceBudgetMs = (_state.value.appSettings.perSourceTimeoutMs.coerceAtLeast(3_000L)) * 4
+            val outcomes = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val done = java.util.concurrent.atomic.AtomicInteger(0)
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+                    lines.map { line ->
+                        async(kotlinx.coroutines.Dispatchers.IO) {
+                            semaphore.withPermit {
+                                val verdict = runCatching { auditOneLine(line, perSourceBudgetMs) }
+                                    .getOrElse { "异常（${it.message ?: it::class.java.simpleName}）" }
+                                outcomes += line.name + "：" + verdict
+                                val finished = done.incrementAndGet()
+                                _state.update {
+                                    it.copy(source = it.source.copy(auditSummary = "巡检中 $finished/${lines.size}"))
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } finally {
+                val failures = outcomes.filterNot { it.substringAfter("：").startsWith("可用") }
+                val summary = if (failures.isEmpty()) {
+                    "巡检完成：${lines.size} 个源全部可用"
+                } else {
+                    "巡检完成：${lines.size - failures.size}/${lines.size} 可用；失败 ${failures.size} 个\n" +
+                        failures.joinToString("\n")
+                }
+                _state.update {
+                    it.copy(source = it.source.copy(auditRunning = false, auditSummary = summary))
+                }
+            }
+        }
+    }
+
+    /** 单源巡检：首页 → 详情 → 首集取流；返回「可用」或失败环节说明。 */
+    private suspend fun auditOneLine(
+        line: com.tvbox.app.domain.ApiLine,
+        budgetMs: Long,
+    ): String {
+        val isSpider = line.baseUrls.firstOrNull()?.startsWith("tvbox-spider://") == true
+        val page = kotlinx.coroutines.withTimeoutOrNull(budgetMs) {
+            repository.getMovies(apiLineId = line.id, page = 1)
+        } ?: return "首页超时"
+        val movie = page.movies.firstOrNull() ?: return "首页无内容"
+        val detail = kotlinx.coroutines.withTimeoutOrNull(budgetMs) {
+            repository.getDetail(apiLineId = line.id, id = movie.id)
+        } ?: return "详情失败（${movie.name}）"
+        val play = detail.playSources.firstOrNull { it.episodes.isNotEmpty() } ?: return "详情无播放地址"
+        val episode = play.episodes.first()
+        if (com.tvbox.app.spider.isDirectPlayableUrl(episode.url)) return "可用"
+        // 占位 id：走与播放时同一条链路调 playerContent，验证「解析器」这一环能否产出直链。
+        val flag = play.lineId.ifBlank { play.name }
+        val resolved = kotlinx.coroutines.withTimeoutOrNull(budgetMs) {
+            repository.resolvePlayback(line.id, flag, episode.url)
+        } ?: return "取流超时"
+        if (!resolved.isNullOrBlank()) return "可用"
+        return if (isSpider) "取流失败（解析器未返回地址）" else "可用（页面型地址，播放时走解析）"
+    }
+
     /** 源失败熔断开关：连续超时的源自动休眠，避免反复打到坏源拖慢首屏。 */
     fun updateSourceCircuitBreakerEnabled(enabled: Boolean) {
         val settings = _state.value.appSettings.copy(sourceCircuitBreakerEnabled = enabled)
@@ -6089,11 +6170,18 @@ class TvBoxViewModel(
                     val configFetcher = SourceConfigFetcher()
                     val isUrl = text.startsWith("http://", ignoreCase = true) ||
                         text.startsWith("https://", ignoreCase = true)
-                    val payload = if (isUrl) configFetcher.fetch(text) else text
-                    val decoded = SubscriptionDecoder.decode(url = if (isUrl) text else "", payload)
+                    val fetched = if (isUrl) configFetcher.fetchResolved(text) else null
+                    val payload = fetched?.body ?: text
+                    val effectiveUrl = fetched?.url ?: text
+                    val mirrorNote = if (isUrl && effectiveUrl.trim() != text) {
+                        "已从导航页解析出订阅地址 ${displayHostOf(effectiveUrl)}。"
+                    } else {
+                        ""
+                    }
+                    val decoded = SubscriptionDecoder.decode(url = if (isUrl) effectiveUrl else "", payload)
                     val result = SourceConfigCodec.parseImport(decoded)
                     val imported = result.imported
-                    if (imported == null) {
+                    val summary = if (imported == null) {
                         // m3u/TXT 直播订阅兜底预览：JSON 解析失败时内容若能解析出频道，给出直播订阅摘要。
                         val dryRun = dryRunLiveSource(decoded)
                         if (dryRun.ok) {
@@ -6141,6 +6229,7 @@ class TvBoxViewModel(
                             }
                         }
                     }
+                    if (mirrorNote.isEmpty()) summary else "$mirrorNote$summary"
                 }.getOrElse { "预览失败：${it.message ?: "无法读取订阅"}" }
             }
             _state.update {
@@ -6174,9 +6263,17 @@ class TvBoxViewModel(
                 val configFetcher = SourceConfigFetcher()
                 val isUrl = text.startsWith("http://", ignoreCase = true) ||
                     text.startsWith("https://", ignoreCase = true)
-                val payload = if (isUrl) configFetcher.fetch(text) else text
+                val fetched = if (isUrl) configFetcher.fetchResolved(text) else null
+                val payload = fetched?.body ?: text
+                // 地址若是导航页，fetchResolved 会从页面解析出真正的订阅地址，后续解码/登记都用实际生效地址。
+                val effectiveUrl = fetched?.url ?: text
+                val mirrorNote = if (isUrl && effectiveUrl.trim() != text) {
+                    "已从导航页解析出订阅地址 ${displayHostOf(effectiveUrl)}"
+                } else {
+                    ""
+                }
                 val decoded = try {
-                    SubscriptionDecoder.decode(url = if (isUrl) text else "", payload)
+                    SubscriptionDecoder.decode(url = if (isUrl) effectiveUrl else "", payload)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
@@ -6191,7 +6288,7 @@ class TvBoxViewModel(
                 val importedBase = result.imported
                 if (result.error != null || importedBase == null) {
                     // JSON 解析失败后兜底：内容若是可解析的 m3u/TXT 直播订阅，按直播订阅导入。
-                    val liveMessage = importLiveSubscriptionIfPresent(input = text, isUrl = isUrl, decoded = decoded)
+                    val liveMessage = importLiveSubscriptionIfPresent(input = effectiveUrl, isUrl = isUrl, decoded = decoded)
                     if (liveMessage != null) {
                         _state.update {
                             it.copy(
@@ -6267,7 +6364,13 @@ class TvBoxViewModel(
                 // 重复导入合并到同一条记录；视频源 id 取「历史记录 ∪ 本次新增」，保证后续
                 // 删除订阅能撤下此前同步导入的全部源。
                 val subscriptionEntryId = if (isUrl) {
-                    com.tvbox.app.domain.SubscriptionSourceStore.entryIdForUrl(text)
+                    val originalId = com.tvbox.app.domain.SubscriptionSourceStore.entryIdForUrl(text)
+                    val effectiveId = com.tvbox.app.domain.SubscriptionSourceStore.entryIdForUrl(effectiveUrl)
+                    // 原地址已登记过（或本次自动切到的镜像地址已登记过）时沿用旧记录，
+                    // 避免同一份订阅因域名切换多出一条重复记录。
+                    current.appSettings.subscriptionSources.firstOrNull {
+                        it.id == originalId || it.id == effectiveId || it.url.trim() == effectiveUrl.trim()
+                    }?.id ?: originalId
                 } else {
                     com.tvbox.app.domain.SubscriptionSourceStore.entryIdForContent(decoded)
                 }
@@ -6303,13 +6406,11 @@ class TvBoxViewModel(
                         buildSubscriptionEntry(
                             id = subscriptionEntryId,
                             name = if (isUrl) {
-                                runCatching { java.net.URI(text.trim()).host }
-                                    .getOrNull()?.takeIf { it.isNotBlank() }
-                                    ?: text.trim().substringAfter("//").substringBefore('/').ifBlank { "订阅" }
+                                displayHostOf(effectiveUrl).ifBlank { "订阅" }
                             } else {
                                 "粘贴配置"
                             },
-                            url = if (isUrl) text.trim() else "",
+                            url = if (isUrl) effectiveUrl.trim() else "",
                             lines = imported.lines,
                             liveUrls = imported.liveUrls,
                         ),
@@ -6394,6 +6495,7 @@ class TvBoxViewModel(
                     if (newSubscriptionCount > 0) {
                         append("，已登记 $newSubscriptionCount 条订阅记录（可在源管理中同步或删除）")
                     }
+                    if (mirrorNote.isNotEmpty()) append("，$mirrorNote")
                     if (imported.skipped > 0) append("，跳过 ${imported.skipped} 个无效条目")
                     if (imported.pyCount > 0) append("，py 脚本站点 ${imported.pyCount} 个（暂不支持运行，仅保留）")
                     if (warehouseSummary.isNotEmpty()) append("，$warehouseSummary")

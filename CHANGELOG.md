@@ -1,3 +1,24 @@
+## v1.0.129
+
+**你会感觉到**：
+
+- 订阅导入更稳：粘贴导航页/发布页地址也能导入，自动从页面里解析出真正的订阅地址；中文域名、伪图片/Base64 壳订阅与「`//` 注释行」都能正确识别。
+- 播放与登录补齐：哔哩哔哩扫码登录后恢复播放，设置里新增 UC / 115 / 123 / 天翼 / 百度 / 迅雷等网盘登录入口，磁力/电骡/迅雷链接可复制或用外部播放器打开。
+- 订阅适配不再写死：裸类名 `csp_` 站点自动补前缀，`parse` 类型 2/4、`cat_ext` 远程规则与多格式订阅自动识别；源管理新增「逐站可用性巡检」。
+
+### 功能与修复
+
+- 订阅拉取（`TextFileExporter.kt`）：地址返回 HTML 导航页时，从 `data-clipboard-text` 等属性与页面链接中提取候选订阅地址（过滤图片/脚本静态资源、去重、上限 8 个）并发拉取，取首个非 HTML 响应；不写死任何域名或后缀。拉取失败时错误信息补充域名与原因。
+- 订阅导入（`TvBoxViewModel.kt`）：预览/导入统一使用解析后的生效地址并提示「已从导航页解析出订阅地址 …」，复用已有订阅记录避免重复。
+- 订阅分发（`SourceConfigCodec.kt`）：裸类名 `api` 在有全局 `spider` 时自动补 `csp_` 前缀；`isWebTvConfig` 识别裸类名配置；`type` 为 JS/`.py`/MacCMS 时按形态建模而不是丢弃。
+- 解析接口（`WebParse.kt` / `SpiderRuntime.kt`）：`parse` 类型 2（`Json{key}`）纳入有效解析组并支持 `cat_ext` 远程规则；type 4 `superParse` 增加运行时降级；`Mix`/`MixWeb` 返回的 `proxy://` 地址转本地代理、`ua` 透传。
+- 哔哩哔哩播放（`BilibiliPlayback.kt`）：jar 内置授权校验导致返回空时，宿主按同一协议补全 DASH；本地代理不可达时回退官方 `playurl` durl 直链（`fnval=1` / `html5`）。
+- 网盘登录（`AppSettings.kt` / `NetdiskAuth.kt` / `NetdiskLoginScreen.kt`）：网盘类型扩展为阿里云盘、夸克、UC、115、123、天翼、百度、迅雷，登录页轮询等待关键 Cookie 并在成功后同步到 jar 偏好键。
+- 磁力链接（`PlaybackSniffer.kt` / `PlayerScreen.kt`）：识别 `magnet:` / `ed2k:` / `thunder:` 并弹窗提供复制链接、外部播放器打开，避免误送解析器报错。
+- 源巡检（`TvBoxViewModel.kt` / `SourceManagerUiState.kt` / 双端设置页）：新增「逐站可用性巡检」入口，并发检测首页→详情→首集取流并汇总结果。
+- `JarLoader.java`：远程 jar 的 native 保护壳在当前系统不可用（`Init.loader()` 为空）时跳过受保护站点，避免 Android 7.1 上 JNI 崩溃闪退。
+- 新增单测：`SourceConfigFetcherResolveTest`（导航页候选提取/HTML 区分）、`SourceConfigCodecSiteDispatchTest`（站点分发/裸类名）、`WebParseTest`（type2/extUrl/Mix/MixWeb）、`PlaybackPageDetectTest`（页面判定/P2P 识别）。
+
 ## v1.0.128
 
 **你会感觉到**：

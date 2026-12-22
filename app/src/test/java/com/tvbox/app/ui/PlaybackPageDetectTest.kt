@@ -1,6 +1,8 @@
 package com.tvbox.app.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,5 +31,21 @@ class PlaybackPageDetectTest {
         assertFalse(looksLikePlayPage("https://cdn.example/e1.mp4"))
         assertFalse(looksLikePlayPage("https://cdn.example/player/e1.mp4"))
         assertFalse(looksLikePlayPage("https://cdn.example/live/index"))
+    }
+
+    @Test
+    fun `磁力与电骡链接被识别为 P2P`() {
+        val magnet = "magnet:?xt=urn:btih:ABCDEF0123456789"
+        assertEquals(magnet, P2pLink.of(magnet))
+        assertEquals("ed2k://|file|a.mp4|123|HASH|/", P2pLink.of("ed2k://|file|a.mp4|123|HASH|/"))
+        // 一集多源里混排时，命中的 P2P 链接优先返回。
+        assertEquals(magnet, P2pLink.of("https://cdn.example/a.m3u8|$magnet"))
+    }
+
+    @Test
+    fun `普通直链不被误判为 P2P`() {
+        assertNull(P2pLink.of("https://cdn.example/e1.m3u8"))
+        assertNull(P2pLink.of(""))
+        assertNull(P2pLink.of("thunder://not-base64!!"))
     }
 }

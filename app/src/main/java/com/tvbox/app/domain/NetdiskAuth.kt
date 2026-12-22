@@ -31,21 +31,36 @@ object NetdiskAuth {
 
     // ---- 网盘 host 识别 ----
 
-    /** 阿里云盘域名后缀。aliyun 直链/resolution 的下载地址几乎都落在这几个域。 */
-    private val ALIYUN_HOST_SUFFIXES = listOf("aliyundrive.com", "alipan.com", "aliyundrive.net")
-
-    /** 夸克网盘域名后缀。夸克直链下载地址落在 pan.quark.cn / *.quark.cn 相关域。 */
-    private val QUARK_HOST_SUFFIXES = listOf("quark.cn", "quarkcloud.cn")
+    /**
+     * 各网盘的直链域名后缀（含子域）。命中即按对应网盘注入鉴权头。
+     * 只列「实际下发直链/下载」的域，避免把登录态带到无关接口。
+     */
+    private val HOST_SUFFIXES: Map<NetdiskKind, List<String>> = linkedMapOf(
+        // 阿里云盘：直链/resolution 的下载地址。
+        NetdiskKind.Aliyun to listOf("aliyundrive.com", "alipan.com", "aliyundrive.net"),
+        // 夸克网盘：直链下载地址。
+        NetdiskKind.Quark to listOf("quark.cn", "quarkcloud.cn"),
+        // UC 网盘：与夸克同源基础设施，直链落在 UC 域。
+        NetdiskKind.Uc to listOf("uc.cn", "ucweb.com"),
+        // 115：直链走 115 自己的 CDN 域。
+        NetdiskKind.Yun115 to listOf("115.com", "115cdn.com"),
+        // 123 云盘：下载域名按线路轮换（123pan / 123684 / 123865 / 123912）。
+        NetdiskKind.Yun123 to listOf("123pan.com", "123684.com", "123865.com", "123912.com"),
+        // 天翼云盘。
+        NetdiskKind.Yun189 to listOf("189.cn"),
+        // 百度网盘：下载直链在 baidupcs。
+        NetdiskKind.Baidu to listOf("baidu.com", "baidupcs.com"),
+        // 迅雷云盘。
+        NetdiskKind.Xunlei to listOf("xunlei.com"),
+    )
 
     /** 依 host 命中网盘类型；未命中返回 null（非网盘直链，不注入）。 */
     fun kindForHost(host: String): NetdiskKind? {
         val h = host.lowercase()
         if (h.isBlank()) return null
-        return when {
-            ALIYUN_HOST_SUFFIXES.any { h == it || h.endsWith(".$it") } -> NetdiskKind.Aliyun
-            QUARK_HOST_SUFFIXES.any { h == it || h.endsWith(".$it") } -> NetdiskKind.Quark
-            else -> null
-        }
+        return HOST_SUFFIXES.entries.firstOrNull { (_, suffixes) ->
+            suffixes.any { h == it || h.endsWith(".$it") }
+        }?.key
     }
 
     // ---- 凭据序列化 ----
@@ -68,7 +83,8 @@ object NetdiskAuth {
 
     private fun hasCredential(account: NetdiskAccount, kind: NetdiskKind): Boolean = when (kind) {
         NetdiskKind.Aliyun -> account.refreshToken.isNotBlank()
-        NetdiskKind.Quark -> account.cookie.isNotBlank()
+        // 其余网盘均以登录后的域 cookie 作为凭据。
+        else -> account.cookie.isNotBlank()
     }
 
     // ---- 鉴权头构建 ----
@@ -76,31 +92,39 @@ object NetdiskAuth {
     /**
      * 为某 host 的网盘直链构建鉴权请求头。
      * - 阿里云盘：`Authorization: Bearer <access_token>`（未缓存/过期时尝试换取一次）；
-     * - 夸克网盘：`Cookie: <cookie>`。
+     * - 其余网盘：`Cookie: <cookie>`（与 FongMi 网盘播放口径一致）。
      * 非网盘 host 或未登录返回空 map，调用方原样继续。
      */
     fun authHeadersFor(host: String, accounts: Map<String, String>): Map<String, String> {
         val kind = kindForHost(host) ?: return emptyMap()
         val account = accountOf(accounts, kind) ?: return emptyMap()
+        if (!hasCredential(account, kind)) return emptyMap()
         return when (kind) {
             NetdiskKind.Aliyun -> aliyunHeaders(account)
-            NetdiskKind.Quark -> quarkHeaders(account)
+            else -> mapOf("Cookie" to account.cookie)
         }
     }
 
     /**
-     * 把网盘登录态同步给 spider jar：夸父盘等网盘类 spider 从宿主的默认 SharedPreferences
-     * 读 `quarkCookie`（对齐 FongMi 的存储键）。不同步会出现「未扫码登录无法观看」。
+     * 把网盘登录态同步给 spider jar：网盘类 spider 从宿主的默认 SharedPreferences
+     * 读 `quarkCookie` / `ucCookie` / `yun115Cookie` / `yun123Account` / `baiduCookie` /
+     * `xunleiAccount`（键名对齐 FongMi 与 jar 字符串）。不同步会出现「已登录仍无法观看」。
      */
     fun syncJarPrefs(accounts: Map<String, String>) {
         val context = runCatching { com.github.catvod.Init.context() }.getOrNull() ?: return
-        val quark = accountOf(accounts, NetdiskKind.Quark)?.cookie.orEmpty()
-        runCatching {
+        val prefs = runCatching {
             android.preference.PreferenceManager.getDefaultSharedPreferences(context)
-                .edit()
-                .putString("quarkCookie", quark)
-                .apply()
+        }.getOrNull() ?: return
+        val editor = prefs.edit()
+        var changed = false
+        for (kind in NetdiskKind.entries) {
+            val key = kind.jarPrefKey ?: continue
+            val value = accountOf(accounts, kind)?.cookie.orEmpty()
+            if (prefs.getString(key, null) == value) continue
+            editor.putString(key, value)
+            changed = true
         }
+        if (changed) runCatching { editor.apply() }
     }
 
     private fun aliyunHeaders(account: NetdiskAccount): Map<String, String> {
@@ -119,9 +143,6 @@ object NetdiskAuth {
 
     private fun isExpired(expiresAtMs: Long): Boolean =
         expiresAtMs <= 0L || expiresAtMs <= System.currentTimeMillis()
-
-    private fun quarkHeaders(account: NetdiskAccount): Map<String, String> =
-        mapOf("Cookie" to account.cookie)
 
     // ---- 阿里云盘 refresh_token → access_token 换取 ----
 

@@ -1484,6 +1484,14 @@ private fun SourcesDetail(
             onCheckedChange = actions::updateSourceHealthCheckEnabled,
         )
         SettingsGroupDivider()
+        AButtonRow(
+            title = "逐站可用性巡检",
+            subtitle = state.source.auditSummary
+                ?: "逐个源走「首页 → 详情 → 取流」，定位到底哪一环不可播",
+            label = if (state.source.auditRunning) "巡检中…" else "开始巡检",
+            onClick = actions::runPlayabilityAudit,
+        )
+        SettingsGroupDivider()
         ASwitchRow(
             title = "打开 App 自动刷新订阅源",
             subtitle = if (state.appSettings.autoRefreshSourcesEnabled) {

@@ -1177,6 +1177,15 @@ private fun TvSourcesDetail(
             onCheckedChange = actions::updateSourceHealthCheckEnabled,
         )
         SettingsGroupDivider()
+        TvAButtonRow(
+            title = "逐站可用性巡检",
+            subtitle = state.source.auditSummary
+                ?: "逐个源走「首页 → 详情 → 取流」，定位到底哪一环不可播",
+            text = if (state.source.auditRunning) "巡检中" else "开始",
+            enabled = !state.source.auditRunning,
+            onClick = actions::runPlayabilityAudit,
+        )
+        SettingsGroupDivider()
         TvASwitchRow(
             title = "打开 App 自动刷新订阅源",
             subtitle = if (state.appSettings.autoRefreshSourcesEnabled) {

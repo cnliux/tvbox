@@ -216,6 +216,24 @@ object SpiderRuntime {
             .getOrNull()
     }
 
+    /**
+     * type 2 JSON 扩展解析（jar 内 `com.github.catvod.parser.Json{key}`）：
+     * 把全部 type 1 接口的 extUrl 清单（名称 → 带 cat_ext 的地址）交给 jar 实现，
+     * 由 jar 决定最终追踪哪一个 JSON 接口。对齐 FongMi ParseJob 的 type 2 分支。
+     */
+    fun jsonExt(
+        key: String,
+        jxs: LinkedHashMap<String, String>,
+        url: String,
+    ): String? {
+        val current = loader ?: return null
+        val className = "com.github.catvod.parser.Json$key"
+        if (!current.hasLoadedClass(className)) ensureDeclaredJarsLoaded()
+        return runCatching { current.jsonExt(key, jxs, url)?.toString() }
+            .onFailure { TLog.w(TAG) { "JSON 扩展解析 $key 失败：${it.message}" } }
+            .getOrNull()
+    }
+
     /** 本地代理端点调用 jar 的 Proxy.proxy(params)；jar 尚未加载时按声明配置按需加载后重试一次。 */
     fun invokeProxy(params: Map<String, String>): Array<Any?>? {
         val current = loader ?: return null

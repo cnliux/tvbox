@@ -5,8 +5,13 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import com.tvbox.app.data.network.HttpClients
 import com.tvbox.app.data.network.NetworkException
@@ -15,6 +20,9 @@ import com.tvbox.app.data.network.executeCancellable
 import com.tvbox.app.domain.parseLiveSourceEndpoint
 import com.tvbox.app.domain.withFallbackUserAgent
 import java.io.IOException
+import java.net.IDN
+import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Saves plain-text config exports to the public Downloads folder. */
 internal class TextFileExporter(context: Context) {
@@ -73,15 +81,120 @@ internal class TextFileExporter(context: Context) {
 private const val SOURCE_CONFIG_READ_TIMEOUT_MS = 60_000L
 private const val SOURCE_CONFIG_CALL_TIMEOUT_MS = 120_000L
 
+/** 导航页里的候选订阅地址并发解析的超时预算：不能让用户干等。 */
+private const val PAGE_RESOLVE_TIMEOUT_MS = 8_000L
+
+/** 单次解析最多尝试的候选订阅地址数。 */
+private const val MAX_PAGE_CANDIDATES = 8
+
+/** 剪贴板按钮上的订阅地址（站点「复制订阅地址」按钮，如 data-clipboard-text）。 */
+private val HTML_CLIPBOARD_URL_REGEX =
+    Regex("""(?:data-clipboard-text|data-clipboard|data-url)\s*=\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+
+/** 页面里的普通链接。 */
+private val HTML_HREF_URL_REGEX = Regex("""href\s*=\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+
+/** 页面正文/脚本里裸写的 http(s) 地址。 */
+private val HTML_PLAIN_URL_REGEX = Regex("""https?://[^\s"'<>\\]+""")
+
+/** 明显不是订阅内容的静态资源后缀。 */
+private val STATIC_ASSET_SUFFIXES = listOf(
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".css", ".js", ".mp4", ".m3u8", ".apk",
+)
+
+/** 订阅拉取结果：实际生效的地址（导航页解析后可能改写）与响应正文。 */
+internal data class FetchedSourceConfig(val url: String, val body: String)
+
+/** 响应是否像 HTML 页面（导航页/发布页/错误页），而不是订阅内容。 */
+internal fun looksLikeHtmlPage(body: String): Boolean {
+    val trimmed = body.trimStart { it == '\uFEFF' || it.isWhitespace() }
+    return trimmed.startsWith("<")
+}
+
+/** 响应是否像订阅内容：HTML 页面（导航页/停车页/错误页）不能当作解析成功。 */
+internal fun looksLikeSubscriptionPayload(body: String): Boolean {
+    val trimmed = body.trimStart { it == '\uFEFF' || it.isWhitespace() }
+    return trimmed.isNotEmpty() && !trimmed.startsWith("<")
+}
+
+/**
+ * 从导航页/发布页 HTML 中提取可能的订阅地址。
+ *
+ * 不写死任何域名或后缀：优先取页面「复制地址」按钮（data-clipboard-text）里的地址；
+ * 没有这类按钮时再退到页面链接里，仅保留看起来像订阅地址的链接（路径含 `/tv`、`tvbox`、
+ * `.json`/`.txt`/`.bmp` 或 `/raw/` 等），过滤图片/脚本等静态资源后去重。
+ */
+internal fun extractSubscriptionUrlsFromHtml(html: String, limit: Int = MAX_PAGE_CANDIDATES): List<String> {
+    val clipboard = HTML_CLIPBOARD_URL_REGEX.findAll(html).map { it.groupValues[1] }.toList()
+    val primary = clipboard.filterNot { isStaticAssetUrl(it) }
+    val candidates = if (primary.isNotEmpty()) {
+        primary
+    } else {
+        (HTML_HREF_URL_REGEX.findAll(html).map { it.groupValues[1] } +
+            HTML_PLAIN_URL_REGEX.findAll(html).map { it.groupValues[0] })
+            .filter { looksLikeSubscriptionUrl(it) }
+            .toList()
+    }
+    return candidates.asSequence()
+        .map { cleanHtmlUrl(it) }
+        .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+        .filterNot { isStaticAssetUrl(it) }
+        .distinct()
+        .take(limit)
+        .toList()
+}
+
+private fun cleanHtmlUrl(raw: String): String = raw
+    .replace("&amp;", "&")
+    .replace("&#38;", "&")
+    .replace("&#x26;", "&", ignoreCase = true)
+    .trim()
+    .trimEnd('.', ',', ';', '。', '，', '；', ')', ']', '}', '>', '"', '\'')
+
+private fun isStaticAssetUrl(url: String): Boolean {
+    val path = runCatching { url.trim().toHttpUrlOrNull()?.encodedPath }.getOrNull()?.lowercase() ?: return false
+    return STATIC_ASSET_SUFFIXES.any { path.endsWith(it) }
+}
+
+private fun looksLikeSubscriptionUrl(url: String): Boolean {
+    val parsed = runCatching { url.trim().toHttpUrlOrNull() }.getOrNull() ?: return false
+    val path = parsed.encodedPath.lowercase()
+    val host = parsed.host.lowercase()
+    return path == "/tv" ||
+        path == "/tv/" ||
+        path.contains("tvbox") ||
+        path.contains("/raw/") ||
+        host.contains("tvbox") ||
+        path.endsWith(".json") ||
+        path.endsWith(".txt") ||
+        path.endsWith(".bmp")
+}
+
+/** 展示用主机名：punycode 还原成中文，便于提示用户解析到的地址。 */
+internal fun displayHostOf(url: String): String {
+    val host = runCatching { url.trim().toHttpUrlOrNull()?.host }.getOrNull().orEmpty()
+    if (host.isEmpty()) return url
+    return runCatching { IDN.toUnicode(host) }.getOrDefault(host)
+}
+
 /** Fetches a remote configuration text over plain HTTP(S), used by the paste/URL import dialog. */
 internal class SourceConfigFetcher {
     private val client = HttpClients.default.newBuilder()
         // 订阅文本可能较大且允许慢速，沿用既有读超时并给整次调用更长上限。
-        .readTimeout(SOURCE_CONFIG_READ_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-        .callTimeout(SOURCE_CONFIG_CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        .readTimeout(SOURCE_CONFIG_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .callTimeout(SOURCE_CONFIG_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
 
-    suspend fun fetch(url: String): String = withContext(Dispatchers.IO) {
+    /** 拉取订阅文本；若地址是导航页则自动解析出真正的订阅地址。 */
+    suspend fun fetch(url: String): String = fetchResolved(url).body
+
+    /**
+     * 拉取订阅并返回实际生效地址。
+     *
+     * 地址返回的是导航页/发布页（HTML）时，从页面里解析候选订阅地址并并发尝试，
+     * 取第一个真正像订阅内容的响应（不写死任何域名或后缀）；都失败才报错。
+     */
+    suspend fun fetchResolved(url: String): FetchedSourceConfig = withContext(Dispatchers.IO) {
         val normalized = url.trim()
         if (!normalized.startsWith("http://", ignoreCase = true) &&
             !normalized.startsWith("https://", ignoreCase = true)
@@ -90,7 +203,7 @@ internal class SourceConfigFetcher {
         }
         // 订阅地址支持行内头部参数（`url|User-Agent=xxx`）：行内值优先，其次全局自定义 UA，
         // 最后回退与 TVBox Decoder 同口径的内置 UA。
-        val endpoint = com.tvbox.app.domain.parseLiveSourceEndpoint(normalized)
+        val endpoint = parseLiveSourceEndpoint(normalized)
         val headers = endpoint.headers.withFallbackUserAgent(
             com.tvbox.app.data.network.GlobalUserAgent.value,
         )
@@ -99,16 +212,72 @@ internal class SourceConfigFetcher {
             ?.value
             ?: "Mozilla/5.0 (Linux; Android 12) TVBox-Android/1.3"
         val otherHeaders = headers.filter { !it.key.equals("User-Agent", ignoreCase = true) }
+        val body = try {
+            fetchBody(endpoint.url, userAgent, otherHeaders, NetworkRetryPolicy.IdempotentGet)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            throw IOException(
+                "获取订阅失败：${error.message ?: "网络不可用"}（${displayHostOf(endpoint.url)}）",
+                error,
+            )
+        }
+        if (!looksLikeHtmlPage(body)) return@withContext FetchedSourceConfig(endpoint.url, body)
+        val resolved = resolveSubscriptionPage(endpoint.url, body, userAgent, otherHeaders)
+        resolved ?: throw IOException(
+            "该地址返回的是网页（导航页），未在页面中找到可用订阅地址（${displayHostOf(endpoint.url)}）",
+        )
+    }
+
+    /** 导航页里的候选订阅地址并发竞速：任一候选返回非 HTML 内容即采用，其余请求立即取消。 */
+    private suspend fun resolveSubscriptionPage(
+        pageUrl: String,
+        html: String,
+        userAgent: String,
+        otherHeaders: Map<String, String>,
+    ): FetchedSourceConfig? {
+        val candidates = extractSubscriptionUrlsFromHtml(html).filter { it != pageUrl }
+        if (candidates.isEmpty()) return null
+        return coroutineScope {
+            val results = Channel<FetchedSourceConfig>(Channel.UNLIMITED)
+            val jobs = candidates.map { candidate ->
+                launch {
+                    val body = try {
+                        withTimeoutOrNull(PAGE_RESOLVE_TIMEOUT_MS) {
+                            fetchBody(candidate, userAgent, otherHeaders, NetworkRetryPolicy.None)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        null
+                    } ?: return@launch
+                    if (looksLikeSubscriptionPayload(body)) {
+                        results.trySend(FetchedSourceConfig(candidate, body))
+                    }
+                }
+            }
+            val first = withTimeoutOrNull(PAGE_RESOLVE_TIMEOUT_MS) { results.receive() }
+            jobs.forEach { it.cancel() }
+            first
+        }
+    }
+
+    private suspend fun fetchBody(
+        url: String,
+        userAgent: String,
+        otherHeaders: Map<String, String>,
+        retryPolicy: NetworkRetryPolicy,
+    ): String {
         // 与 TVBox Decoder 同口径：跟随重定向、UA 标识、BOM 去除、20MB 上限。
         val request = okhttp3.Request.Builder()
-            .url(endpoint.url)
+            .url(url)
             .header("User-Agent", userAgent)
             .apply {
                 otherHeaders.forEach { (key, value) -> header(key, value) }
             }
             .build()
         try {
-            client.executeCancellable(request, NetworkRetryPolicy.IdempotentGet).use { response ->
+            return client.executeCancellable(request, retryPolicy).use { response ->
                 val body = response.body
                 val stream = body.byteStream()
                 var buffer = ByteArray(16_384)

@@ -45,6 +45,34 @@ class SourceConfigCodecSiteDispatchTest {
     }
 
     @Test
+    fun `裸类名 api 有 jar 时补 csp_ 前缀（不写死站点）`() {
+        val raw = """
+            {"spider":"https://example.com/spider.jar;md5;abc",
+             "sites":[{"key":"b","name":"裸类名","type":3,"api":"XYQHiker",
+                       "ext":"https://example.com/rule.json"}]}
+        """.trimIndent()
+        val result = SourceConfigCodec.parseImport(raw)
+        val imported = assertNotNull(result.imported)
+        assertEquals(0, imported.skipped)
+        val sources = spiderSources(result)
+        assertEquals(1, sources.size)
+        assertEquals("csp_XYQHiker", sources[0].api)
+        assertTrue(sources[0].ext.contains("rule.json"))
+    }
+
+    @Test
+    fun `裸类名 api 无 jar 时不补前缀`() {
+        val raw = """
+            {"sites":[{"key":"c","name":"无jar","type":3,"api":"XYQHiker"}]}
+        """.trimIndent()
+        val result = SourceConfigCodec.parseImport(raw)
+        val imported = assertNotNull(result.imported)
+        // 没有 jar 无法实例化入口类：整站跳过，而不是生成一个必然失败的 csp_ 站点。
+        assertEquals(1, imported.skipped)
+        assertEquals(0, imported.lines.size)
+    }
+
+    @Test
     fun `type4 js 站点按脚本建模`() {
         val raw = """
             {"sites":[{"key":"j","name":"JS站","type":4,"api":"https://example.com/site.js",

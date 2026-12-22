@@ -28,6 +28,10 @@ data class SourceManagerUiState(
     val healthCheckRunning: Boolean = false,
     /** 最近一轮后台体检的摘要文本；null 表示尚未体检过。 */
     val lastHealthCheckSummary: String? = null,
+    /** 逐站可用性巡检：进行中（首页 → 详情 → 取流 全链路探测）。 */
+    val auditRunning: Boolean = false,
+    /** 最近一轮逐站巡检的摘要（含失败源与失败环节）；null 表示尚未巡检过。 */
+    val auditSummary: String? = null,
     /** T2-13：展开态——当前展开查看 shadowed 来源的 resolved site winner name；null 表示全部折叠。 */
     val expandedConflictName: String? = null,
 )
