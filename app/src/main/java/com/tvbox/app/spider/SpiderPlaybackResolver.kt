@@ -1,6 +1,7 @@
 package com.tvbox.app.spider
 
 import com.github.catvod.crawler.Spider
+import com.tvbox.app.domain.stripHeaderSuffix
 import com.tvbox.app.util.TLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -98,8 +99,9 @@ internal fun parseSiteHeaderForPlayback(headerJson: String): Map<String, String>
  */
 private fun firstPlayableUrl(raw: String): String {
     val parts = raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }
-    if (parts.size <= 1) return raw.trim()
-    return parts.firstOrNull { isDirectPlayableUrl(it) } ?: parts.first()
+    if (parts.size <= 1) return stripHeaderSuffix(raw.trim())
+    // 部分 jar 的 playerContent 把 `@ffm3u8@片名@1` 这类后缀拼在直链后面，整串请求必然 404。
+    return stripHeaderSuffix(parts.firstOrNull { isDirectPlayableUrl(it) } ?: parts.first())
 }
 
 internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {

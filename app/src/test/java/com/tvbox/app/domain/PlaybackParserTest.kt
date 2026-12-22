@@ -271,4 +271,36 @@ class PlaybackParserTest {
 
         assertEquals(25, item.progressPercent)
     }
+
+    @Test
+    fun `播放地址截断请求头后缀`() {
+        assertEquals(
+            "https://setup.ffzy-ting.com/20261220/49081_f1282bc2/index.m3u8",
+            stripHeaderSuffix("https://setup.ffzy-ting.com/20261220/49081_f1282bc2/index.m3u8@ff"),
+        )
+        assertEquals(
+            "https://a.com/x.m3u8",
+            stripHeaderSuffix("https://a.com/x.m3u8@User-Agent=Mozilla/5.0"),
+        )
+    }
+
+    @Test
+    fun `带账号密码的地址不被截断`() {
+        assertEquals(
+            "https://user:pass@host/x.m3u8",
+            stripHeaderSuffix("https://user:pass@host/x.m3u8"),
+        )
+    }
+
+    @Test
+    fun `查询参数与片段里的@不被截断`() {
+        assertEquals(
+            "https://a.com/x.m3u8?token=a@b",
+            stripHeaderSuffix("https://a.com/x.m3u8?token=a@b"),
+        )
+        assertEquals(
+            "https://a.com/x.m3u8#frag@b",
+            stripHeaderSuffix("https://a.com/x.m3u8#frag@b"),
+        )
+    }
 }

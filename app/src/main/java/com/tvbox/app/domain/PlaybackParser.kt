@@ -41,9 +41,34 @@ private fun parseEpisodes(rawGroup: String): List<PlayEpisode> {
 private fun normalizePlayableUrl(rawUrl: String): String {
     val markdownUrl = markdownUrlRegex.find(rawUrl)?.groupValues?.getOrNull(1)
     val bracketUrl = bracketUrlRegex.find(rawUrl)?.groupValues?.getOrNull(1)
-    return (markdownUrl ?: bracketUrl ?: rawUrl)
+    val cleaned = (markdownUrl ?: bracketUrl ?: rawUrl)
         .trim()
         .trim('[', ']')
+    return stripHeaderSuffix(cleaned)
+}
+
+/**
+ * 生态约定：`vod_play_url` 里的地址可能带 `@Header=Value` 后缀（jar 直接拼在地址后面），
+ * 例如 `.../index.m3u8@ff`。整串丢给播放器必然 404（实测 404，去掉后缀 206）。
+ *
+ * 只截断位于路径里的 `@...` 尾巴；`https://user:pass@host/x`（凭证）与
+ * `https://a.com/x?token=a@b`（查询参数）中的 `@` 属于合法 URL，不能动。
+ */
+internal fun stripHeaderSuffix(url: String): String {
+    val schemeEnd = url.indexOf("://")
+    if (schemeEnd < 0) return url
+    val authorityEnd = schemeEnd + 3
+    val at = url.indexOf('@', startIndex = authorityEnd)
+    if (at < 0) return url
+    // `@` 前没有路径时是 `user:pass@host` 形式，不能截断。
+    val beforeAt = url.substring(authorityEnd, at)
+    if (!beforeAt.contains('/')) return url
+    // query / fragment 里的 `@` 是参数值，不是请求头后缀。
+    val query = url.indexOf('?', startIndex = authorityEnd)
+    val fragment = url.indexOf('#', startIndex = authorityEnd)
+    if (query >= 0 && at > query) return url
+    if (fragment >= 0 && at > fragment) return url
+    return url.substring(0, at).trim()
 }
 
 fun cleanHtml(input: String?): String {

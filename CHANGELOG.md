@@ -1,3 +1,16 @@
+## v1.0.126
+
+**你会感觉到**：
+
+- 部分站点的播放地址尾部被 jar 拼上 `@ff`、`@User-Agent=...` 等请求头后缀，整串请求会 404；现在自动剥掉，这些线路恢复播放。
+- 带账号密码、或查询参数里含 `@` 的合法地址不会被误改。
+
+### 功能与修复
+
+- `PlaybackParser.stripHeaderSuffix`：新增播放地址请求头后缀截断，仅处理路径里的 `@`，跳过 `user:pass@host` 凭证与 query/fragment 中的 `@`。
+- `SpiderPlaybackResolver.firstPlayableUrl`：`|` 多源与单源地址统一走后缀清理，避免取出的直链仍带请求头尾巴。
+- 新增 `PlaybackParserTest` 3 项（后缀截断 / 账号密码保留 / 查询与片段保留）。
+
 ## v1.0.125
 
 ### 你会感觉到
