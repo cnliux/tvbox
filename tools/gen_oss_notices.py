@@ -40,6 +40,7 @@ LICENSES: dict[str, tuple[str, str, str]] = {
     "androidx.media3:media3-exoplayer": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/media/media3"),
     "androidx.media3:media3-session": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/media/media3"),
     "androidx.media3:media3-exoplayer-hls": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/media/media3"),
+    "androidx.media3:media3-exoplayer-dash": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/media/media3"),
     "androidx.media3:media3-ui": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/media/media3"),
     "androidx.window:window": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack"),
     "androidx.profileinstaller:profileinstaller": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack"),

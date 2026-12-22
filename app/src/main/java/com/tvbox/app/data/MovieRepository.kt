@@ -10,6 +10,7 @@ import com.tvbox.app.domain.PerSourceTimeout
 import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.fanOutIncrementally
+import com.tvbox.app.util.TLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -259,7 +260,7 @@ class DefaultMovieRepository(
                     api.resolvePlayback(flag, id)
                 }
             }.onFailure { error ->
-                Log.d(TAG, "resolvePlayback failed: lineId=${line.id} flag=$flag ${error.message}")
+                TLog.d(TAG) { "resolvePlayback failed: lineId=${line.id} flag=$flag ${error.message}" }
             }.getOrNull()
         }
     }

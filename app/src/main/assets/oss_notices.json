@@ -112,6 +112,14 @@
     "scope": "runtime"
   },
   {
+    "name": "androidx.media3:media3-exoplayer-dash",
+    "version": "1.10.1",
+    "license": "Apache-2.0",
+    "copyright": "The Android Open Source Project",
+    "url": "https://developer.android.com/media/media3",
+    "scope": "runtime"
+  },
+  {
     "name": "androidx.media3:media3-exoplayer-hls",
     "version": "1.10.1",
     "license": "Apache-2.0",
