@@ -278,6 +278,15 @@ private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
     )
 }
 
+/** FongMi UrlAdapter 同口径：只裁掉已知请求头后缀，URL 里的 `@`（query/path）必须保留。 */
+private val POSTER_HEADER_SUFFIX = Regex("@(?:Headers|Cookie|Referer|User-Agent)=", RegexOption.IGNORE_CASE)
+
+internal fun stripPosterHeaderSuffix(raw: String): String {
+    val match = POSTER_HEADER_SUFFIX.find(raw) ?: return raw
+    if (match.range.first == 0) return raw
+    return raw.substring(0, match.range.first).trim()
+}
+
 private fun normalizePosterUrl(raw: String, apiLine: ApiLine): String {
     val text = raw.trim()
     if (text.isEmpty()) return ""
@@ -288,7 +297,7 @@ private fun normalizePosterUrl(raw: String, apiLine: ApiLine): String {
     if (cleaned.isEmpty()) return ""
     // 生态约定：图片地址可带 `@Header=Value` 后缀（jar 直接拼在 pic 后面），必须截断，
     // 否则 Coil 拿到带 `@...` 的非法 URL，表现为「源有数据但海报全灰」。
-    val bare = cleaned.substringBefore('@').trim().ifEmpty { cleaned }
+    val bare = stripPosterHeaderSuffix(cleaned).ifEmpty { cleaned }
     val siteRoot = runCatching {
         val uri = java.net.URI(apiLine.baseUrls.firstOrNull().orEmpty())
         if (uri.scheme != null && uri.host != null) "${uri.scheme}://${uri.host}" else ""
