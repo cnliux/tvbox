@@ -864,6 +864,8 @@ class TvBoxViewModel(
             repository.setSourceCircuitBreakerEnabled(settings.sourceCircuitBreakerEnabled)
             // 自定义 UA：视频接口请求、订阅拉取与直播播放兜底共用同一口径。
             com.tvbox.app.data.network.GlobalUserAgent.value = UserAgentSetting.resolve(settings.customUserAgent)
+            // 订阅拉取要区分「用户显式配置」与「内置默认」：未配置时不发 UA，交给 OkHttp 自带 okhttp/x。
+            com.tvbox.app.data.network.GlobalUserAgent.configured = UserAgentSetting.sanitize(settings.customUserAgent)
             // 播放作用域 UA：点播播放器请求/封面兜底按「播放请求 UA」设置生效（unified 时回退全局）。
             com.tvbox.app.data.network.GlobalUserAgent.playbackValue =
                 com.tvbox.app.domain.UaScope.resolve("playback", settings)
@@ -3616,6 +3618,7 @@ class TvBoxViewModel(
     fun updateCustomUserAgent(value: String) {
         val sanitized = UserAgentSetting.sanitize(value)
         com.tvbox.app.data.network.GlobalUserAgent.value = UserAgentSetting.resolve(sanitized)
+        com.tvbox.app.data.network.GlobalUserAgent.configured = sanitized
         val settings = _state.value.appSettings.copy(customUserAgent = sanitized)
         commitSettings(settings)
     }
@@ -4043,6 +4046,8 @@ class TvBoxViewModel(
                 if (settings.customUserAgent != current.customUserAgent) {
                     com.tvbox.app.data.network.GlobalUserAgent.value =
                         com.tvbox.app.domain.UserAgentSetting.resolve(settings.customUserAgent)
+                    com.tvbox.app.data.network.GlobalUserAgent.configured =
+                        com.tvbox.app.domain.UserAgentSetting.sanitize(settings.customUserAgent)
                 }
             }
         }

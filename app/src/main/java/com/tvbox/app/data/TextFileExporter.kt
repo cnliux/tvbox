@@ -18,7 +18,6 @@ import com.tvbox.app.data.network.NetworkException
 import com.tvbox.app.data.network.NetworkRetryPolicy
 import com.tvbox.app.data.network.executeCancellable
 import com.tvbox.app.domain.parseLiveSourceEndpoint
-import com.tvbox.app.domain.withFallbackUserAgent
 import java.io.IOException
 import java.net.IDN
 import java.util.concurrent.TimeUnit
@@ -177,6 +176,38 @@ internal fun displayHostOf(url: String): String {
     return runCatching { IDN.toUnicode(host) }.getOrDefault(host)
 }
 
+/**
+ * 订阅请求的 UA 口径（对齐 FongMi `Decoder.load`：不伪造浏览器 UA）。
+ *
+ * 优先级：行内 `url|User-Agent=xxx` > 用户显式配置的全局 UA > `null`（不发送 UA）。
+ * 返回 `null` 时由 OkHttp 自带 `okhttp/<version>`——饭太硬这类发布页按 UA 分流：
+ * 浏览器 UA 只会被 302 到导航页，okhttp UA 才直接返回真订阅（伪图片 BMP）。
+ */
+internal fun subscriptionUserAgent(
+    inlineHeaders: Map<String, String>,
+    configuredUserAgent: String,
+): String? = inlineHeaders.entries
+    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+    ?.value
+    ?.takeIf { it.isNotBlank() }
+    ?: configuredUserAgent.trim().takeIf { it.isNotEmpty() }
+
+/**
+ * 构造订阅请求：`userAgent` 为 `null` 时不写 UA 头，由 OkHttp 自带 `okhttp/<version>`
+ * （与 FongMi `Decoder.load` 同口径；饭太硬 `/tv` 只对 `okhttp` 前缀的 UA 返回真订阅）。
+ */
+internal fun subscriptionRequest(
+    url: String,
+    userAgent: String?,
+    otherHeaders: Map<String, String>,
+): okhttp3.Request = okhttp3.Request.Builder()
+    .url(url)
+    .apply {
+        if (userAgent != null) header("User-Agent", userAgent)
+        otherHeaders.forEach { (key, value) -> header(key, value) }
+    }
+    .build()
+
 /** Fetches a remote configuration text over plain HTTP(S), used by the paste/URL import dialog. */
 internal class SourceConfigFetcher {
     private val client = HttpClients.default.newBuilder()
@@ -201,17 +232,14 @@ internal class SourceConfigFetcher {
         ) {
             throw IOException("订阅地址必须以 http:// 或 https:// 开头")
         }
-        // 订阅地址支持行内头部参数（`url|User-Agent=xxx`）：行内值优先，其次全局自定义 UA，
-        // 最后回退与 TVBox Decoder 同口径的内置 UA。
+        // 订阅地址支持行内头部参数（`url|User-Agent=xxx`）：行内值优先，其次用户显式配置的全局 UA；
+        // 都没有就不发 UA，由 OkHttp 自带 `okhttp/x`（与 FongMi `Decoder.load` 同口径，见 [subscriptionUserAgent]）。
         val endpoint = parseLiveSourceEndpoint(normalized)
-        val headers = endpoint.headers.withFallbackUserAgent(
-            com.tvbox.app.data.network.GlobalUserAgent.value,
+        val userAgent = subscriptionUserAgent(
+            endpoint.headers,
+            com.tvbox.app.data.network.GlobalUserAgent.configured,
         )
-        val userAgent = headers.entries
-            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
-            ?.value
-            ?: "Mozilla/5.0 (Linux; Android 12) TVBox-Android/1.3"
-        val otherHeaders = headers.filter { !it.key.equals("User-Agent", ignoreCase = true) }
+        val otherHeaders = endpoint.headers.filterNot { it.key.equals("User-Agent", ignoreCase = true) }
         val body = try {
             fetchBody(endpoint.url, userAgent, otherHeaders, NetworkRetryPolicy.IdempotentGet)
         } catch (cancelled: CancellationException) {
@@ -233,7 +261,7 @@ internal class SourceConfigFetcher {
     private suspend fun resolveSubscriptionPage(
         pageUrl: String,
         html: String,
-        userAgent: String,
+        userAgent: String?,
         otherHeaders: Map<String, String>,
     ): FetchedSourceConfig? {
         val candidates = extractSubscriptionUrlsFromHtml(html).filter { it != pageUrl }
@@ -264,18 +292,13 @@ internal class SourceConfigFetcher {
 
     private suspend fun fetchBody(
         url: String,
-        userAgent: String,
+        userAgent: String?,
         otherHeaders: Map<String, String>,
         retryPolicy: NetworkRetryPolicy,
     ): String {
         // 与 TVBox Decoder 同口径：跟随重定向、UA 标识、BOM 去除、20MB 上限。
-        val request = okhttp3.Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .apply {
-                otherHeaders.forEach { (key, value) -> header(key, value) }
-            }
-            .build()
+        // userAgent 为 null 时不写 UA 头，OkHttp 会自带 `okhttp/<version>`（FongMi 行为）。
+        val request = subscriptionRequest(url, userAgent, otherHeaders)
         try {
             return client.executeCancellable(request, retryPolicy).use { response ->
                 val body = response.body

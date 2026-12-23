@@ -33,6 +33,16 @@ object GlobalUserAgent {
     var value: String = ""
 
     /**
+     * 用户**显式配置**的 UA（未配置为空白，不含内置默认值）。
+     *
+     * [value] 是收敛后的生效值（未配置时已回退内置浏览器 UA），无法区分「用户真的选了这个 UA」和
+     * 「用户没设置」。订阅拉取需要这个区别：对齐 FongMi `Decoder.load`，用户没配置时不主动声明 UA，
+     * 交给 OkHttp 自带 `okhttp/x`——饭太硬等发布页按 UA 分流，浏览器 UA 只会拿到导航页。
+     */
+    @Volatile
+    var configured: String = ""
+
+    /**
      * S2-11：按目标域取 UA。GitHub / OTA 等保留域强制用内置 UA，
      * 防止自定义 UA 把唯一的更新通道弄断（即使全局值已设坏）。
      */

@@ -1413,7 +1413,7 @@ private fun SourcesDetail(
         AStackedRow(
             title = "自定义 User-Agent",
             subtitle = state.appSettings.customUserAgent.ifBlank {
-                "默认 ${com.tvbox.app.domain.UserAgentSetting.Default}；订阅地址可追加 |User-Agent=参数 按源覆盖"
+                "视频接口默认 ${com.tvbox.app.domain.UserAgentSetting.Default}；订阅拉取留空时用 OkHttp 标识（兼容饭太硬等按 UA 分流的发布页）；地址可追加 |User-Agent=参数 按源覆盖"
             },
             trailing = {
                 TextValueEditor(

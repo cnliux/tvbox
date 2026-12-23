@@ -1,3 +1,18 @@
+## v1.0.130
+
+**你会感觉到**：
+
+- 饭太硬这类「按 UA 分流」的发布页地址（如 `http://www.饭太硬.cc/tv`）现在直接导入站点自己的订阅，不会再被当成导航页、解析成页面里别人的配置。
+- 订阅请求不再伪装浏览器：没配置 UA 时用 OkHttp 标识（与 FongMi 一致）；自己填了自定义 UA 或地址里带 `|User-Agent=` 的，仍然优先。
+- 真正的 HTML 导航页仍会自动解析候选订阅地址，原有能力不变。
+
+### 修复
+
+- 订阅拉取（`TextFileExporter.kt`）：不再伪造浏览器 UA，对齐 FongMi `Decoder.load`——未显式配置 UA 时不发 `User-Agent`，交给 OkHttp 自带 `okhttp/x`。饭太硬（`http://www.饭太硬.cc/tv`）这类发布页按 UA 分流：浏览器 UA 会被 302 到导航页，okhttp UA 才直接返回站点自己的伪图片订阅；现在导入得到的是站点真配置，而不是从导航页候选里竞速到的别人的配置。行内 `|User-Agent=` 与用户显式配置的全局 UA 仍优先。
+- `GlobalUserAgent` 新增 `configured`（用户显式配置值，未配置为空），让订阅拉取能区分「用户真的选了这个 UA」与「内置默认」。
+- 设置页「自定义 User-Agent」说明补充订阅拉取的留空口径（手机端 / TV 端）。
+- 新增单测：`SubscriptionRequestUaTest`（本机 HttpServer 实测默认 `okhttp/` UA 与显式 UA 透传）、`SourceConfigFetcherResolveTest` 补 UA 优先级用例。
+
 ## v1.0.129
 
 **你会感觉到**：

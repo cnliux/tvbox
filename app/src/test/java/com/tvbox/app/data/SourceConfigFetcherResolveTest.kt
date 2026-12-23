@@ -2,6 +2,7 @@ package com.tvbox.app.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -90,5 +91,23 @@ class SourceConfigFetcherResolveTest {
         assertEquals("www.饭太硬.cc", displayHostOf("http://www.xn--sss604efuw.cc/tv"))
         assertEquals("www.饭太硬.cc", displayHostOf("http://www.饭太硬.cc/tv"))
         assertEquals("www.example.com", displayHostOf("https://www.example.com/tv"))
+    }
+
+    @Test
+    fun `订阅请求不伪造浏览器 UA`() {
+        // 未显式配置：不发 UA，交给 OkHttp 自带 okhttp/x。饭太硬 /tv 只对 okhttp UA 返回真订阅，
+        // 浏览器 UA 会被 302 到导航页（与 FongMi Decoder.load 的行为一致）。
+        assertNull(subscriptionUserAgent(emptyMap(), ""))
+        assertNull(subscriptionUserAgent(emptyMap(), "   "))
+        // 行内 `|User-Agent=` 优先于全局配置。
+        assertEquals(
+            "okhttp/4.9",
+            subscriptionUserAgent(mapOf("User-Agent" to "okhttp/4.9"), "VLC/3.0.20"),
+        )
+        // 只有全局配置时用全局值；其它行内头不影响 UA 判定。
+        assertEquals(
+            "VLC/3.0.20",
+            subscriptionUserAgent(mapOf("Referer" to "http://a/"), "VLC/3.0.20"),
+        )
     }
 }
