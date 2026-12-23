@@ -48,4 +48,40 @@ class PlaybackPageDetectTest {
         assertNull(P2pLink.of(""))
         assertNull(P2pLink.of("thunder://not-base64!!"))
     }
+
+    @Test
+    fun `播放页静态提取优先当前集`() {
+        // 真实 MacCMS 播放页形态：json-ld 的 contentUrl + player 配置里 JSON 转义的 url/url_next。
+        val html = """
+            <script type="application/ld+json">{"partOfSeries":[{"url":"https://a.example/vod/play/id/1/sid/4/nid/1.html",
+            "contentUrl":"https://cdn.example/play/1aKopNMa/index.m3u8"}]}</script>
+            <script>var player_aaaa={"url":"https:\/\/cdn.example\/play\/1aKopNMa\/index.m3u8",
+            "url_next":"https:\/\/cdn.example\/play\/QeZKLBwa\/index.m3u8"}</script>
+        """.trimIndent()
+        assertEquals("https://cdn.example/play/1aKopNMa/index.m3u8", pickPageMediaUrl(html))
+    }
+
+    @Test
+    fun `播放页静态提取无直链返回 null`() {
+        assertNull(pickPageMediaUrl(""))
+        assertNull(pickPageMediaUrl("<html><body>需要登录</body></html>"))
+    }
+
+    @Test
+    fun `播放页请求头缺失时补齐 UA 与 Referer`() {
+        val headers = pageRequestHeaders("https://vip.wwgz.cn:5200/vod-play-id-1-src-1-num-1.html", emptyMap())
+        assertTrue(headers.keys.any { it.equals("User-Agent", ignoreCase = true) })
+        assertTrue(headers.values.any { it.isNotBlank() })
+        assertEquals("https://vip.wwgz.cn:5200/", headers["Referer"])
+    }
+
+    @Test
+    fun `播放页请求头已有 UA 与 Referer 时保持原值`() {
+        val headers = pageRequestHeaders(
+            "https://a.example/play/1.html",
+            mapOf("ua" to "MyUA", "Referer" to "https://ref.example/"),
+        )
+        assertEquals("MyUA", headers["User-Agent"])
+        assertEquals("https://ref.example/", headers["Referer"])
+    }
 }

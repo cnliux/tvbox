@@ -1512,6 +1512,7 @@ private fun PlatformLivePlayerScreen(
                         PlaybackFailureKind.Stalled -> "直播连接中断，正在重新获取播放地址"
                         PlaybackFailureKind.SourceFailed -> "播放失败，正在尝试恢复"
                         PlaybackFailureKind.StallSoft -> "直播连接中断，正在重连…" // 上面已 continue，理论不可达
+                        PlaybackFailureKind.ParseFailed -> "播放地址解析失败，正在尝试恢复"
                     }
                     chrome.bump()
                     actions.recoverPlatformLiveChannel(LiveLineFallbackReason.Stall)

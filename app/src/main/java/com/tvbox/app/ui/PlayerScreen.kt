@@ -399,6 +399,10 @@ fun PlayerScreen(
     val vodSniffMutex = remember { Mutex() }
     // 嗅探占位集播放报错时 +1：触发嗅探兜底（错误被识别为「待嗅探」而非线路故障）。
     var vodSniffRequestNonce by remember { mutableIntStateOf(0) }
+    // 播放网页解析失败后点「重试」时 +1：重跑起播解析，而不是对网页地址直接 prepare。
+    var vodResolveRetryNonce by remember(movie.apiLineId, movie.id, state.playerSourceIndex) {
+        mutableIntStateOf(0)
+    }
     // 嗅探进行中的 playbackKey：非空时首帧看门狗挂起，避免把嗅探耗时误判为源故障触发换线。
     var vodSniffingKey by remember { mutableStateOf<String?>(null) }
 
@@ -736,14 +740,34 @@ fun PlayerScreen(
                 val pendingUri = runCatching {
                     player.currentMediaItem?.localConfiguration?.uri?.toString()
                 }.getOrNull()
-                val pendingSniff = com.tvbox.app.spider.PlaybackPlayUrl.decode(pendingUri.orEmpty())
-                    ?.takeIf { it.needsSniff }
+                val pendingDecoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(pendingUri.orEmpty())
+                val pendingSniff = pendingDecoded?.takeIf { it.needsSniff }
                 if (pendingSniff != null) {
                     CrashHandler.recordOperation("player.onPlayerError", "sniff-pending uriLen=${pendingUri?.length}")
                     vodSniffRequestNonce++
                     return
                 }
+                // 未包装的播放网页被喂给 ExoPlayer 必报 E-301「容器/编码不支持」：
+                // 尚未解析则触发按需解析，已确认解析失败则走「解析失败」出口，不误报成线路格式错误。
+                if (pendingDecoded == null && looksLikePlayPage(pendingUri.orEmpty())) {
+                    val pendingIndex = player.currentMediaItemIndex
+                    if (pendingIndex in vodSniffFailedIndexes.value) {
+                        firstFrameFailure = PlaybackFailureKind.ParseFailed
+                        return
+                    }
+                    if (vodSniffedTargets[pendingIndex] == null) {
+                        CrashHandler.recordOperation("player.onPlayerError", "page-pending uriLen=${pendingUri?.length}")
+                        vodSniffRequestNonce++
+                        return
+                    }
+                }
                 CrashHandler.recordOperation("player.onPlayerError", "code=${error.errorCode} msg=${error.message}")
+                // 现场排障：只记 host + path（不带 query/凭证），用于区分「给的是网页」还是「直链但服务端返回异常」。
+                // 必须用 e：release 的 proguard-rules 对 Log.w 配了 -assumenosideeffects，w 级日志会被 R8 整体剥离。
+                val failedUri = runCatching { player.currentMediaItem?.localConfiguration?.uri }.getOrNull()
+                TLog.e("PlayerFailure") {
+                    "code=${error.errorCode} uri=${failedUri?.host ?: "-"}:${failedUri?.port ?: -1}${failedUri?.encodedPath ?: ""}"
+                }
                 bufferMonitor.onPlaybackFailed()
                 // 不展示 ExoPlayer 原始异常文本，按错误码映射为可读提示；
                 // 能分级时追加可操作的自愈建议（重试 / 换线路 / 换来源）。
@@ -992,7 +1016,7 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(player, state.playerSourceIndex, source.episodes) {
+    LaunchedEffect(player, state.playerSourceIndex, source.episodes, vodResolveRetryNonce) {
         if (castingDevice != null) stopCasting()
         loadedState = state
         // 重建播放器（切换解码策略）后按本地种子续播；首次进入仍沿用页面传入的起点。
@@ -1033,9 +1057,15 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         val startTarget = resolveVodTarget(startIndex, startRawUrl)
+        val startDecoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(startRawUrl)
+        // 未包装的播放网页（MacCMS `.../play/...html` 等）解析失败：绝不能把 HTML 喂给 ExoPlayer，
+        // 那只会报 E-301「容器/编码不支持」，把「解析失败」误导成「线路格式不支持」。
+        val startPageUnresolved = startTarget == null && startRawUrl.isNotBlank() &&
+            startDecoded == null && looksLikePlayPage(startRawUrl)
         if (startTarget == null && startRawUrl.isNotBlank()) {
-            val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(startRawUrl)
-            if (decoded != null && (decoded.needsSniff || decoded.needsPlayerContent)) {
+            val needsNotice = startPageUnresolved ||
+                (startDecoded != null && (startDecoded.needsSniff || startDecoded.needsPlayerContent))
+            if (needsNotice) {
                 playbackNotice = "解析视频地址失败，可稍后重试或切换线路"
                 playbackNoticeNonce++
             }
@@ -1051,6 +1081,10 @@ fun PlayerScreen(
             startIndex,
             startPositionMs,
         )
+        if (startPageUnresolved) {
+            firstFrameFailure = PlaybackFailureKind.ParseFailed
+            return@LaunchedEffect
+        }
         player.prepare()
         player.setPlaybackSpeed(PlayerSpeedSetting.clamp(state.playerSpeed))
         if (!state.playerPlayWhenReady) session.pause(player) else session.preparePlayback(player)
@@ -1069,7 +1103,27 @@ fun PlayerScreen(
         val p2p = P2pLink.of(raw)
         p2pLink = p2p
         if (p2p != null) return@LaunchedEffect
-        val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw) ?: return@LaunchedEffect
+        val decodedRaw = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw)
+        // 未包装的播放网页（`.../play/...html`）：切集/重试到达时按需解析并替换当前 MediaItem，
+        // 不能把页面地址直接留给 ExoPlayer（会报 E-301 容器错误）。
+        if (decodedRaw == null && looksLikePlayPage(raw)) {
+            if (!isCurrentPlayback() || index in vodSniffFailedIndexes.value) return@LaunchedEffect
+            val pageTarget = resolveVodTarget(index, raw)
+            if (pageTarget == null) {
+                vodSniffFailedIndexes.value = vodSniffFailedIndexes.value + index
+                if (!firstFrameRendered) firstFrameFailure = PlaybackFailureKind.ParseFailed
+                return@LaunchedEffect
+            }
+            val currentPageUri = runCatching {
+                player.currentMediaItem?.localConfiguration?.uri?.toString()
+            }.getOrNull()
+            if (currentPageUri == pageTarget.url) return@LaunchedEffect
+            player.setMediaItem(buildVodMediaItem(index, raw, pageTarget), 0L)
+            player.prepare()
+            session.preparePlayback(player)
+            return@LaunchedEffect
+        }
+        val decoded = decodedRaw ?: return@LaunchedEffect
         if (!isCurrentPlayback()) return@LaunchedEffect
         // 切到尚未解析的 jar 占位集：按需 playerContent 后替换当前 MediaItem。
         if (decoded.needsPlayerContent) {
@@ -1153,6 +1207,11 @@ fun PlayerScreen(
     LaunchedEffect(firstFrameFailure, firstFrameFailureNonce) {
         val failure = firstFrameFailure ?: return@LaunchedEffect
         if (failure != PlaybackFailureKind.FirstFrameTimeout) return@LaunchedEffect
+        // 现场排障：首帧超时同样只记 host + path（不带 query/凭证），用于定位失败线路的实际地址形态。
+        val failedUri = runCatching { player.currentMediaItem?.localConfiguration?.uri }.getOrNull()
+        TLog.e("PlayerFailure") {
+            "firstFrameTimeout uri=${failedUri?.host ?: "-"}:${failedUri?.port ?: -1}${failedUri?.encodedPath ?: ""}"
+        }
         val attempts = actions.state.value.appSettings.reconnectAttempts
         if (attempts == 0) return@LaunchedEffect
         if (attempts > 0 && autoReconnectTried >= attempts) return@LaunchedEffect
@@ -1613,12 +1672,22 @@ fun PlayerScreen(
         PlaybackStatusOverlay(
             status = overlayStatus,
             onRetry = {
+                val parseFailed = firstFrameFailure == PlaybackFailureKind.ParseFailed
                 firstFrameFailure = null
                 firstFrameRendered = false
                 autoReconnectTried = 0
-                playbackWatchdog.onSourceRequested(System.currentTimeMillis())
-                player.prepare()
-                session.play(player)
+                if (parseFailed) {
+                    // 解析失败重试：清掉当前集缓存/失败标记并重跑解析（静态提取/嗅探），
+                    // 不能直接 prepare——队列里仍是播放网页地址，喂给 ExoPlayer 必报容器错误。
+                    val index = state.playerEpisodeIndex
+                    vodSniffedTargets.remove(index)
+                    vodSniffFailedIndexes.value = vodSniffFailedIndexes.value - index
+                    vodResolveRetryNonce++
+                } else {
+                    playbackWatchdog.onSourceRequested(System.currentTimeMillis())
+                    player.prepare()
+                    session.play(player)
+                }
             },
             onNext = if (movie.playSources.size > 1) {
                 {
@@ -1672,7 +1741,11 @@ fun PlayerScreen(
                 val targetRaw = source.episodes[index].url
                 val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(targetRaw)
                 val needsSniff = decoded?.needsSniff == true
-                if (needsSniff && vodSniffedTargets[index] == null && index !in vodSniffFailedIndexes.value) {
+                // 未包装的播放网页集：与嗅探占位一样先按需解析再替换，避免 ExoPlayer 直接读 HTML。
+                val needsPageResolve = decoded == null && looksLikePlayPage(targetRaw)
+                if ((needsSniff || needsPageResolve) &&
+                    vodSniffedTargets[index] == null && index !in vodSniffFailedIndexes.value
+                ) {
                     castScope.launch {
                         resolveVodTarget(index, targetRaw)?.let { target ->
                             if (player.currentMediaItemIndex == index) {

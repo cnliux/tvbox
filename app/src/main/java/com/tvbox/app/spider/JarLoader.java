@@ -164,6 +164,47 @@ public class JarLoader {
         return name.startsWith("com.github.catvod.spider.") && name.endsWith("Guard");
     }
 
+    /** 去壳类定位结果：类名 + 承载它的 loader。 */
+    private static final class Alias {
+        final DexClassLoader loader;
+        final Class<?> clz;
+        final String className;
+
+        Alias(DexClassLoader loader, Class<?> clz, String className) {
+            this.loader = loader;
+            this.clz = clz;
+            this.className = className;
+        }
+    }
+
+    /**
+     * 为 `csp_XxxGuard` 找同名的明文实现（`com.github.catvod.spider.Xxx`）：
+     * 先在其它已加载 jar 里找，再在当前 jar 里找。找不到返回 null。
+     */
+    private Alias plainAlias(DexClassLoader current, String guardClassName) {
+        if (!guardClassName.endsWith("Guard")) return null;
+        String plainName = guardClassName.substring(0, guardClassName.length() - "Guard".length());
+        if (plainName.isEmpty()) return null;
+        String target = "com.github.catvod.spider." + plainName;
+        for (DexClassLoader loader : loaders.values()) {
+            if (loader == current) continue;
+            Class<?> clz = loadIfPresent(loader, target);
+            if (clz != null) return new Alias(loader, clz, plainName);
+        }
+        Class<?> own = loadIfPresent(current, target);
+        return own == null ? null : new Alias(current, own, plainName);
+    }
+
+    private static Class<?> loadIfPresent(DexClassLoader loader, String className) {
+        try {
+            Class<?> clz = loader.loadClass(className);
+            // 明文类必须是可实例化的 Spider，且自身不是加壳类。
+            if (Spider.class.isAssignableFrom(clz) && !isGuardClass(clz)) return clz;
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     private void invokeProxy(String key, DexClassLoader loader) {
         try {
             Class<?> clz = loader.loadClass("com.github.catvod.spider.Proxy");
@@ -450,8 +491,17 @@ public class JarLoader {
             String className = spiderClassName(api);
             Class<?> clz = loader.loadClass("com.github.catvod.spider." + className);
             if (isGuardBroken(loader, clz)) {
-                SpiderJarLog.INSTANCE.failure("jar 保护壳在当前系统不可用，跳过站点 " + className);
-                return new SpiderNull();
+                // 加壳站点（`csp_XxxGuard`）的实现在 native 解密的 dex 里，其 loader 在
+                // Android 7.x（无 InMemoryDexClassLoader）恒为 null。此时退回同名去壳类：
+                // 其它已加载 jar（如另一份订阅的全局 spider）里常有 `Xxx` 明文实现。
+                Alias alias = plainAlias(loader, className);
+                if (alias == null) {
+                    SpiderJarLog.INSTANCE.failure("jar 保护壳在当前系统不可用，跳过站点 " + className);
+                    return new SpiderNull();
+                }
+                SpiderJarLog.INSTANCE.info("加壳站点 " + className + " 退回明文实现 " + alias.className);
+                loader = alias.loader;
+                clz = alias.clz;
             }
             Spider spider = (Spider) clz.newInstance();
             spider.siteKey = key;

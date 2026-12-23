@@ -215,6 +215,7 @@ internal fun playbackFailureTitle(kind: PlaybackFailureKind): String = when (kin
     // 软卡顿只用于页内轻提示，不会进入失败浮层；给兜底文案即可。
     PlaybackFailureKind.StallSoft -> "正在重连"
     PlaybackFailureKind.Stalled -> "播放已中断"
+    PlaybackFailureKind.ParseFailed -> "视频地址解析失败"
 }
 
 internal fun playbackFailureMessage(kind: PlaybackFailureKind): String = when (kind) {
@@ -222,6 +223,7 @@ internal fun playbackFailureMessage(kind: PlaybackFailureKind): String = when (k
     PlaybackFailureKind.FirstFrameTimeout -> "已建立连接但始终未出画面，可重试当前线路或切换到下一台。"
     PlaybackFailureKind.StallSoft -> "连接短暂中断，正在自动恢复，请稍候。"
     PlaybackFailureKind.Stalled -> "画面已中断，可重试当前线路或切换到下一台。"
+    PlaybackFailureKind.ParseFailed -> "当前线路返回的是播放网页，未能解析出视频直链，可重试或切换到下一线路。"
 }
 
 /**

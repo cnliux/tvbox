@@ -154,6 +154,77 @@ internal fun looksLikePlayPage(url: String): Boolean {
     return path.trim('/').split('/').any { it == "play" || it.startsWith("play-") || it.startsWith("play_") }
 }
 
+/** 页面静态提取的最大读取字节数：播放页通常几十 KB，2MB 足够且不会把大文件读进内存。 */
+private const val MAX_PAGE_BYTES = 2L * 1024 * 1024
+
+/** 页面内媒体直链特征（含 JSON 转义前的形态；读取后会先还原 `\/` 再匹配）。 */
+private val PAGE_MEDIA_URL_REGEX = Regex(
+    "https?://[^\\s\"'<>\\\\]{6,}?\\.(?:m3u8|mp4|mpd|flv)(?:\\?[^\\s\"'<>\\\\]*)?",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * 从播放页 HTML 里挑出当前集的媒体直链（纯函数，便于单测）。
+ *
+ * 优先取 json-ld 的 `contentUrl` 或 player 配置里的 `"url":"..."`（当前集），
+ * 再退回页面里第一个候选，避免误取广告或下一集（`url_next`）。
+ */
+internal fun pickPageMediaUrl(html: String): String? {
+    if (html.isEmpty()) return null
+    val text = html.replace("\\/", "/")
+    val matches = PAGE_MEDIA_URL_REGEX.findAll(text).toList()
+    if (matches.isEmpty()) return null
+    val preferred = matches.firstOrNull { match ->
+        val head = text.substring(maxOf(0, match.range.first - 120), match.range.first)
+        head.contains("contentUrl", ignoreCase = true) || head.contains("\"url\":", ignoreCase = true)
+    }
+    return (preferred ?: matches.first()).value
+}
+
+/**
+ * MacCMS 系播放页（如 `csp_XBPQ` 返回的 `.../vod/play/id/...html`）的静态直链提取。
+ *
+ * 这类页面把当前集的 m3u8 直接写在 HTML/JS 里（json-ld 的 `contentUrl`、player 配置的 `"url":"..."`），
+ * 不需要执行脚本。老盒子/无点击脚本时 WebView 嗅探经常超时，先用静态提取兜底；提取不到再走嗅探。
+ */
+private suspend fun extractPageMediaUrl(pageUrl: String, headers: Map<String, String>): String? =
+    withContext(Dispatchers.IO) {
+        if (!pageUrl.startsWith("http", ignoreCase = true)) return@withContext null
+        runCatching {
+            val builder = okhttp3.Request.Builder().url(pageUrl).get()
+            pageRequestHeaders(pageUrl, headers).forEach { (key, value) -> builder.header(key, value) }
+            com.tvbox.app.data.network.HttpClients.content.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.peekBody(MAX_PAGE_BYTES).string()
+                pickPageMediaUrl(body)
+            }
+        }.onFailure {
+            TLog.e("PlaybackSniffer") { "播放页静态提取失败(${it.javaClass.simpleName})" }
+        }.getOrNull()
+    }
+
+/**
+ * 播放页请求头：按浏览器口径补齐 UA / Referer。
+ *
+ * 部分站点（如农民源 `vip.wwgz.cn:5200`）对无 UA 或非浏览器 UA 的请求直接返回 **200 空 body**，
+ * 只按 `isSuccessful` 判断会拿到 0 字节页面，静态提取被误判成「页面无直链」。
+ * 站点给了 UA/Referer 就原样保留，缺失时才补兜底值（Referer 取页面自身 origin）。
+ */
+internal fun pageRequestHeaders(pageUrl: String, headers: Map<String, String>): Map<String, String> {
+    val normalized = normalizePlaybackHeaders(headers)
+    val uri = runCatching { java.net.URI(pageUrl) }.getOrNull()
+    val host = uri?.host.orEmpty()
+    val result = LinkedHashMap<String, String>(normalized)
+    if (normalized.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+        result["User-Agent"] = playbackFallbackUserAgent(host)
+    }
+    if (normalized.keys.none { it.equals("Referer", ignoreCase = true) } && host.isNotEmpty()) {
+        val port = if (uri?.port != null && uri.port > 0) ":${uri.port}" else ""
+        result["Referer"] = "${uri?.scheme ?: "https"}://$host$port/"
+    }
+    return result
+}
+
 internal suspend fun resolvePlaybackTarget(
     context: Context,
     rawUrl: String,
@@ -165,6 +236,11 @@ internal suspend fun resolvePlaybackTarget(
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded == null) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(firstUrlOf(rawUrl))
+        // 未包装的地址也可能是播放页：MacCMS 系（csp_XBPQ 等）详情直接把 `.../play/...html` 当集地址，
+        // 直接交给播放器会拿到 HTML，必然报 E-301「容器/编码不支持」，这里按页面还原直链。
+        if (allowSniff && looksLikePlayPage(normalized)) {
+            return resolvePageTarget(context, normalized, emptyMap())
+        }
         return PlaybackTarget(url = normalized, headers = emptyMap(), mime = probeVodContainerMime(normalized))
             .withFallbackPlaybackUserAgent()
     }
@@ -180,13 +256,38 @@ internal suspend fun resolvePlaybackTarget(
         ).withFallbackPlaybackUserAgent()
     }
     if (!allowSniff) return null
+    return resolvePageTarget(
+        context = context,
+        pageUrl = decoded.url,
+        baseHeaders = decoded.headers,
+        flag = decoded.flag,
+        parseDirective = decoded.parseDirective,
+        clickScript = decoded.clickScript,
+        timeoutSec = decoded.timeoutSec,
+        mime = decoded.mime,
+    )
+}
+
+/**
+ * 播放页 → 可播放目标，逐级兜底：全局 parses 解析接口 → 页面静态直链提取 → WebView 嗅探。
+ */
+private suspend fun resolvePageTarget(
+    context: Context,
+    pageUrl: String,
+    baseHeaders: Map<String, String>,
+    flag: String = "",
+    parseDirective: String = "",
+    clickScript: String = "",
+    timeoutSec: Int = 0,
+    mime: String = "",
+): PlaybackTarget? {
     // 全局 parses/jx 解析接口优先：JSON 接口直出直链；失败再走 WebView 嗅探兜底。
     // 无解析接口时零开销（resolveViaParses 立即返回原页面）。
     val resolved = com.tvbox.app.spider.resolveViaParses(
-        webUrl = decoded.url,
-        flag = decoded.flag,
-        headers = decoded.headers,
-        parseDirective = decoded.parseDirective,
+        webUrl = pageUrl,
+        flag = flag,
+        headers = baseHeaders,
+        parseDirective = parseDirective,
     )
     if (resolved.direct != null) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(resolved.direct.url)
@@ -198,10 +299,43 @@ internal suspend fun resolvePlaybackTarget(
         ).withFallbackPlaybackUserAgent()
     }
     // 站点级 click 脚本优先（对齐 FongMi：站点 click 覆盖 parse 自带 click）。
-    val clickScript = decoded.clickScript.ifBlank { resolved.click }
+    val effectiveClick = clickScript.ifBlank { resolved.click }
+    // 页面型播放页先做静态直链提取：MacCMS 系（csp_XBPQ 等）把 m3u8 直接写在 HTML/JS 里，
+    // 命中即可起播，不必开 WebView（老盒子嗅探更容易超时，表现为「已连接但无画面」）。
+    // 顺序：先原始播放页，再解析服务给的代理页。订阅里的 type 0 解析接口在这类页面上
+    // 只会把播放页再包一层（`proxy://do=...`），本地代理取不到直链时白跑一趟并最终超时。
+    val proxyPageUrl = SpiderProxyServer.resolveIfProxy(resolved.sniffUrl)
+    val extractionTargets = buildList {
+        add(pageUrl to baseHeaders)
+        if (proxyPageUrl != pageUrl) {
+            add(proxyPageUrl to if (resolved.sniffHeaders.isEmpty()) baseHeaders else resolved.sniffHeaders)
+        }
+    }
+    var pageMedia: String? = null
+    for ((candidateUrl, candidateHeaders) in extractionTargets) {
+        pageMedia = extractPageMediaUrl(candidateUrl, candidateHeaders)
+        if (pageMedia != null) break
+    }
+    if (pageMedia != null) {
+        val pageHeaders = normalizePlaybackHeaders(baseHeaders)
+        val pageMediaUrl = SpiderProxyServer.normalizePlaybackUrl(pageMedia)
+        return PlaybackTarget(
+            url = pageMediaUrl,
+            headers = pageHeaders,
+            mime = mime.ifBlank { probeVodContainerMime(pageMediaUrl, pageHeaders) },
+        ).withFallbackPlaybackUserAgent()
+    }
+    // 现场排障：播放页里没有可直取的媒体地址（MacCMS 空线路/需脚本），只记 host + path 便于回溯。
+    runCatching {
+        val page = java.net.URI(pageUrl)
+        val proxy = java.net.URI(proxyPageUrl)
+        TLog.e("PlaybackSniffer") {
+            "播放页无直链 ${page.host ?: "-"}:${page.port}${page.path ?: ""} proxy=${proxy.host ?: "-"}${proxy.path ?: ""}"
+        }
+    }
     // 站点级 timeout（秒）收紧 WebView 嗅探预算；0 沿用默认 20s。
-    val sniffTimeoutMs = if (decoded.timeoutSec > 0) {
-        decoded.timeoutSec.toLong() * 1000L
+    val sniffTimeoutMs = if (timeoutSec > 0) {
+        timeoutSec.toLong() * 1000L
     } else {
         com.tvbox.app.ui.PlaybackSniffer.DEFAULT_SNIFF_TIMEOUT_MS
     }
@@ -209,24 +343,37 @@ internal suspend fun resolvePlaybackTarget(
     // 这种内部地址，WebView 无法加载 `proxy://` scheme，必须先转成本地代理真实地址再嗅探，
     // 否则嗅探恒定超时、表现为「能出详情但解析不出真实播放地址」（对齐 FongMi 的 proxy 转发）。
     val sniffPage = SpiderProxyServer.resolveIfProxy(resolved.sniffUrl)
-    val sniffed = PlaybackSniffer.sniff(
-        context, sniffPage, resolved.sniffHeaders,
-        timeoutMs = sniffTimeoutMs, clickScript = clickScript,
-    ) ?: return null
-    // WebView 实际请求头只挑 Referer/Cookie/UA：浏览器杂项头（Accept/Sec-* 等）不宜原样透传给数据源；
-    // 嗅探实测头优先，嗅探声明头（playerContent header）兜底。
-    val sniffHeaders = sniffed.headers.filterKeys { key ->
-        key.equals("Referer", ignoreCase = true) ||
-            key.equals("Cookie", ignoreCase = true) ||
-            key.equals("User-Agent", ignoreCase = true)
+    // 嗅探候选：原播放页（仅 http 页面型地址）优先，解析服务给的代理页兜底。
+    // 订阅里的 type 0 解析接口常把播放页再包一层本地代理（`proxy://`），代理页 500/空时白等 20s；
+    // 原页面本身就是可加载的 http 播放页时直接嗅探它，成功率更高。
+    val sniffTargets = buildList {
+        if (pageUrl.startsWith("http", ignoreCase = true) && looksLikePlayPage(pageUrl)) {
+            add(pageUrl to pageRequestHeaders(pageUrl, baseHeaders))
+        }
+        if (sniffPage != pageUrl) add(sniffPage to resolved.sniffHeaders)
+        if (isEmpty()) add(sniffPage to resolved.sniffHeaders)
     }
-    val sniffedUrl = SpiderProxyServer.normalizePlaybackUrl(sniffed.url)
-    val mergedHeaders = normalizePlaybackHeaders(decoded.headers + sniffHeaders)
-    return PlaybackTarget(
-        url = sniffedUrl,
-        headers = mergedHeaders,
-        mime = decoded.mime.ifBlank { probeVodContainerMime(sniffedUrl, mergedHeaders) },
-    ).withFallbackPlaybackUserAgent()
+    for ((targetUrl, targetHeaders) in sniffTargets) {
+        val sniffed = PlaybackSniffer.sniff(
+            context, targetUrl, targetHeaders,
+            timeoutMs = sniffTimeoutMs, clickScript = effectiveClick,
+        ) ?: continue
+        // WebView 实际请求头只挑 Referer/Cookie/UA：浏览器杂项头（Accept/Sec-* 等）不宜原样透传给数据源；
+        // 嗅探实测头优先，嗅探声明头（playerContent header）兜底。
+        val sniffHeaders = sniffed.headers.filterKeys { key ->
+            key.equals("Referer", ignoreCase = true) ||
+                key.equals("Cookie", ignoreCase = true) ||
+                key.equals("User-Agent", ignoreCase = true)
+        }
+        val sniffedUrl = SpiderProxyServer.normalizePlaybackUrl(sniffed.url)
+        val mergedHeaders = normalizePlaybackHeaders(baseHeaders + sniffHeaders)
+        return PlaybackTarget(
+            url = sniffedUrl,
+            headers = mergedHeaders,
+            mime = mime.ifBlank { probeVodContainerMime(sniffedUrl, mergedHeaders) },
+        ).withFallbackPlaybackUserAgent()
+    }
+    return null
 }
 
 /**

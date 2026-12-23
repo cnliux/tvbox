@@ -17,6 +17,12 @@ enum class PlaybackFailureKind {
 
     /** 已经出过首帧，之后进度长时间卡死或缓冲（硬阈值，触发恢复）。 */
     Stalled,
+
+    /**
+     * 播放页未能解析出视频直链：集地址本身是 HTML 播放页，交给 ExoPlayer 只会得到
+     * 「容器/编码不支持」的误导性报错，这里单列成明确的「解析失败」出口。
+     */
+    ParseFailed,
 }
 
 data class PlaybackFailure(
