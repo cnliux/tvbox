@@ -87,7 +87,10 @@ def minor_distance(current: tuple[int, int, int] | None, since: str) -> int | No
 
 def grep_repository(root: Path, token: str) -> bool:
     """在源码文件中查找 token（文件名或文本均算命中），跳过构建产物与 .git。"""
-    skip_dirs = {".git", "build", ".gradle", ".kotlin", "dist", "__pycache__"}
+    skip_dirs = {
+        ".git", "build", ".gradle", ".kotlin", "dist", "__pycache__",
+        ".box-agent-scratch",  # 本地反编译/抓取临时目录（已 gitignore），不参与门禁判定
+    }
     for path in root.rglob("*"):
         if not path.is_file() or any(part in skip_dirs for part in path.parts):
             continue

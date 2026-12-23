@@ -1,3 +1,18 @@
+## v1.0.131
+
+**你会感觉到**：
+
+- 播放页型地址不再被直接喂给 ExoPlayer：解析不出直链时明确提示「视频地址解析失败」并给出重试/换线路出口，不再误报 E-301「容器/编码不支持」。
+- 「重试」对解析失败的线路会清缓存重新解析；农民源这类对无 UA/Referer 请求返回 200 空 body 的播放页也能正常提取直链。
+
+### 修复
+
+- `PlaybackSniffer`：播放页静态直链提取先取原始播放页、再退解析代理页；请求缺失时补浏览器 UA/Referer。未包装的播放页地址（MacCMS `.../play/...html`）也进入页面解析流程；切换集数/Cast 时按需解析后替换 MediaItem。
+- 新增 `PlaybackFailureKind.ParseFailed`：解析不出直链时提示「视频地址解析失败」，不再把 HTML 交给 ExoPlayer；解析失败后点「重试」清缓存并重跑解析，而不是对旧网页地址直接 prepare。
+- `PlayerScreen` / `PlayerSurface` / `PlaybackWatchdog`：补齐播放页判定与失败出口；失败级日志统一 `TLog.e`（只记 host+path）。
+- `JarLoader`：补充 native 保护壳兼容处理；新增 `PlaybackPageDetectTest` 与《排障已知坑.md》。
+- 工具门禁：`pending_todo_lint.py` 跳过 gitignore 的 `.box-agent-scratch/`，避免本地反编译临时目录污染 `verify:grep` 判定。
+
 ## v1.0.130
 
 **你会感觉到**：
