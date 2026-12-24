@@ -147,3 +147,8 @@ tools_dump_classes.py
 hot.xml
 xc_plain.json
 
+# 内部过程文档与资料（只留本地，不入库、不推送）
+资料/
+已知缺陷与防回归清单.md
+排障已知坑.md
+
