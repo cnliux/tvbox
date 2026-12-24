@@ -165,6 +165,8 @@ fun SettingsMobileScreen(
     var netdiskLoginFor by remember { mutableStateOf<NetdiskKind?>(null) }
     // 哔哩哔哩账号页（扫码登录）：全屏覆盖。
     var showBilibiliLogin by remember { mutableStateOf(false) }
+    // 网盘登录页：由设置主页底部的「网盘登录」入口卡进入。
+    var showNetdiskAccounts by remember { mutableStateOf(false) }
 
     if (showBilibiliLogin) {
         BilibiliLoginScreen(
@@ -224,13 +226,22 @@ fun SettingsMobileScreen(
             .background(TvColors.Background)
     ) {
         // 分区块式主页：selectedCategory 为空显示分区卡片主页，否则显示该分区详情（带返回）。
+        // 网盘登录页优先于分类详情：从主页底部入口进入时 selectedCategory 仍为空。
         val currentCategory = selectedCategory
-        if (currentCategory == null) {
+        if (showNetdiskAccounts) {
+            BackHandler { showNetdiskAccounts = false }
+            NetdiskAccountsPage(
+                state = state,
+                onBack = { showNetdiskAccounts = false },
+                onOpenNetdisk = { netdiskLoginFor = it },
+            )
+        } else if (currentCategory == null) {
             MobileSettingsHome(
                 state = state,
                 actions = actions,
                 onOpenCategory = { selectedCategory = it },
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
+                onOpenNetdiskAccounts = { showNetdiskAccounts = true },
             )
         } else {
             MobileSettingsDetailPage(
@@ -239,8 +250,8 @@ fun SettingsMobileScreen(
                 actions = actions,
                 onBack = { selectedCategory = null },
                 onResetCategory = { confirmResetCategory = it },
-                onOpenNetdisk = { netdiskLoginFor = it },
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
+                onOpenNetdiskAccounts = { showNetdiskAccounts = true },
                 onClearPlaybackStats = { confirmClearPlaybackStats = true },
                 onClearHistory = { confirmClearHistory = true },
             )
@@ -257,6 +268,7 @@ private fun MobileSettingsHome(
     actions: TvBoxViewModel,
     onOpenCategory: (SettingsCategory) -> Unit,
     onOpenBilibiliLogin: () -> Unit,
+    onOpenNetdiskAccounts: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var showStorageCleanup by remember { mutableStateOf(false) }
@@ -269,41 +281,6 @@ private fun MobileSettingsHome(
             .background(TvColors.Background)
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
-        // 顶部标题与自定义项统计
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "设置",
-                    color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "运行状态、播放偏好与内容源集中管理",
-                    color = TvColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (deviation > 0) TvColors.Accent.copy(alpha = 0.16f) else TvColors.SurfaceRaised)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = if (deviation > 0) "$deviation 项已自定义" else "全部默认",
-                    color = if (deviation > 0) TvColors.Accent else TvColors.TextSecondary,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -312,6 +289,11 @@ private fun MobileSettingsHome(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // 顶部标题与自定义项统计：作为列表首项随内容滚动（此前固定在列表外，
+            // 一屏只能看到 1 张分类卡，用户要求取消这种固定方式）。
+            item(key = "settings-header") {
+                MobileSettingsHeader(deviation = deviation)
+            }
             item(key = "settings-search") {
                 SettingsSearchField(query = query, onQueryChange = { query = it })
             }
@@ -344,6 +326,14 @@ private fun MobileSettingsHome(
                         category = category,
                         deviation = settingsCategoryDeviationCount(category, state.appSettings),
                         onClick = { onOpenCategory(category) },
+                    )
+                }
+                // 网盘登录与「数据源与网络」解耦：独立入口固定放在分类列表最底部，
+                // 不再埋在「数据源与网络」二级页里翻找。
+                item(key = "settings-netdisk-entry") {
+                    MobileNetdiskEntryCard(
+                        netdiskCount = state.appSettings.netdiskAccounts.values.count { it.isNotBlank() },
+                        onClick = onOpenNetdiskAccounts,
                     )
                 }
             } else {
@@ -391,6 +381,174 @@ private fun MobileSettingsHome(
         StorageCleanupDialog(onDismiss = { showStorageCleanup = false })
     }
 }
+
+/** 主页头部：标题 + 自定义项统计。作为列表首项随内容滚动，不再固定在屏幕顶部。 */
+@Composable
+private fun MobileSettingsHeader(deviation: Int) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 2.dp, end = 2.dp, top = 10.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "设置",
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (deviation > 0) TvColors.Accent.copy(alpha = 0.16f) else TvColors.SurfaceRaised)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = if (deviation > 0) "$deviation 项已自定义" else "全部默认",
+                    color = if (deviation > 0) TvColors.Accent else TvColors.TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+        // 副标题独占整行：此前与右侧统计胶囊挤在同一行，大字号下被压成 3 行。
+        Text(
+            text = "运行状态、播放偏好与内容源集中管理",
+            color = TvColors.TextTertiary,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 设置主页底部的「网盘登录」入口卡：与分类卡同构，放在分类列表最后一项。 */
+@Composable
+private fun MobileNetdiskEntryCard(netdiskCount: Int, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(TvColors.Surface)
+            .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "网盘登录，已登录 $netdiskCount 个"
+            }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF2EE6A6).copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "盘",
+                color = Color(0xFF2EE6A6),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "网盘登录",
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                text = if (netdiskCount > 0) {
+                    "$netdiskCount 个网盘已登录 · 夸克 / 阿里 / 百度 / 115 等"
+                } else {
+                    "未登录 · 夸克 / 阿里 / 百度 / 115 等，登录后支持直链播放"
+                },
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = TvColors.TextTertiary,
+        )
+    }
+}
+
+/** 网盘登录页（设置主页底部入口进入）：集中展示各网盘登录状态，点击进入扫码/账号登录。 */
+@Composable
+private fun NetdiskAccountsPage(
+    state: TvBoxUiState,
+    onBack: () -> Unit,
+    onOpenNetdisk: (NetdiskKind) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TvColors.Background)
+            .windowInsetsPadding(WindowInsets.statusBars),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = TvColors.TextPrimary,
+                )
+            }
+            Text(
+                text = "设置",
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp, top = 8.dp,
+                bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "netdisk-login-section") {
+                ASection("网盘登录") {
+                    NetdiskKind.entries.forEachIndexed { index, kind ->
+                        if (index > 0) SettingsGroupDivider()
+                        val account = NetdiskAuth.accountOf(state.appSettings.netdiskAccounts, kind)
+                        AButtonRow(
+                            title = kind.displayName,
+                            subtitle = if (account != null) {
+                                account.name.ifBlank { "已登录" }
+                            } else {
+                                "未登录 · 扫码后支持直链播放"
+                            },
+                            label = if (account != null) "已登录" else "登录",
+                            onClick = { onOpenNetdisk(kind) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 /** 设置搜索框：圆角、深色底，输入即过滤下方分类与设置项。 */
 @Composable
@@ -505,7 +663,7 @@ private fun QuickActionTile(
             .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = label }
-            .padding(vertical = 12.dp, horizontal = 6.dp),
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -527,8 +685,12 @@ private fun QuickActionTile(
             text = label,
             color = TvColors.TextSecondary,
             style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
+            // 大字号/窄屏下 4 个字的按钮名此前被压成「B站…」，允许两行并居中完整显示。
+            maxLines = 2,
+            minLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -585,8 +747,8 @@ private fun MobileSettingsDetailPage(
     actions: TvBoxViewModel,
     onBack: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
-    onOpenNetdisk: (NetdiskKind) -> Unit,
     onOpenBilibiliLogin: () -> Unit,
+    onOpenNetdiskAccounts: () -> Unit,
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -642,8 +804,8 @@ private fun MobileSettingsDetailPage(
             state = state,
             actions = actions,
             onResetCategory = onResetCategory,
-            onOpenNetdisk = onOpenNetdisk,
             onOpenBilibiliLogin = onOpenBilibiliLogin,
+            onOpenNetdiskAccounts = onOpenNetdiskAccounts,
             onClearPlaybackStats = onClearPlaybackStats,
             onClearHistory = onClearHistory,
         )
@@ -725,8 +887,8 @@ private fun MobileSettingsDetailBody(
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
-    onOpenNetdisk: (NetdiskKind) -> Unit,
     onOpenBilibiliLogin: () -> Unit,
+    onOpenNetdiskAccounts: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -745,7 +907,7 @@ private fun MobileSettingsDetailBody(
                 }
                 MobileSettingCategory.Controls -> ControlsDetail(state, actions)
                 MobileSettingCategory.Search -> SearchDetail(state, actions)
-                MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenNetdisk, onOpenBilibiliLogin)
+                MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenBilibiliLogin, onOpenNetdiskAccounts)
                 MobileSettingCategory.Live -> LiveDetail(state, actions)
                 MobileSettingCategory.Data -> DataDetail(state, actions) {
                     onClearHistory()
@@ -1332,26 +1494,10 @@ private fun ControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 private fun SourcesDetail(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    onOpenNetdisk: (NetdiskKind) -> Unit,
     onOpenBilibiliLogin: () -> Unit = {},
+    onOpenNetdiskAccounts: () -> Unit = {},
 ) {
-    ASection("网盘登录") {
-        NetdiskKind.entries.forEachIndexed { index, kind ->
-            if (index > 0) SettingsGroupDivider()
-            val account = NetdiskAuth.accountOf(state.appSettings.netdiskAccounts, kind)
-            AButtonRow(
-                title = kind.displayName,
-                subtitle = if (account != null) {
-                    account.name.ifBlank { "已登录" }
-                } else {
-                    "未登录 · 扫码后支持直链播放"
-                },
-                label = if (account != null) "已登录" else "登录",
-                onClick = { onOpenNetdisk(kind) },
-            )
-        }
-    }
-    SettingsGroupGap()
+    // 网盘登录已独立成设置主页底部的入口（NetdiskAccountsPage），这里只保留 B 站账号登录。
     ASection("账号登录") {
         val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
         AButtonRow(
@@ -1532,6 +1678,17 @@ private fun SourcesDetail(
             title = "导出 UA 脱敏",
             checked = state.appSettings.uaExportRedacted,
             onCheckedChange = { actions.updateAppSettings { s -> s.copy(uaExportRedacted = it) } },
+        )
+    }
+    // 网盘登录主入口在设置主页底部；这里保留一条末尾快捷入口，
+    // 让「设置搜索 → 网盘」仍能落到具体操作，而不是打开一个没有网盘项的页面。
+    SettingsGroupGap()
+    ASection("网盘") {
+        AButtonRow(
+            title = "网盘登录",
+            subtitle = "夸克 / 阿里 / 百度 / 115 等；设置主页底部也有入口",
+            label = "打开",
+            onClick = onOpenNetdiskAccounts,
         )
     }
 }

@@ -92,6 +92,7 @@ fun AppHeader(
     onLive: () -> Unit = {},
     onPlatformLive: () -> Unit = {},
     onSettings: () -> Unit = {},
+    onScanManage: (() -> Unit)? = null,
     firstActionModifier: Modifier = Modifier,
     titleContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -142,6 +143,10 @@ fun AppHeader(
             HeaderActionButton(text = "电视(4)", onClick = onLive, legacyStyle = true)
             HeaderActionButton(text = "直播(5)", onClick = onPlatformLive, legacyStyle = true)
             HeaderActionButton(text = "设置(6)", onClick = onSettings, legacyStyle = true)
+            if (onScanManage != null) {
+                // 扫码管理：手机扫码即可打开本机远程管理页（源/订阅/日志），免去在电视上按键配置。
+                HeaderActionButton(text = "扫码管理", onClick = onScanManage, legacyStyle = true)
+            }
         }
     }
 }

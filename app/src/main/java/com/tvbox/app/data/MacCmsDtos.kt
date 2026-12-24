@@ -317,6 +317,21 @@ private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
 /** FongMi UrlAdapter 同口径：只裁掉已知请求头后缀，URL 里的 `@`（query/path）必须保留。 */
 private val POSTER_HEADER_SUFFIX = Regex("@(?:Headers|Cookie|Referer|User-Agent)=", RegexOption.IGNORE_CASE)
 
+/**
+ * 采集站镜像域名并列写法：`http://h1,h2,h3/upload/x.jpg`（authority 里逗号分隔多个镜像）。
+ * 直接当 URL 用会得到非法 host（表现为整站海报全灰），这里取第一个镜像。
+ */
+internal fun firstMirrorUrl(raw: String): String {
+    val schemeEnd = raw.indexOf("://")
+    if (schemeEnd <= 0) return raw
+    val rest = raw.substring(schemeEnd + 3)
+    val slash = rest.indexOf('/')
+    val authority = if (slash >= 0) rest.substring(0, slash) else rest
+    if (!authority.contains(',')) return raw
+    val first = authority.split(',').map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return raw
+    return raw.substring(0, schemeEnd + 3) + first + if (slash >= 0) rest.substring(slash) else ""
+}
+
 internal fun stripPosterHeaderSuffix(raw: String): String {
     val match = POSTER_HEADER_SUFFIX.find(raw) ?: return raw
     if (match.range.first == 0) return raw
@@ -333,7 +348,8 @@ private fun normalizePosterUrl(raw: String, apiLine: ApiLine): String {
     if (cleaned.isEmpty()) return ""
     // 生态约定：图片地址可带 `@Header=Value` 后缀（jar 直接拼在 pic 后面），必须截断，
     // 否则 Coil 拿到带 `@...` 的非法 URL，表现为「源有数据但海报全灰」。
-    val bare = stripPosterHeaderSuffix(cleaned).ifEmpty { cleaned }
+    val mirrored = firstMirrorUrl(cleaned)
+    val bare = stripPosterHeaderSuffix(mirrored).ifEmpty { mirrored }
     val siteRoot = runCatching {
         val uri = java.net.URI(apiLine.baseUrls.firstOrNull().orEmpty())
         if (uri.scheme != null && uri.host != null) "${uri.scheme}://${uri.host}" else ""

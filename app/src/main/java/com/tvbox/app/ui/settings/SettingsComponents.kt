@@ -231,7 +231,9 @@ private fun HeroTile(label: String, value: String, modifier: Modifier = Modifier
             color = TvColors.TextPrimary,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            // 窄屏/大字号下「100 个 · 2 条」「B站未登录 · 网盘 2」会被压成「100 个 · …」，
+            // 允许折两行，宁可格子变高也不要丢信息。
+            maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }

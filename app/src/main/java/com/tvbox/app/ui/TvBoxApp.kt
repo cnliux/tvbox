@@ -740,6 +740,7 @@ private fun HomeScreen(
                         onLive = actions::openLive,
                         onPlatformLive = actions::openPlatformLive,
                         onSettings = actions::openSettings,
+                        onScanManage = actions::openRemoteManageDialog,
                         firstActionModifier = Modifier.focusRequester(navigationFocusRequester),
                         titleContent = {
                             HomeSourceDropdownTitle(
@@ -1657,7 +1658,8 @@ private fun MovieGrid(
             } else {
                 itemsIndexed(
                     state.movies,
-                    key = { _, movie -> "${movie.apiLineId}-${movie.id}" },
+                    // 分类页可能返回重复影片（同站同 id），key 必须带下标，否则 Compose 直接崩。
+                    key = { index, movie -> "${movie.apiLineId}-${movie.id}-$index" },
                 ) { index, movie ->
                     val focusKey = "${movie.apiLineId}:${movie.id}"
                     MoviePosterCard(
@@ -1897,10 +1899,11 @@ private fun MobileHomeFeed(
                             )
                         }
                     } else {
-                        items(
+                        itemsIndexed(
                             state.movies,
-                            key = { "${it.apiLineId}-${it.id}" },
-                        ) { movie ->
+                            // 分类页可能返回重复影片（同站同 id），key 必须带下标，否则 Compose 直接崩。
+                            key = { index, movie -> "${movie.apiLineId}-${movie.id}-$index" },
+                        ) { _, movie ->
                             MoviePosterCard(
                                 movie = movie,
                                 onClick = { actions.openDetail(movie.id) },

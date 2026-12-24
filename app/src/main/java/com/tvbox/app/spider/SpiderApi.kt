@@ -4,6 +4,8 @@ import com.github.catvod.crawler.Spider
 import com.github.catvod.crawler.SpiderNull
 import com.tvbox.app.data.MacCmsApi
 import com.tvbox.app.data.MacCmsResponse
+import com.tvbox.app.data.firstMirrorUrl
+import com.tvbox.app.data.VodDto
 import com.tvbox.app.util.TLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -117,7 +119,9 @@ internal class SpiderApi(
             if (candidate.isEmpty()) return@map vod
             // 生态约定：图片地址可带 `@Header=Value` 后缀（jar 直接拼在 pic 后面），必须截断，
             // 否则 Coil 拿到带 `@...` 的非法 URL，表现为「源有数据但海报全灰」。
-            val bare = candidate.substringBefore('@').trim().ifEmpty { candidate }
+            // 镜像域名并列（`http://h1,h2,h3/path`）：取第一个，否则 host 非法。
+            val mirrored = firstMirrorUrl(candidate)
+            val bare = mirrored.substringBefore('@').trim().ifEmpty { mirrored }
             val fixed = SpiderProxyServer.resolveIfProxy(bare)
             val final = when {
                 // 协议相对地址补 https（Coil 不认 // 开头的地址）。
@@ -191,7 +195,8 @@ internal class SpiderApi(
                     // 详情：ids 可能是逗号分隔多 id。只返回原始线路，不再批量 playerContent。
                     // 与 FongMi 对齐：占位 id 在播放时按当前集逐条解析。
                     val idList = ids.split(',').filter { it.isNotBlank() }
-                    parse(spider.detailContent(idList))
+                    val parsedDetail = parse(spider.detailContent(idList))
+                    parsedDetail.copy(list = fillMissingVodIds(parsedDetail.list, idList))
                 }
                 !keyword.isNullOrBlank() -> {
                     // 站点级 searchable=0：对齐 FongMi Site.isSearchable()，该源不提供搜索能力，
@@ -269,5 +274,16 @@ internal class SpiderApi(
         if (playbackCache.size >= MAX_PLAYBACK_CACHE_ENTRIES) playbackCache.clear()
         playbackCache[key] = entry
         entry
+    }
+}
+
+/**
+ * 详情响应缺 `vod_id` 时用请求 id 回填（部分 spider 的详情不回 id，分类给的 id 就是详情页 URL）。
+ * 多 id 时按下标对应，超出部分复用最后一个；id 已存在则原样保留。
+ */
+internal fun fillMissingVodIds(list: List<VodDto>, ids: List<String>): List<VodDto> {
+    if (list.isEmpty() || ids.isEmpty() || list.none { it.vodId.isBlank() }) return list
+    return list.mapIndexed { index, vod ->
+        if (vod.vodId.isNotBlank()) vod else vod.copy(vodId = ids.getOrElse(index) { ids.last() })
     }
 }

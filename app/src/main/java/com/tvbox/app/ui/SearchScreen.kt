@@ -1345,7 +1345,7 @@ private fun SearchResultsPanel(
                 ) {
                     itemsIndexed(
                         items = displayMovies,
-                        key = { _, movie -> "${movie.apiLineId}-${movie.id}" },
+                        key = { index, movie -> "${movie.apiLineId}-${movie.id}-$index" },
                     ) { index, movie ->
                         SearchResultCard(
                             movie = movie,
@@ -1884,7 +1884,7 @@ internal fun MobileSearchScreen(
                                 )
                             }
                             if (!collapsed) {
-                                items(group.movies, key = { "${group.sourceId}-${it.id}" }) { movie ->
+                                itemsIndexed(group.movies, key = { index, movie -> "${group.sourceId}-${movie.id}-$index" }) { _, movie ->
                                     SearchResultCardMobile(
                                         movie = movie,
                                         showSourceBadge = state.searchSourceFilter.isEmpty(),
