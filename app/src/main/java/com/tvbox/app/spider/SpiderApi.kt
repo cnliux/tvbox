@@ -306,6 +306,21 @@ internal class SpiderApi(
         playbackCache[key] = entry
         entry
     }
+
+    /**
+     * 排障探针：原样返回 `playerContent(flag, id, vipFlags)` 的响应（截断 200 字）。
+     *
+     * 起播失败时 `resolvePlayback` 只回 null，看不到站点到底说了什么；FongMi 会把 `Result.msg`
+     * 直接展示给用户（例如「未扫码登录」「链接失效」）。巡检/诊断据此给出可归因的原因。
+     */
+    override suspend fun probePlayback(flag: String, id: String): String? = withContext(Dispatchers.IO) {
+        val spider = spider() ?: return@withContext null
+        runCatching { spider.playerContent(flag, id, emptyList()) }
+            .onFailure { TLog.w("SpiderApi") { "playerContent 探针 $flag/$id 抛异常: ${it.message}" } }
+            .getOrNull()
+            ?.trim()
+            ?.take(200)
+    }
 }
 
 /**

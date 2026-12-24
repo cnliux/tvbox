@@ -6,6 +6,8 @@ import com.tvbox.app.spider.PlaybackPlayUrl
 import com.tvbox.app.spider.SpiderSourceCodec
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * 分类巡检：走「分类（优先电影）→ 条目 → 详情 → 首集取流」这条真实观看链路。
@@ -29,6 +31,10 @@ internal object CategoryAuditRunner {
         val stage: String,
         val ok: Boolean,
         val detail: String,
+        /** FongMi `ParseJob.startWeb` 路径：需要 WebView/解析接口嗅探才能出媒体地址。 */
+        val needsSniff: Boolean = false,
+        /** 只给 magnet/BT：需要客户端模块（FongMi 走迅雷模块），不是站点失效。 */
+        val needsClient: Boolean = false,
     )
 
     /** 爬虫类型标签：jar/csp_Xxx、js/xxx.js、py/xxx.py、http(MacCMS)。 */
@@ -81,6 +87,14 @@ internal object CategoryAuditRunner {
         val play = update.movie.playSources.firstOrNull { it.episodes.isNotEmpty() }
             ?: return Outcome(line.name, crawler, target.name, "详情", false, "详情无播放线路（${movie.name}）")
         val episode = play.episodes.first()
+        // 115/ed2k 离线摘要（`hash+hash+片名.mp4`）看着像媒体文件名，实际要网盘客户端转存；
+        // FongMi 里同样交给 Thunder/网盘模块，不算直链。
+        offlineSummary(episode.url)?.let {
+            return Outcome(
+                line.name, crawler, target.name, "取流", true,
+                "网盘离线摘要（ed2k/115），需网盘客户端：${it.take(80)}", needsClient = true,
+            )
+        }
         mediaTarget(episode.url)?.let {
             return Outcome(line.name, crawler, target.name, "取流", true, "直链 ${it.take(140)}")
         }
@@ -98,37 +112,70 @@ internal object CategoryAuditRunner {
                 crawler,
                 target.name,
                 "取流",
-                false,
-                "磁力链，需 BT/网盘客户端解析（${playId.take(80)}）",
+                true,
+                "磁力链：需 BT/网盘客户端（FongMi 走迅雷模块）${playId.take(70)}",
+                needsClient = true,
             )
         }
         val resolved = withTimeoutOrNull(budgetMs) {
             repository.resolvePlayback(line.id, flag, playId)
         }
         if (resolved.isNullOrBlank()) {
+            // FongMi 起播失败会把 Result.msg 展示给用户；这里同样取站点自述，
+            // 避免把「需扫码登录」「链接失效」一律归成「未返回地址」。
+            val probe = withTimeoutOrNull(PROBE_MS) { repository.probePlayback(line.id, flag, playId) }
             return Outcome(
                 line.name,
                 crawler,
                 target.name,
                 "取流",
                 false,
-                "playerContent 未返回地址（flag=$flag, id=${playId.take(100)}）",
+                "playerContent 未返回地址${probeReason(probe)}（flag=$flag）",
+            )
+        }
+        val inner = PlaybackPlayUrl.decode(resolved)
+        offlineSummary(resolved)?.let {
+            return Outcome(
+                line.name, crawler, target.name, "取流", true,
+                "网盘离线摘要（ed2k/115），需网盘客户端：${it.take(80)}", needsClient = true,
             )
         }
         val media = mediaTarget(resolved)
-        return if (media != null) {
-            Outcome(line.name, crawler, target.name, "取流", true, "解析出 ${media.take(140)}")
-        } else {
-            // 拿到的是网页/占位地址：真实播放要靠解析接口嗅探，审计里不判定为「能播」。
-            Outcome(
+        return when {
+            // FongMi 口径：`parse=1`（或 jx=1）的网页地址不是失败，ParseJob 会启动 WebView 嗅探。
+            inner?.needsSniff == true -> Outcome(
+                line.name,
+                crawler,
+                target.name,
+                "取流",
+                true,
+                "需嗅探解析（parse=1，FongMi 走 WebView）：${inner.url.take(110)}",
+                needsSniff = true,
+            )
+            media != null -> Outcome(line.name, crawler, target.name, "取流", true, "解析出直链 ${media.take(140)}")
+            // 既不是媒体、也没被标 parse：FongMi 会直接把这个地址交给播放器，实际必失败。
+            else -> Outcome(
                 line.name,
                 crawler,
                 target.name,
                 "取流",
                 false,
-                "playerContent 返回非媒体地址，需解析接口嗅探（${resolved.take(100)}）",
+                "返回非媒体地址且未标记 parse（${resolved.take(110)}）",
             )
         }
+    }
+
+    /** 探针预算：只在已经确认取不到地址后跑一次，别让它把整站预算吃满。 */
+    private const val PROBE_MS = 8_000L
+
+    /** 把 playerContent 原始响应压成一句可读原因：优先取站点自述的 `msg`。 */
+    private fun probeReason(raw: String?): String {
+        if (raw.isNullOrBlank()) return "（探针无响应）"
+        val msg = runCatching {
+            kotlinx.serialization.json.Json.parseToJsonElement(raw)
+                .jsonObject["msg"]?.jsonPrimitive?.content
+        }.getOrNull()
+        return if (!msg.isNullOrBlank()) "（站点提示：$msg）" else "（原始响应：${raw.take(100)}）"
     }
 
     /**
@@ -145,19 +192,50 @@ internal object CategoryAuditRunner {
     /** 取出可播地址：先解 `tvbox-play://` 包装（Bili 本地代理等），再按媒体扩展名判定。 */
     private fun mediaTarget(raw: String): String? {
         val url = PlaybackPlayUrl.decode(raw)?.url ?: raw
-        return url.takeIf { MEDIA_URL_REGEX.containsMatchIn(it.trim()) }
+        val trimmed = url.trim()
+        // 本地代理（FongMi/catvod 的 `/proxy?do=...`）本身就是可播入口，扩展名在查询参数里。
+        if (LOCAL_PROXY_REGEX.containsMatchIn(trimmed)) return trimmed
+        return trimmed.takeIf { MEDIA_URL_REGEX.containsMatchIn(it) }
     }
 
-    /** 生成 Markdown 报告：失败站点逐条列出爬虫类型与失败环节。 */
+    private val LOCAL_PROXY_REGEX = Regex(
+        "^https?://(?:127\\.0\\.0\\.1|localhost)(?::\\d+)?/(?:proxy|tvbox)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * 115 离线/ed2k 摘要：`<hash>+<hash>[_<hash>]+<片名>.mp4`。
+     * 实测站点写法是 `hash+hash_hash+片名.mp4`（第二段用 `_` 拼了两个 hash），
+     * 只按 `hash+hash+` 匹配会漏判，把网盘摘要当成直链。
+     */
+    private val ED2K_LIKE_REGEX = Regex("^[0-9a-fA-F]{8,}\\+[0-9a-fA-F]{8,}[0-9a-fA-F_]*\\+")
+
+    private fun offlineSummary(raw: String): String? {
+        val url = PlaybackPlayUrl.decode(raw)?.url ?: raw
+        val trimmed = url.trim()
+        return trimmed.takeIf { ED2K_LIKE_REGEX.containsMatchIn(it) }
+    }
+
+    /**
+     * 生成 Markdown 报告。
+     *
+     * 分档对齐 FongMi 起播语义：直链可播 / 需嗅探（`ParseJob.startWeb`）/ 需客户端模块（magnet）/
+     * 真失败。把「需嗅探」并进失败会重演旧版误判——FongMi 下这类站点是能播的。
+     */
     fun toMarkdown(outcomes: List<Outcome>, totalSites: Int, generatedAt: String): String {
-        val failed = outcomes.filterNot { it.ok }
-        val okCount = outcomes.count { it.ok }
+        val direct = outcomes.filter { it.ok && !it.needsSniff && !it.needsClient }
+        val sniff = outcomes.filter { it.ok && it.needsSniff && !it.needsClient }
+        val client = outcomes.filter { it.needsClient }
+        val failed = outcomes.filter { !it.ok }
         return buildString {
-            appendLine("# 分类巡检报告（电影分类 → 详情 → 取流）")
+            appendLine("# 分类巡检报告（电影分类 → 详情 → 取流，FongMi 口径）")
             appendLine()
             appendLine("- 生成时间：$generatedAt")
             appendLine("- 参与巡检：${outcomes.size} 站（全部视频源 $totalSites 个，已跳过网盘/音乐/直播等非采集站）")
-            appendLine("- 结果：可用 $okCount，失败 ${failed.size}")
+            appendLine(
+                "- 结果：直链可播 ${direct.size}，需嗅探可播 ${sniff.size}，" +
+                    "需客户端模块 ${client.size}，不可用 ${failed.size}",
+            )
             appendLine()
             appendLine("## 失败站点")
             appendLine()
@@ -174,15 +252,23 @@ internal object CategoryAuditRunner {
                 }
             }
             appendLine()
-            appendLine("## 可用站点")
+            appendLine("## 可播站点")
             appendLine()
-            if (okCount == 0) {
+            if (direct.isEmpty() && sniff.isEmpty() && client.isEmpty()) {
                 appendLine("无。")
             } else {
-                appendLine("| 站点 | 爬虫 | 分类 | 结果 |")
-                appendLine("| --- | --- | --- | --- |")
-                outcomes.filter { it.ok }.forEach { item ->
-                    appendLine("| ${cell(item.siteName)} | ${cell(item.crawler)} | ${cell(item.category)} | ${cell(item.detail)} |")
+                appendLine("| 站点 | 爬虫 | 分类 | 方式 | 结果 |")
+                appendLine("| --- | --- | --- | --- | --- |")
+                (direct + sniff + client).forEach { item ->
+                    val mode = when {
+                        item.needsClient -> "需客户端模块"
+                        item.needsSniff -> "需嗅探"
+                        else -> "直链"
+                    }
+                    appendLine(
+                        "| ${cell(item.siteName)} | ${cell(item.crawler)} | ${cell(item.category)} | " +
+                            "$mode | ${cell(item.detail)} |",
+                    )
                 }
             }
         }

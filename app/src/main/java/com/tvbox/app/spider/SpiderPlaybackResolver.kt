@@ -154,14 +154,19 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
         else -> ""
     }
     // parse=1 但有 playUrl 代理时 url 允许是网页地址（交给嗅探/json 解析）。
-    val needsParse = when (val parseEl = root["parse"]) {
-        null -> false
-        is JsonPrimitive -> parseEl.booleanOrNull ?: (parseEl.intOrNull != 0)
-        else -> false
-    }
+    // FongMi `Result.needParse()` 是 `parse == 1 || jx == 1`：只认 parse 会让返回 jx=1 的站点
+    // 被当成直链，播放器直接拿到网页地址报容器错误。
+    val needsParse = parseFlag(root["parse"]) || parseFlag(root["jx"])
     if (url.isBlank()) return null
     if (!needsParse && playUrl.isBlank() && !isDirectPlayableUrl(url)) return null
     return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl, format = format)
+}
+
+/** `parse`/`jx` 既可能是布尔也可能是 0/1 数字（各 jar 写法不一）。 */
+private fun parseFlag(element: kotlinx.serialization.json.JsonElement?): Boolean {
+    val primitive = element as? JsonPrimitive ?: return false
+    if (primitive.isString) return primitive.content.trim() == "1"
+    return primitive.booleanOrNull ?: (primitive.intOrNull != 0)
 }
 
 /**

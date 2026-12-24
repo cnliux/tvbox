@@ -265,6 +265,23 @@ class DefaultMovieRepository(
         }
     }
 
+    /** 排障探针：与 resolvePlayback 同一条线路解析，但返回爬虫原始响应，用于归因。 */
+    override suspend fun probePlayback(apiLineId: String, flag: String, id: String): String? {
+        if (id.isBlank()) return null
+        val line = allApiLines.firstOrNull { it.id == apiLineId }
+            ?: apiLines.firstOrNull { it.id == apiLineId }
+            ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                withFallback(line, budgetMs = PLAYBACK_RESOLVE_TIMEOUT_MS) { api ->
+                    api.probePlayback(flag, id)
+                }
+            }.onFailure { error ->
+                TLog.d(TAG) { "probePlayback failed: lineId=${line.id} flag=$flag ${error.message}" }
+            }.getOrNull()
+        }
+    }
+
     override suspend fun getResumeDetail(apiLineId: String, id: Int): Movie? = withContext(Dispatchers.IO) {
         // 历史里的 movieId 属于原源的数字命名空间；源被删除/禁用后回退到第一个可用源
         // 会用同一个 id 打开另一部影片。这里宁可返回 null 让调用方提示“源已变更”，也不跨源猜片。

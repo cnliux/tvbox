@@ -3806,9 +3806,9 @@ class TvBoxViewModel(
             _state.update {
                 it.copy(source = it.source.copy(auditRunning = true, auditSummary = "分类巡检中 0/${lines.size}"))
             }
-            // 单环节预算：失败站点会等满预算，100 站 × 45s / 3 并发 ≈ 25 分钟，太久；
-            // 分类巡检只看「能不能走通」，15s 量级足够，失败也更快暴露。
-            val budget = _state.value.appSettings.perSourceTimeoutMs.coerceIn(5_000L, 20_000L)
+            // 单环节预算：FongMi 起播没有硬超时，*Amns 系站点首次解包普遍要 20s+，
+            // 15s 会把「慢」记成「死」。放到 30s 上限，失败站点各环节最多等满一次。
+            val budget = _state.value.appSettings.perSourceTimeoutMs.coerceIn(10_000L, 30_000L)
             runCatching {
                 val dir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
                 java.io.File(dir, "category-audit.started").writeText("${lines.size} sites\n")
@@ -3855,12 +3855,18 @@ class TvBoxViewModel(
                     java.io.File(dir, "category-audit.md").apply { writeText(report) }.absolutePath
                 }.getOrNull()
                 val failed = outcomes.count { !it.ok }
+                val direct = outcomes.count { it.ok && !it.needsSniff && !it.needsClient }
+                val sniff = outcomes.count { it.ok && it.needsSniff && !it.needsClient }
+                val client = outcomes.count { it.needsClient }
                 _state.update {
                     it.copy(
                         source = it.source.copy(
                             auditRunning = false,
                             auditSummary = buildString {
-                                append("分类巡检完成：可用 ${outcomes.size - failed}/${outcomes.size}；失败 $failed")
+                                append(
+                                    "分类巡检完成：直链 $direct / 需嗅探 $sniff / 需客户端 $client；" +
+                                        "不可用 $failed（共 ${outcomes.size}）",
+                                )
                                 if (path != null) append("\n报告：$path")
                             },
                         ),

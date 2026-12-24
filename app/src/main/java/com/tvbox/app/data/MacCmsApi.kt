@@ -30,6 +30,12 @@ interface MacCmsApi {
      * 普通 MacCMS HTTP 源不需要，默认 null；返回值是 tvbox-play 包装串（或直链）。
      */
     suspend fun resolvePlayback(flag: String, id: String): String? = null
+
+    /**
+     * 排障探针：原样返回爬虫对 playerContent 的响应（普通 MacCMS 源不需要，默认 null）。
+     * 对齐 FongMi `Result.msg` 的用途——起播拿不到地址时给出站点自己的提示。
+     */
+    suspend fun probePlayback(flag: String, id: String): String? = null
 }
 
 object MacCmsNetwork {

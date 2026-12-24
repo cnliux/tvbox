@@ -58,6 +58,12 @@ interface MovieRepository {
     suspend fun resolvePlayback(apiLineId: String, flag: String, id: String): String? = null
 
     /**
+     * 排障探针：原样返回该线路爬虫对 playerContent 的响应（含站点自述的 msg），
+     * 供巡检/诊断把「拿不到地址」细分成「需登录」「链接失效」等原因。默认不实现。
+     */
+    suspend fun probePlayback(apiLineId: String, flag: String, id: String): String? = null
+
+    /**
      * 原源失效时的跨源同名找片：在其余已启用源（按健康分、跳过熔断冷却中的源）里
      * 按片名匹配并返回带播放线路的完整详情；找不到返回 null。
      *

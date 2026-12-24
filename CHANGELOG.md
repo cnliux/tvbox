@@ -1,3 +1,24 @@
+## v1.0.135
+
+**你会感觉到**：
+
+- 「设置 → 视频源 → 分类巡检（电影分类）」改按 FongMi 口径判定：`parse=1` 的网页地址算「需嗅探可播」（FongMi 会起 WebView 嗅探），磁力/115 离线摘要算「需客户端模块」，不再一律记成站点失效。
+- 新增 `资料/XC分类巡检报告-FongMi口径.md`：同一订阅重跑后 45 站可播（直链 35 + 需嗅探 2 + 需客户端 8）、40 站不可用；上一版报告把其中 15 站判错。
+- 新增 FongMi 播放解析追踪工具 `资料/fongmi-TV/playtrace/`：给它打补丁后，`adb logcat -s PlayerTrace:V` 能看到 playerContent 入参/Result 字段/选中的 Extractor/嗅探结果，用来核对我们的解析是否与上游一致。
+
+### 修复
+
+- `CategoryAuditRunner`：取流判定改为三档（直链 / 需嗅探 / 需客户端），并新增本地代理（`127.0.0.1/proxy`）与 115 离线摘要（`hash+hash+片名.mp4`）识别；失败时调用探针取站点自述原因。
+- `CategoryAuditRunner`：单环节预算下限放宽（10–30s），`*Amns` 壳首次解包慢不再被判成「死站」。
+- `SpiderPlaybackResolver`：`needsParse` 改为 `parse=1 || jx=1`，对齐 FongMi `Result.needParse()`；此前返回 `jx=1` 的站点会被当成直链交给播放器。
+- `RepositoryContracts` / `MovieRepository` / `MacCmsApi` / `SpiderApi`：新增 `probePlayback` 探针，原样返回爬虫的 playerContent 响应（含 `msg`），把「未返回地址」细分成「站点提示需登录/链接失效」。
+- `TvBoxViewModel`：巡检摘要与报告按「直链 / 需嗅探 / 需客户端 / 不可用」分档统计。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`、`:app:assembleRelease` 通过。
+- 真机 192.168.1.37 连续四轮巡检：修正前「32 可播 / 53 不可用」，修正后「45 可播 / 40 不可用」，15 站改判有逐站证据。
+
 ## v1.0.134
 
 **你会感觉到**：
