@@ -674,7 +674,10 @@ private fun PlayerClockOverlay(modifier: Modifier = Modifier) {
             delay(1_000L)
         }
     }
-    val locale = java.util.Locale.getDefault()
+    // 必须读可观察的配置 locale：`Locale.getDefault()` 在 Compose 里不随语言切换触发重组
+    // （lint NonObservableLocale 也会直接判 error），日期格式可能一直停在旧语言。
+    val locales = androidx.compose.ui.platform.LocalConfiguration.current.locales
+    val locale = if (locales.isEmpty) java.util.Locale.ROOT else locales[0]
     val time = remember(nowMs / 60_000L) {
         java.text.SimpleDateFormat("HH:mm", locale).format(java.util.Date(nowMs))
     }
