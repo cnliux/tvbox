@@ -179,7 +179,7 @@ internal suspend fun cacheEntryFor(
     val format = normalizePlaybackFormat(content.format)
     if (content.playUrl.startsWith("json:", ignoreCase = true)) {
         val apiUrl = content.playUrl.substring(5).trim() + content.url
-        val resolved = runCatching { fetchJsonParseUrl(apiUrl, content.headers) }
+        val resolved = runCatching { fetchJsonParseUrl(apiUrl, content.headers, timeoutSec) }
             .onFailure { TLog.w("SpiderApi") { "json 解析接口失败: ${it.message}" } }
             .getOrNull()
         // 解析接口可能额外返回 header（如防盗链 Referer），与 playerContent 的 header 合并。
@@ -219,19 +219,28 @@ internal suspend fun cacheEntryFor(
 /** JSON 解析代理（FongMi ParseJob.jsonParse 口径）：GET apiUrl，返回 JSON 里的 `url`（或 `data.url`）+ 可选 header。 */
 private data class JsonParseResult(val url: String, val headers: Map<String, String>)
 
-private fun fetchJsonParseUrl(apiUrl: String, headers: Map<String, String>): JsonParseResult {
-    val client = com.tvbox.app.data.network.HttpClients.content
+private fun fetchJsonParseUrl(apiUrl: String, headers: Map<String, String>, timeoutSec: Int = 0): JsonParseResult {
+    val base = com.tvbox.app.data.network.HttpClients.content
+    val client = if (timeoutSec > 0) {
+        base.newBuilder()
+            .callTimeout(timeoutSec.toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(timeoutSec.coerceAtMost(15).toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(timeoutSec.toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    } else {
+        base
+    }
     val builder = okhttp3.Request.Builder().url(apiUrl).get()
     headers.forEach { (key, value) -> builder.header(key, value) }
     return client.newCall(builder.build()).execute().use { response ->
         if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
         val body = response.body?.string().orEmpty()
         val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: throw java.io.IOException("响应不是 JSON")
+            ?: throw java.io.IOException("???? JSON")
         val data = root["data"] as? kotlinx.serialization.json.JsonObject
         val url = (root["url"] as? JsonPrimitive)?.content?.trim()
             ?: (data?.get("url") as? JsonPrimitive)?.content?.trim().orEmpty()
-        if (url.isBlank()) throw java.io.IOException("响应缺少 url 字段")
+        if (url.isBlank()) throw java.io.IOException("???? url ??")
         JsonParseResult(url = url, headers = parseHeaderField(root["header"]))
     }
 }

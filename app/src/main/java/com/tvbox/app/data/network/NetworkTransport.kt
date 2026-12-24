@@ -103,11 +103,14 @@ object HttpClients {
             // 拦截，HTTPS→HTTP 降级后的明文请求会绕过守卫（含内置域明文拦截与统计）。
             .addInterceptor(RedirectTrackingInterceptor(onRedirect = redirectTracker::recordHop))
             .addInterceptor(cleartextGuard)
+            .addInterceptor(SubscriptionNetworkOverrides.RequestInterceptor)
             .followRedirects(false)          // 禁止 OkHttp 自动跟随，交给上方拦截器手工跟进。
             .followSslRedirects(false)
             // T1-05/06：分层 DNS。默认 NetworkPolicy 三档全关，直接委托 Dns.SYSTEM，
-            // 与接线前行为一致；用户开启 DoH/竞速后由 ParallelDns 接管。
-            .dns(ParallelDns(NetworkPolicies.default))
+            // 订阅 doh/hosts 生效时由 SubscriptionNetworkOverrides 动态替换 delegate。
+            .dns(SubscriptionNetworkOverrides.DnsBridge)
+            // FongMi 订阅 proxy[]：按 host 选代理，未命中回落系统 ProxySelector。
+            .proxySelector(SubscriptionNetworkOverrides.ProxyBridge)
             // T1-01：显式限定连接池（5 空余 / 5 分钟），避免多 client 各自建池把弱盒 FD/内存吃满。
             // 常量与 NetworkPolicy 共用同一来源（见 NetworkPolicy.kt），防止两套口径漂移。
             .connectionPool(okhttp3.ConnectionPool(DEFAULT_MAX_IDLE_CONNECTIONS, DEFAULT_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS))

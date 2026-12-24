@@ -73,6 +73,9 @@ object SourceConfigCodec {
             when (root) {
                 is JsonArray -> parseSourcesArray(root)
                 is JsonObject -> {
+                    // FongMi VodConfig：`msg` 存在即错误讯息，停止载入整份配置。
+                    val stopMessage = root.stringOrNull("msg")?.trim().orEmpty()
+                    if (stopMessage.isNotEmpty()) return Result(imported = null, error = stopMessage)
                     // webtv config.json（含 spider 站点）优先；否则按普通 TVBox / sources 处理。
                     if (isWebTvConfig(root)) parseWebTvConfig(text, root)
                     else parseObject(root)
@@ -146,8 +149,14 @@ object SourceConfigCodec {
                         filterable = site.filterable != 0,
                         header = headerJson(siteHeaderMap(site)),
                         categories = site.categoriesAsString(),
+                        changeable = site.changeable != 0,
                         click = site.click,
                         timeoutSec = site.timeout,
+                        playUrl = site.playUrl,
+                        danmaku = site.danmaku,
+                        hide = site.hide,
+                        indexs = site.indexs,
+                        lang = site.lang,
                     )
                     lines += CustomVideoApiLine(
                         id = "spider_${stableId("$api|${site.key}")}",
@@ -285,10 +294,18 @@ object SourceConfigCodec {
                             type = type?.toInt()
                                 ?: if (api.startsWith("csp_", ignoreCase = true)) 3 else 4,
                             searchable = item.intOrNull("searchable")?.let { it != 0L } ?: true,
-                            quickSearch = item.intOrNull("quickSearch")?.let { it != 0L } ?: false,
+                            quickSearch = item.intOrNull("quickSearch")?.let { it != 0L } ?: true,
                             filterable = item.intOrNull("filterable")?.let { it != 0L } ?: true,
                             header = headerJson(mergeSiteUa(parseHeader(item["header"]), item.stringOrNull("ua").orEmpty())),
                             categories = item.jsonFieldAsString("categories"),
+                            changeable = item.intOrNull("changeable")?.let { it != 0L } ?: true,
+                            click = item.stringOrNull("click").orEmpty(),
+                            timeoutSec = item.intOrNull("timeout")?.toInt() ?: 0,
+                            playUrl = item.stringOrNull("playUrl").orEmpty(),
+                            danmaku = item.intOrNull("danmaku")?.toInt() ?: 1,
+                            hide = item.intOrNull("hide")?.toInt() ?: 0,
+                            indexs = item.intOrNull("indexs")?.toInt() ?: 0,
+                            lang = item.stringOrNull("lang").orEmpty(),
                         )
                     }
                     else -> {
@@ -464,9 +481,9 @@ object SourceConfigCodec {
     }
 
     /**
-     * 把 spider 站点编码进伪 URL 生成 CustomVideoApiLine。site 原始字段
-     * （type/ext/jar/searchable/quickSearch/filterable/header/categories）全部随伪 URL 携带，
-     * 不在导入阶段丢弃。
+     * 把 spider 站点编码进伪 URL 生成 CustomVideoApiLine。FongMi Site 原始字段
+     * （type/ext/jar/searchable/quickSearch/filterable/header/categories/click/timeout/
+     * playUrl/danmaku/hide/indexs/lang）全部随伪 URL 携带，不在导入阶段丢弃。
      */
     private fun spiderPseudoLine(
         api: String,
@@ -480,6 +497,14 @@ object SourceConfigCodec {
         filterable: Boolean,
         header: String,
         categories: String,
+        click: String = "",
+        timeoutSec: Int = 0,
+        playUrl: String = "",
+        danmaku: Int = 1,
+        hide: Int = 0,
+        indexs: Int = 0,
+        lang: String = "",
+        changeable: Boolean = true,
     ): CustomVideoApiLine {
         val source = com.tvbox.app.spider.SpiderSource(
             api = api,
@@ -493,6 +518,14 @@ object SourceConfigCodec {
             filterable = filterable,
             header = header,
             categories = categories,
+            click = click,
+            timeoutSec = timeoutSec,
+            playUrl = playUrl,
+            danmaku = danmaku,
+            hide = hide,
+            indexs = indexs,
+            lang = lang,
+            changeable = changeable,
         )
         return CustomVideoApiLine(
             id = "spider_${stableId("$api|$siteKey")}",

@@ -221,7 +221,11 @@ data class VodDto(
  * 直链（含 pan/quark 自定义 scheme）保持原样，避免多一次无意义请求。
  */
 private fun markSpiderPlaceholders(sources: List<PlaySource>, apiLine: ApiLine): List<PlaySource> {
-    val isSpider = apiLine.baseUrls.firstOrNull()?.let(SpiderSourceCodec::isSpiderUrl) == true
+    // 双口径判定：baseUrl 是 spider 伪 URL，或行 id 来自 spider_ 前缀（自定义源重建时 baseUrl 可能被归一）。
+    // 只要漏判一次，占位 id（如 `NBY-...|...@end`）就会被当作 URL 交给 ExoPlayer，
+    // 报 2001/3003 的误导性错误——因此这里宁可多包一层。
+    val isSpider = apiLine.baseUrls.firstOrNull()?.let(SpiderSourceCodec::isSpiderUrl) == true ||
+        apiLine.id.startsWith("spider_")
     if (!isSpider) return sources
     return sources.map { source ->
         source.copy(

@@ -481,7 +481,9 @@ fun MediaCard(
             narrowCard -> MaterialTheme.typography.titleSmall
             else -> MaterialTheme.typography.titleMedium
         }
-        val cardTitleLines = if (touchMode && narrowCard) 2 else 1
+        // 触摸端（手机/平板）统一两行：片名常带「第几季」「年份」「别名」，单行会被截得只剩半句。
+        // TV 端仍单行——遥控器焦点列表靠等高卡片对齐，两行会破坏行高节奏。
+        val cardTitleLines = if (touchMode) 2 else 1
         val cardSubtitleStyle = when {
             !touchMode -> MaterialTheme.typography.labelMedium
             narrowCard -> MaterialTheme.typography.labelMedium
@@ -500,7 +502,8 @@ fun MediaCard(
         val subtitleTextHeight = with(density) {
             (cardSubtitleStyle.effectiveLineHeight() * cardSubtitleLines).toDp()
         }
-        val fixTextBlock = touchMode && narrowCard
+        // 两行片名需要固定文字区高度，否则同行卡片会因片名长短参差变形；触摸端全部启用。
+        val fixTextBlock = touchMode
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier

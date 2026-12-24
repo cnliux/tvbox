@@ -56,9 +56,20 @@ class TvBoxApplication : Application() {
             runCatching {
                 val store = com.tvbox.app.spider.WebTvConfigStore(this@TvBoxApplication)
                 val rawConfig = store.raw()
+                val config = store.config()
                 com.tvbox.app.spider.ParseRegistry.installFrom(rawConfig)
                 com.tvbox.app.spider.WebRuleRegistry.installFrom(rawConfig)
-                com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(store.config())
+                // 主网络覆盖（DoH / hosts / proxy / headers / flags）此前只在导入订阅时安装一次，
+                // 进程重启后 DnsBridge 与 ProxyBridge 都回到默认，订阅声明的按 host 代理与 DNS 覆盖失效。
+                // 这里按当前生效配置重放；单独 runCatching，避免外部数组拉取失败连累下面的 jar 信任锚点恢复。
+                runCatching {
+                    if (config != null) {
+                        com.tvbox.app.data.network.SubscriptionNetworkOverrides.install(config)
+                    } else {
+                        com.tvbox.app.data.network.SubscriptionNetworkOverrides.clear()
+                    }
+                }.onFailure { com.tvbox.app.util.TLog.w("TVBoxStartup") { "主网络覆盖恢复失败：${it.message}" } }
+                com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(config)
             }.onFailure { com.tvbox.app.util.TLog.w("TVBoxStartup") { "解析接口组/DoH 恢复失败：${it.message}" } }
         }
         // T3-24：启动基于 Choreographer 的 jank 采样；所有可交互页面注册后即可累计长帧数。

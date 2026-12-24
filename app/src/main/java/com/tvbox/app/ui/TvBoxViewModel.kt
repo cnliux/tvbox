@@ -529,9 +529,16 @@ class TvBoxViewModel(
      */
     private fun applyWebTvConfig(raw: String?) {
         val rawText = raw.orEmpty()
-        val config = rawText.takeIf { it.isNotBlank() }?.let { com.tvbox.app.spider.WebTvConfig.parse(it) }
+        // 用户 DoH 档位先同步：install 内部据此决定 FALLBACK / PREFER / OFF（system 档同时关闭 jar 侧 DoH）。
+        com.tvbox.app.data.network.SubscriptionNetworkOverrides.setDohPreference(
+            _state.value.appSettings.dohMode,
+        )
+        val parsed = rawText.takeIf { it.isNotBlank() }?.let { com.tvbox.app.spider.WebTvConfig.parse(it) }
+        // FongMi VodConfig：`msg` 是订阅下发的停止载入错误讯息，等同于无有效配置。
+        val config = parsed?.takeIf { it.msg.isBlank() }
         if (config == null) {
             webTvConfigStore.clearActive()
+            com.tvbox.app.data.network.SubscriptionNetworkOverrides.clear()
             _state.update { it.copy(webTvDanmakuTemplate = "") }
             com.tvbox.app.spider.ParseRegistry.install(emptyList())
             com.tvbox.app.spider.WebRuleRegistry.install(emptyList())
@@ -540,11 +547,20 @@ class TvBoxViewModel(
             return
         }
         webTvConfigStore.save(rawText)
+        com.tvbox.app.data.network.SubscriptionNetworkOverrides.install(config)
         _state.update { it.copy(webTvDanmakuTemplate = config.danmaku) }
         com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(config)
         com.tvbox.app.spider.SpiderRuntime.invalidateLoaders()
-        com.tvbox.app.spider.ParseRegistry.install(com.tvbox.app.spider.parseWebParses(config.parses))
-        com.tvbox.app.spider.WebRuleRegistry.install(com.tvbox.app.spider.parseWebRules(config.rules))
+        com.tvbox.app.spider.ParseRegistry.install(
+            com.tvbox.app.spider.parseWebParses(
+                com.tvbox.app.data.network.SubscriptionNetworkOverrides.currentParses(),
+            ),
+        )
+        com.tvbox.app.spider.WebRuleRegistry.install(
+            com.tvbox.app.spider.parseWebRules(
+                com.tvbox.app.data.network.SubscriptionNetworkOverrides.currentRules(),
+            ),
+        )
     }
 
     /** 切订阅/删订阅后从隔离备份恢复该订阅的 webtv 配置；无备份则清空。 */
@@ -2483,7 +2499,9 @@ class TvBoxViewModel(
             var movie: Movie? = null
             var matchedLineId: String? = null
             var lastError: Throwable? = null
-            for (lineId in candidateLineIds.take(current.appSettings.doubanHotFallbackLines)) {
+            // 不截断候选源：doubanHotFallbackLines 仅作为 UI 提示档位，实际搜片应遍历全部源，
+            // 避免前 N 个源都失效时热播卡片直接「暂无该视频资源」。
+            for (lineId in candidateLineIds) {
                 runCatching { findPlayableDoubanMovie(item.title, lineId) }
                     .onSuccess { found ->
                         if (found != null) {
@@ -3013,11 +3031,23 @@ class TvBoxViewModel(
         }
     }
 
+    /** FongMi Site.changeable=0：禁止从该站切换其他播放源。 */
+    private fun isSourceChangeForbidden(state: TvBoxUiState, apiLineId: String): Boolean {
+        if (apiLineId.isBlank()) return false
+        return state.appSettings.customVideoApiLines.firstOrNull { it.id == apiLineId }
+            ?.baseUrl
+            ?.let { com.tvbox.app.spider.SpiderSourceCodec.decode(it) }
+            ?.changeable == false
+    }
+
     fun selectPlaySource(index: Int) {
         _state.update { state ->
             val movie = state.detailMovie
             val maxIndex = (movie?.playSources?.lastIndex ?: 0).coerceAtLeast(0)
             val targetIndex = index.coerceIn(0, maxIndex)
+            if (movie != null && targetIndex != state.selectedSourceIndex &&
+                isSourceChangeForbidden(state, movie.apiLineId)
+            ) return@update state
             val current = movie?.playSources?.getOrNull(state.selectedSourceIndex)
             val target = movie?.playSources?.getOrNull(targetIndex)
             // 换源必须停在**同一集**，不能回到第 1 集。
@@ -3755,6 +3785,83 @@ class TvBoxViewModel(
         } ?: return "取流超时"
         if (!resolved.isNullOrBlank()) return "可用"
         return if (isSpider) "取流失败（解析器未返回地址）" else "可用（页面型地址，播放时走解析）"
+    }
+
+    /**
+     * 分类巡检：强制走「电影分类 → 条目 → 详情 → 首集取流」，并跳过网盘/音乐/直播等非采集站。
+     *
+     * 与 [runPlayabilityAudit] 的首页巡检互补：首页首条常来自豆瓣热播/推荐位，不能代表站点
+     * 自身分类页的采集能力。报告同时写入 App 外部目录（`Android/data/<pkg>/files/category-audit.md`），
+     * 便于 adb pull 后归档。
+     */
+    fun runCategoryAudit() {
+        if (_state.value.source.auditRunning) return
+        viewModelScope.launch {
+            val all = _state.value.apiLines
+            val lines = all.filterNot { com.tvbox.app.data.CategoryAuditRunner.shouldSkip(it) }
+            if (lines.isEmpty()) {
+                _state.update { it.copy(source = it.source.copy(auditSummary = "没有可巡检的采集类视频源")) }
+                return@launch
+            }
+            _state.update {
+                it.copy(source = it.source.copy(auditRunning = true, auditSummary = "分类巡检中 0/${lines.size}"))
+            }
+            val budget = (_state.value.appSettings.perSourceTimeoutMs.coerceAtLeast(3_000L)) * 3
+            val outcomes = java.util.Collections.synchronizedList(
+                mutableListOf<com.tvbox.app.data.CategoryAuditRunner.Outcome>(),
+            )
+            val done = java.util.concurrent.atomic.AtomicInteger(0)
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+                    lines.map { line ->
+                        async(kotlinx.coroutines.Dispatchers.IO) {
+                            semaphore.withPermit {
+                                val outcome = runCatching {
+                                    com.tvbox.app.data.CategoryAuditRunner.audit(repository, line, budget)
+                                }.getOrElse {
+                                    com.tvbox.app.data.CategoryAuditRunner.Outcome(
+                                        siteName = line.name,
+                                        crawler = com.tvbox.app.data.CategoryAuditRunner.crawlerLabel(line),
+                                        category = "-",
+                                        stage = "异常",
+                                        ok = false,
+                                        detail = it.message ?: it::class.java.simpleName,
+                                    )
+                                }
+                                outcomes += outcome
+                                val finished = done.incrementAndGet()
+                                _state.update {
+                                    it.copy(source = it.source.copy(auditSummary = "分类巡检中 $finished/${lines.size}"))
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } finally {
+                val generatedAt = java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm",
+                    java.util.Locale.getDefault(),
+                ).format(java.util.Date())
+                val report = com.tvbox.app.data.CategoryAuditRunner.toMarkdown(outcomes, all.size, generatedAt)
+                val path = runCatching {
+                    val dir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+                    java.io.File(dir, "category-audit.md").apply { writeText(report) }.absolutePath
+                }.getOrNull()
+                val failed = outcomes.count { !it.ok }
+                _state.update {
+                    it.copy(
+                        source = it.source.copy(
+                            auditRunning = false,
+                            auditSummary = buildString {
+                                append("分类巡检完成：可用 ${outcomes.size - failed}/${outcomes.size}；失败 $failed")
+                                if (path != null) append("\n报告：$path")
+                            },
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     /** 源失败熔断开关：连续超时的源自动休眠，避免反复打到坏源拖慢首屏。 */
@@ -5219,6 +5326,9 @@ class TvBoxViewModel(
     fun switchPlayerSource(index: Int, positionMs: Long, playWhenReady: Boolean): Boolean {
         val current = _state.value
         val movie = current.detailMovie ?: return false
+        if (index != current.playerSourceIndex &&
+            isSourceChangeForbidden(current, movie.apiLineId)
+        ) return false
         val target = com.tvbox.app.domain.resolvePlaybackSourceSwitch(
             movie, current.playerSourceIndex, current.playerEpisodeIndex, index, positionMs, playWhenReady,
         ) ?: return false
@@ -5798,8 +5908,16 @@ class TvBoxViewModel(
         )
     }
 
-    private fun availableApiLinesFor(settings: AppSettings): List<ApiLine> =
-        orderApiLines(repository.apiLines, settings.sourceOrder)
+    private fun availableApiLinesFor(settings: AppSettings): List<ApiLine> {
+        val ordered = orderApiLines(repository.apiLines, settings.sourceOrder)
+        // FongMi Site.hide=1：从站点清单隐藏，但保留在聚合搜索/历史等直查链路中。
+        val visible = ordered.filterNot { line ->
+            line.baseUrls.firstOrNull()
+                ?.let { com.tvbox.app.spider.SpiderSourceCodec.decode(it) }
+                ?.hide == 1
+        }
+        return visible.ifEmpty { ordered }
+    }
 
     /** 管理页需要看到全部已导入源（含非当前订阅），不能只取仓库里的活动源。 */
     private fun allApiLinesFor(settings: AppSettings): List<ApiLine> =
@@ -7271,13 +7389,25 @@ class TvBoxViewModel(
     private suspend fun findPlayableDoubanMovie(title: String, apiLineId: String): Movie? {
         val keyword = title.trim()
         if (keyword.isBlank()) return null
-        val movies = repository.getMovies(
-            apiLineId = apiLineId,
-            page = 1,
-            keyword = keyword,
-        ).movies
-        val matchedIndex = findBestTitleMatchIndex(keyword, movies.map { it.name }) ?: return null
-        return movies.getOrNull(matchedIndex)
+        // 多页尝试（page 1~3）：第1页命中不了但后续页有结果的源（分页排序/置顶推荐挤占首页），
+        // 仍能找到片。findBestTitleMatchIndex 已含「归一化精确 + 归一化包含」两级匹配，
+        // 覆盖标点/空格差异与别名索引。
+        for (page in 1..3) {
+            val movies = runCatching {
+                repository.getMovies(
+                    apiLineId = apiLineId,
+                    page = page,
+                    keyword = keyword,
+                ).movies
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }.getOrNull().orEmpty()
+            if (movies.isEmpty()) continue
+            val matchedIndex = findBestTitleMatchIndex(keyword, movies.map { it.name })
+                ?: continue // 本页无命中：继续翻页；全部翻完仍无命中则返回 null。
+            return movies.getOrNull(matchedIndex)
+        }
+        return null
     }
 
     private fun loadHistory(triggerUpdateCheck: Boolean = false) {
@@ -7436,6 +7566,10 @@ class TvBoxViewModel(
         saveSettings(settings, rollbackTo = previous)
         _state.update { it.copy(appSettings = settings) }
         syncDlnaRenderer()
+        if (settings.dohMode != previous.dohMode) {
+            // DoH 档位变化需要重装网络覆盖（install 内按新档位构造 DNS policy）。
+            applyWebTvConfig(webTvConfigStore.raw().takeIf { it.isNotBlank() })
+        }
     }
 
     private fun saveSettings(settings: AppSettings, rollbackTo: AppSettings? = null) {

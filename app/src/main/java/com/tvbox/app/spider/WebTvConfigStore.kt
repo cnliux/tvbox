@@ -3,6 +3,7 @@ package com.tvbox.app.spider
 import android.content.Context
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -19,15 +20,20 @@ class WebTvConfigStore(context: Context) {
         val editor = prefs.edit()
             .putString(KEY_RAW, rawJson)
             .putString(KEY_SPIDER, config.spider)
+            .putString(KEY_NOTICE, config.notice)
             .putString(KEY_DANMAKU, config.danmaku)
             .putString(KEY_WALLPAPER, config.wallpaper)
             .putString(KEY_LOGO, config.logo)
             .putString(KEY_PARSES, encodeObjects(config.parses))
             .putString(KEY_RULES, encodeObjects(config.rules))
             .putString(KEY_DOH, encodeObjects(config.doh))
-            .putString(KEY_PROXY, encodeStrings(config.proxy))
+            .putString(KEY_PROXY, encodeObjects(config.proxy))
+            .putString(KEY_HEADERS, encodeObjects(config.headers))
             .putString(KEY_IJK, encodeObjects(config.ijk))
             .putString(KEY_ADS, encodeStrings(config.ads))
+            .putString(KEY_HOSTS, encodeObjects(config.hosts))
+            .putString(KEY_FLAGS, encodeStrings(config.flags))
+            .putString(KEY_SERVICE, encodeObjects(listOfNotNull(config.service)))
         return editor.commit()
     }
 
@@ -58,6 +64,7 @@ class WebTvConfigStore(context: Context) {
         prefs.edit()
             .remove(KEY_RAW)
             .remove(KEY_SPIDER)
+            .remove(KEY_NOTICE)
             .remove(KEY_DANMAKU)
             .remove(KEY_WALLPAPER)
             .remove(KEY_LOGO)
@@ -65,12 +72,18 @@ class WebTvConfigStore(context: Context) {
             .remove(KEY_RULES)
             .remove(KEY_DOH)
             .remove(KEY_PROXY)
+            .remove(KEY_HEADERS)
             .remove(KEY_IJK)
             .remove(KEY_ADS)
+            .remove(KEY_HOSTS)
+            .remove(KEY_FLAGS)
+            .remove(KEY_SERVICE)
             .apply()
     }
 
     fun spiderUrl(): String = prefs.getString(KEY_SPIDER, "").orEmpty()
+
+    fun notice(): String = prefs.getString(KEY_NOTICE, "").orEmpty()
 
     fun danmakuTemplate(): String = prefs.getString(KEY_DANMAKU, "").orEmpty()
 
@@ -87,7 +100,7 @@ class WebTvConfigStore(context: Context) {
         prefs.edit().clear().apply()
     }
 
-    private fun encodeObjects(items: List<JsonObject>): String =
+    private fun encodeObjects(items: List<JsonElement>): String =
         WebTvConfig.json.encodeToString(JsonArray(items))
 
     private fun encodeStrings(items: List<String>): String =
@@ -96,6 +109,7 @@ class WebTvConfigStore(context: Context) {
     private companion object {
         const val KEY_RAW = "raw"
         const val KEY_SPIDER = "spider"
+        const val KEY_NOTICE = "notice"
         const val KEY_DANMAKU = "danmaku"
         const val KEY_WALLPAPER = "wallpaper"
         const val KEY_LOGO = "logo"
@@ -103,8 +117,12 @@ class WebTvConfigStore(context: Context) {
         const val KEY_RULES = "rules"
         const val KEY_DOH = "doh"
         const val KEY_PROXY = "proxy"
+        const val KEY_HEADERS = "headers"
         const val KEY_IJK = "ijk"
         const val KEY_ADS = "ads"
+        const val KEY_HOSTS = "hosts"
+        const val KEY_FLAGS = "flags"
+        const val KEY_SERVICE = "service"
         const val KEY_SOURCE_PREFIX = "src:"
     }
 }

@@ -23,6 +23,13 @@ enum class PlaybackFailureKind {
      * 「容器/编码不支持」的误导性报错，这里单列成明确的「解析失败」出口。
      */
     ParseFailed,
+
+    /**
+     * 线路给的是「失效/错误页面」：典型是解析代理返回的 m3u8 地址已过期
+     * （站点侧回「链接失效，请重新获取」），ExoPlayer 只能报「容器不支持」。
+     * 与 ParseFailed 的区别：地址本身就是站点返回的播放地址，只是服务端不认。
+     */
+    SourceInvalid,
 }
 
 data class PlaybackFailure(

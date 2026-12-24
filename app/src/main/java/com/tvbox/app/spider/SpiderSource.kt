@@ -27,12 +27,24 @@ data class SpiderSource(
     val filterable: Boolean = true,
     /** 站点级请求头（sites[].header），JSON 字符串；JS 运行时作为 req 默认头。 */
     val header: String = "",
-    /** 站点级分类限定（sites[].categories），JSON 数组字符串；仅保留原始字段，运行时暂未消费。 */
+    /** 站点级分类限定（sites[].categories），JSON 数组字符串。 */
     val categories: String = "",
+    /** 禁止从该站切换其他播放源（sites[].changeable=0，FongMi 默认 1）。 */
+    val changeable: Boolean = true,
     /** 站点级点击脚本（sites[].click）：嗅探播放页时注入 WebView。 */
     val click: String = "",
-    /** 站点级请求超时秒数（sites[].timeout），0 表示用全局默认。 */
+    /** 站点级请求超时秒数（sites[].timeout），0 表示用全局默认（FongMi 默认 15）。 */
     val timeoutSec: Int = 0,
+    /** 站点级解析 URL 前缀（sites[].playUrl），如 parse:/json:。 */
+    val playUrl: String = "",
+    /** 站点级弹幕自动搜索开关（sites[].danmaku），0 表示禁用。 */
+    val danmaku: Int = 1,
+    /** 从站点清单隐藏（sites[].hide）。 */
+    val hide: Int = 0,
+    /** 索引站点（sites[].indexs）。 */
+    val indexs: Int = 0,
+    /** 搜索关键字转换语系（sites[].lang）。 */
+    val lang: String = "",
 ) {
     companion object {
         const val SCHEME = "tvbox-spider://"

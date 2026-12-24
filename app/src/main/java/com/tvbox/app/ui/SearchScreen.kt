@@ -137,6 +137,8 @@ fun SearchScreen(
     }
     val grid = rememberLazyGridState()
     val returnFocus = rememberReturnFocus()
+    // 源分组折叠状态：默认全部展开；用源 id 作 key，搜索结果刷新不影响展开状态。
+    var collapsedSources by remember { mutableStateOf<Set<String>>(emptySet()) }
     // 冷启动首焦统一走带延迟+重试的请求，避免搜索框在 LazyGrid item 内晚组合导致焦点落空。
     // 返回场景（lastKey != null）原本抑制初始聚焦、期待「恢复焦点到原结果卡」；但离开本页时
     // onDispose 已把 query/results 一起清空（见下方 DisposableEffect），恢复目标不存在，
@@ -195,6 +197,13 @@ fun SearchScreen(
             returnFocus.reset()
             grid.scrollToItem(0)
             savedQuery = state.searchQuery
+        }
+    }
+    // 源筛选切换会改变可见网格条目和下标：重置返回焦点并回到顶部，避免恢复到错误的卡片。
+    LaunchedEffect(state.searchSourceFilter) {
+        if (state.searchSourceFilter.isNotEmpty() || state.searchResults.isNotEmpty()) {
+            returnFocus.reset()
+            grid.scrollToItem(0)
         }
     }
     // #8 空列表焦点兜底：搜索无结果（非错误/加载中）时把焦点拉回搜索框，避免焦点悬空
@@ -259,12 +268,14 @@ fun SearchScreen(
             val wideLayout = maxWidth >= 860.dp
             // 焦点索引表只在结果列表/布局真正变化时重建：每次输入一个字符都会重组整页，
             // 之前每轮都给上百条结果重新拼 key 字符串，低端盒子遥控输入会明显顿一下。
-            val focusItems = remember(state.searchResults, wideLayout) {
-                state.searchResults.mapIndexed { index, item ->
-                    "${item.apiLineId}:${item.id}" to (
-                        index + if (wideLayout) 0 else SEARCH_RESULT_LEADING_ITEMS
-                        )
-                }
+            val focusItems = remember(state.searchResults, state.searchSourceFilter, wideLayout) {
+                state.searchResults
+                    .filter { state.searchSourceFilter.isEmpty() || it.apiLineId == state.searchSourceFilter }
+                    .mapIndexed { index, item ->
+                        "${item.apiLineId}:${item.id}" to (
+                            index + if (wideLayout) 0 else SEARCH_RESULT_LEADING_ITEMS
+                            )
+                    }
             }
             RestoreGridFocus(returnFocus, grid, focusItems)
             if (wideLayout) {
@@ -341,6 +352,12 @@ fun SearchScreen(
                         grid = grid,
                         returnFocus = returnFocus,
                         resultsFocus = resultsFocus,
+                        collapsedSources = collapsedSources,
+                        onToggleCollapse = { sourceId ->
+                            collapsedSources =
+                                if (sourceId in collapsedSources) collapsedSources - sourceId
+                                else collapsedSources + sourceId
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -1266,11 +1283,30 @@ private fun SearchResultsPanel(
     grid: androidx.compose.foundation.lazy.grid.LazyGridState,
     returnFocus: ReturnFocus,
     resultsFocus: TvFocusRequest,
+    collapsedSources: Set<String>,
+    onToggleCollapse: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val displayMovies = state.searchResults
+    // 按源分组：与手机端同一套 buildSearchSourceGroups，按用户自定义源顺序排列。
+    val sourceGroups = remember(state.searchResultsBySource, state.apiLines) {
+        buildSearchSourceGroups(state.searchResultsBySource, state.apiLines)
+    }
+    // 应用源筛选：空=全部源，否则只看选中的源（底层仍搜全部源，这里只影响展示）。
+    val visibleGroups = remember(sourceGroups, state.searchSourceFilter) {
+        if (state.searchSourceFilter.isEmpty()) sourceGroups
+        else sourceGroups.filter { it.sourceId == state.searchSourceFilter }
+    }
     Column(modifier = modifier) {
         SearchResultsHeader(state = state)
+        if (sourceGroups.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            SourceFilterBar(
+                groups = sourceGroups,
+                selectedId = state.searchSourceFilter,
+                totalCount = state.searchResultsBySource.values.sumOf { it.size },
+                onSelect = actions::setSearchSourceFilter,
+            )
+        }
         Spacer(modifier = Modifier.height(10.dp))
 
         Box(
@@ -1343,26 +1379,46 @@ private fun SearchResultsPanel(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(
-                        items = displayMovies,
-                        key = { index, movie -> "${movie.apiLineId}-${movie.id}-$index" },
-                    ) { index, movie ->
-                        SearchResultCard(
-                            movie = movie,
-                            onClick = {
-                                returnFocus.mark("${movie.apiLineId}:${movie.id}", index)
-                                actions.openDetail(movie.id, movie.apiLineId)
-                            },
-                            modifier = returnFocus
-                                .modifier("${movie.apiLineId}:${movie.id}", index)
-                                .then(
-                                    if (index == 0 && returnFocus.lastKey == null) {
-                                        resultsFocus.anchor
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        )
+                    // 源分组折叠布局（对齐手机端）：分组头占满整行，卡片保持普通网格单元。
+                    // 不用 LazyColumn 包 LazyVerticalGrid 的同向嵌套（滚动/焦点会互相打架）。
+                    var globalIndex = 0
+                    visibleGroups.forEach { group ->
+                        val isCollapsed = group.sourceId in collapsedSources
+                        item(
+                            key = "group-header-${group.sourceId}",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            SearchGroupHeader(
+                                group = group,
+                                collapsed = isCollapsed,
+                                onToggle = { onToggleCollapse(group.sourceId) },
+                            )
+                        }
+                        if (!isCollapsed) {
+                            group.movies.forEach { movie ->
+                                val index = globalIndex++
+                                item(
+                                    key = "group-${group.sourceId}-${movie.apiLineId}-${movie.id}-$index",
+                                ) {
+                                    SearchResultCard(
+                                        movie = movie,
+                                        onClick = {
+                                            returnFocus.mark("${movie.apiLineId}:${movie.id}", index)
+                                            actions.openDetail(movie.id, movie.apiLineId)
+                                        },
+                                        modifier = returnFocus
+                                            .modifier("${movie.apiLineId}:${movie.id}", index)
+                                            .then(
+                                                if (index == 0 && returnFocus.lastKey == null) {
+                                                    resultsFocus.anchor
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2240,15 +2296,26 @@ private fun SourceFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val container = if (selected) TvColors.Accent else TvColors.Surface
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(18.dp)
+    val container = when {
+        selected -> TvColors.Accent
+        focused -> TvColors.SurfaceRaised
+        else -> TvColors.Surface
+    }
     val content = if (selected) TvColors.Background else TvColors.TextSecondary
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = shape,
         color = container,
         modifier = Modifier
-            .clip(RoundedCornerShape(18.dp))
+            .tvFocusScale(
+                shape = shape,
+                focusedBorder = TvColors.FocusRing,
+            )
+            .clip(shape)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "搜索源：$label，$count 个结果" },
+            .semantics { contentDescription = "搜索源：$label，$count 个结果${if (selected) "，已选中" else ""}" },
     ) {
         Row(
             modifier = Modifier
@@ -2270,6 +2337,7 @@ private fun SourceFilterChip(
 /**
  * 按源分组的分组头：左侧品牌绿竖条 + 源名 + 结果数 + 折叠箭头。
  * 整行占满网格宽度，点击可折叠/展开该源下的影片。
+ * TV 端可聚焦：焦点边框 + 缩放反馈，遥控器可直接选中折叠/展开。
  */
 @Composable
 private fun SearchGroupHeader(
@@ -2277,12 +2345,18 @@ private fun SearchGroupHeader(
     collapsed: Boolean,
     onToggle: () -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = TvColors.Surface,
+        color = if (focused) TvColors.SurfaceRaised else TvColors.Surface,
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusScale(
+                shape = RoundedCornerShape(12.dp),
+                focusedBorder = TvColors.FocusRing,
+            )
             .clip(RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(role = Role.Button, onClick = onToggle)
             .semantics { contentDescription = "${group.sourceName}，${group.movies.size} 个结果，${if (collapsed) "已折叠" else "已展开"}" },
     ) {

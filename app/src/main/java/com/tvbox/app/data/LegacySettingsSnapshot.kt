@@ -153,6 +153,7 @@ internal object SettingsStorageKeys {
     const val EPG_OUT_OF_RANGE_POLICY = "epg_out_of_range_policy"
     const val PLATFORM_DEFAULT_QUALITY = "platform_default_quality"
     const val FLV_PROXY_MODE = "flv_proxy_mode"
+    const val DOH_MODE = "doh_mode"
     const val LAN_RESOLVER_ENABLED = "lan_resolver_enabled"
     const val LAN_RESOLVER_CONFIRMED = "lan_resolver_confirmed"
     const val AI_SEARCH_ENABLED = "ai_search_enabled"
@@ -342,6 +343,7 @@ internal fun readLegacySettings(
         epgOutOfRangePolicy = string(SettingsStorageKeys.EPG_OUT_OF_RANGE_POLICY, "clip"),
         platformDefaultQuality = string(SettingsStorageKeys.PLATFORM_DEFAULT_QUALITY, "original"),
         flvProxyMode = string(SettingsStorageKeys.FLV_PROXY_MODE, "auto"),
+        dohMode = string(SettingsStorageKeys.DOH_MODE, "subscription"),
         lanResolverEnabled = boolean(SettingsStorageKeys.LAN_RESOLVER_ENABLED, false),
         lanResolverConfirmed = boolean(SettingsStorageKeys.LAN_RESOLVER_CONFIRMED, false),
         aiSearchEnabled = boolean(SettingsStorageKeys.AI_SEARCH_ENABLED, false),

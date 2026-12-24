@@ -169,7 +169,7 @@ internal object WebRuleRegistry {
 
     fun installFrom(rawJson: String) {
         val rules = rawJson.takeIf { it.isNotBlank() }
-            ?.let { WebTvConfig.parse(it)?.rules }
+            ?.let { WebTvConfig.parse(it)?.rules?.mapNotNull { element -> element as? JsonObject } }
             .orEmpty()
         install(parseWebRules(rules))
     }

@@ -153,9 +153,15 @@ private fun flagEnabled(element: JsonElement?): Boolean {
  */
 internal fun filterParsesByFlag(parses: List<WebParse>, type: Int, flag: String): List<WebParse> {
     val ofType = parses.filter { it.type == type }
-    if (flag.isBlank()) return ofType
+    val candidates = buildList {
+        if (flag.isNotBlank()) add(flag)
+        addAll(com.tvbox.app.data.network.SubscriptionNetworkOverrides.currentFlags())
+    }
+    if (candidates.isEmpty()) return ofType
     val matched = ofType.filter { parse ->
-        parse.flags.any { it.equals(flag, ignoreCase = true) || flag.contains(it, ignoreCase = true) }
+        parse.flags.any { expected ->
+            candidates.any { candidate -> expected.equals(candidate, ignoreCase = true) || candidate.contains(expected, ignoreCase = true) }
+        }
     }
     return matched.ifEmpty { ofType }
 }
@@ -224,7 +230,7 @@ internal object ParseRegistry {
 
     fun installFrom(rawJson: String) {
         val items = rawJson.takeIf { it.isNotBlank() }
-            ?.let { WebTvConfig.parse(it)?.parses }
+            ?.let { WebTvConfig.parse(it)?.parses?.mapNotNull { element -> element as? JsonObject } }
             .orEmpty()
         install(parseWebParses(items))
     }

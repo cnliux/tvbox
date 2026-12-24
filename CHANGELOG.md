@@ -1,3 +1,36 @@
+## v1.0.133
+
+**你会感觉到**：
+
+- 播放器选集面板的「倒序」现在真的倒序了（此前只改了标题文案，列表仍按正序渲染）。
+- 手机端卡片片名改为两行显示，长片名不再只露出半句；超出两行才截断。
+- 「设置 → 数据源与网络」顶部新增「订阅地址」：一眼看到当前订阅地址，粘贴新地址即可导入并切换。
+- 播放器弹出层打开时，画面顶部居中显示当前时间与日期。
+- 订阅里写的 `hosts` 与 `proxy` 现在对爬虫站点（占流量绝大多数）也生效，不再只影响 App 自己的网络请求。
+- 订阅带多条 DoH 时不再只认第一条：取前 3 条依次尝试，全部不可用自动回落系统 DNS；DoH 端点不可达也不会长时间卡住解析。
+- 手机「设置 → 直播」新增「DNS over HTTPS」三档：跟随订阅 / 系统 / 优先 DoH。
+- 「设置 → 数据源与网络 → 网络诊断」可直接看到当前生效的 DoH 档位、hosts 条数、代理规则数、请求头规则数与嗅探规则数（TV 端同）。
+- 重启 App 后，订阅声明的 DNS 覆盖、按 host 注入头与代理不再丢失。
+
+### 修复
+
+- 播放器选集面板：新增 `episodeOrder`（展示顺序 → 原始下标），倒序时列表、选中态与回传下标三者一致；此前倒序只影响标题。
+- 卡片片名：`MediaCard` 触摸端统一两行并固定文字区高度（`cardTitleLines`/`fixTextBlock`），避免同行卡片参差。
+- 设置页：`SourcesDetail` 顶部前置「订阅地址」段（当前订阅 + 地址输入），`SubscriptionRepoRowMobile` 增加「使用」切换按钮与订阅地址行。
+- 播放器：`PlayerChrome` 面板打开时叠加 `PlayerClockOverlay`（HH:mm + 日期，顶部居中）。
+- `TvBoxApplication`：启动时重放 `SubscriptionNetworkOverrides.install/clear`（此前只在导入订阅时安装一次，重启后主网络覆盖全部回退默认）。
+- `SpiderRuntime.applyNetworkConfig`：按 FongMi `BaseConfig.setHosts/setProxy` 口径，把订阅 `hosts`/`proxy` 注入 catvod `OkHttp.dns()/selector()`；每次应用前先 `clear()`，切换订阅不残留旧规则。
+- `SubscriptionNetworkOverrides`：新增 `currentHostLines()` / `currentCatvodProxies()`，与主网络同源；`proxy` 的 `{scheme,host,port}` 对象写法折算成 catvod 需要的字符串 URL。
+- `OkDns`：DoH 支持多候选（失败下标进程内不再重试、全部失败回落系统 DNS），查询客户端 5s/5s/10s 超时。
+- `AppSettings.dohMode`（默认 `subscription`）：三档 DoH 策略，设置变更即时重装网络覆盖；手机设置页新增入口。
+- 设置页新增「网络诊断」只读分区（手机 + TV），数字取自 `SubscriptionNetworkOverrides` 运行时快照，与真正注入 jar 网络的数据同源。
+- `Proxy.of(name, hosts, urls)`：宿主侧直接构造代理规则，避免 Gson 反射 `java.net.Proxy` 在 JVM 单测下失败。
+
+### 检查
+
+- `:app:compileDebugKotlin` / `:app:compileDebugJavaWithJavac` 通过；`:app:testDebugUnitTest` 全量通过。
+- `SubscriptionNetworkOverridesTest` 新增：jar 网络 hosts/proxy 注入、DoH system 档压制。
+
 ## v1.0.132
 
 **你会感觉到**：

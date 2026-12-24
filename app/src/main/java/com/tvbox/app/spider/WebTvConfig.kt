@@ -18,15 +18,29 @@ data class WebTvConfig(
     val spider: String = "",
     val wallpaper: String = "",
     val logo: String = "",
+    val msg: String = "",
+    val notice: String = "",
     val danmaku: String = "",
     val sites: List<WebSite> = emptyList(),
-    val parses: List<JsonObject> = emptyList(),
+    /** FongMi：物件阵列、外部 JSON 阵列网址或两者混用 */
+    val parses: List<JsonElement> = emptyList(),
     val lives: List<JsonObject> = emptyList(),
-    val proxy: List<String> = emptyList(),
-    val rules: List<JsonObject> = emptyList(),
-    val doh: List<JsonObject> = emptyList(),
-    val ijk: List<JsonObject> = emptyList(),
+    /** FongMi：物件阵列、外部 JSON 阵列网址或两者混用 */
+    val proxy: List<JsonElement> = emptyList(),
+    /** FongMi：物件阵列、外部 JSON 阵列网址或两者混用 */
+    val rules: List<JsonElement> = emptyList(),
+    /** FongMi：物件阵列、外部 JSON 阵列网址或两者混用 */
+    val doh: List<JsonElement> = emptyList(),
+    /** FongMi：按 host 注入 HTTP 请求标头（object: host / header） */
+    val headers: List<JsonElement> = emptyList(),
+    val ijk: List<JsonElement> = emptyList(),
     val ads: List<String> = emptyList(),
+    /** DNS 覆盖：FongMi 为 string[]（"主机=IP"），同时兼容对象形态。 */
+    val hosts: List<JsonElement> = emptyList(),
+    /** 全域平台旗标，限定 parse/播放接口适用的播放源 flag。 */
+    val flags: List<String> = emptyList(),
+    /** 字幕／翻译服务设置（subs.subtitle / subs.translation 等）。 */
+    val service: JsonObject? = null,
 ) {
     companion object {
         val json = Json {
@@ -51,17 +65,25 @@ data class WebSite(
     val jar: String = "",
     val ext: JsonElement? = null,
     @SerialName("searchable") val searchable: Int = 1,
-    @SerialName("quickSearch") val quickSearch: Int = 0,
+    @SerialName("quickSearch") val quickSearch: Int = 1,
     @SerialName("filterable") val filterable: Int = 0,
-    @SerialName("changeable") val changeable: Int = 0,
+    @SerialName("changeable") val changeable: Int = 1,
     @SerialName("playerType") val playerType: Int = 0,
     @SerialName("type_flag") val typeFlag: Int = 0,
     /** 站点级弹幕开关：0 表示该站禁用点播弹幕；非 0 / 缺省表示允许。 */
     val danmaku: Int = 1,
     /** 站点级点击脚本：嗅探播放页时注入 WebView 的 JS（对齐 FongMi Site.click）。 */
     val click: String = "",
-    /** 站点级请求超时（秒）：0 表示沿用全局默认；嗅探/解析时按此收紧。 */
+    /** 站点级解析 URL 前缀（对齐 FongMi Site.playUrl，如 parse:/json:）。 */
+    val playUrl: String = "",
+    /** 站点级请求超时（秒）：FongMi 默认 15；0 表示沿用全局默认。 */
     val timeout: Int = 0,
+    /** 从站点清单隐藏（FongMi Site.hide）。 */
+    val hide: Int = 0,
+    /** 索引站点（FongMi Site.indexs）。 */
+    val indexs: Int = 0,
+    /** 搜索关键字转换语系（FongMi Site.lang）。 */
+    val lang: String = "",
     /** 站点级请求头（对象或字符串原样保留），转 SpiderSource 时序列化为 JSON 文本。 */
     val header: JsonElement? = null,
     /** 站点级 User-Agent（部分配置独立于 header 声明），缺省时并入 header 的 User-Agent。 */

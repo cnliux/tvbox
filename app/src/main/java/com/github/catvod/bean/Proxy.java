@@ -38,6 +38,20 @@ public class Proxy implements Comparable<Proxy> {
         }
     }
 
+    /**
+     * 供宿主直接构造代理规则（不经过 Gson）。
+     *
+     * <p>Gson 反射到本类的 {@code proxies} 字段（{@code List<java.net.Proxy>}）时，会尝试访问 JDK 内部类
+     * {@code java.net.Proxy#type}；JVM 单测在 Java 17 模块封装下会抛 JsonIOException，因此宿主侧改用本工厂。
+     */
+    public static Proxy of(String name, List<String> hosts, List<String> urls) {
+        Proxy item = new Proxy();
+        item.name = name;
+        item.hosts = hosts;
+        item.urls = urls;
+        return item;
+    }
+
     public void init() {
         wildcard = getHosts().stream().anyMatch(host -> host.contains("*"));
         uris = getUrls().stream().map(Uri::parse).filter(this::isValid).collect(Collectors.toList());

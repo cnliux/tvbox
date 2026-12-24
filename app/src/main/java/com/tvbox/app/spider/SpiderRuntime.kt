@@ -174,7 +174,8 @@ object SpiderRuntime {
     /** DoH 与代理只对 spider 自己的网络栈生效，不影响本项目主网络层。 */
     private fun applyNetworkConfig(config: WebTvConfig?) {
         try {
-            val dohItems = config?.doh.orEmpty().mapNotNull { obj ->
+            val dohItems = config?.doh.orEmpty().mapNotNull { element ->
+                val obj = element as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
                 val url = (obj["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
                 val name = (obj["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
                 val ips = (obj["ips"] as? kotlinx.serialization.json.JsonArray)
@@ -183,15 +184,27 @@ object SpiderRuntime {
                 if (url.isBlank()) null
                 else com.github.catvod.bean.Doh().name(name).url(url).ips(ips)
             }
-            if (dohItems.isNotEmpty()) {
-                com.github.catvod.net.OkHttp.dns().setDoh(dohItems.first())
+            // DoH / hosts / proxy 三者都作用于 catvod 自己的 OkHttp（jar 站点流量）。
+            // 对齐 FongMi BaseConfig：setHosts → dns().addAll、setProxy → selector().addAll，
+            // 并在每次应用前先清空，避免切换订阅后旧规则残留（等价上游 OkHttp.clear 的局部清理）。
+            val dns = com.github.catvod.net.OkHttp.dns()
+            dns.clear()
+            val dohSuppressed = com.tvbox.app.data.network.SubscriptionNetworkOverrides.isDohSuppressed()
+            if (dohItems.isNotEmpty() && !dohSuppressed) {
+                // 订阅 doh 段可能有多条（XC 有 11 条）：取前 3 条作为候选，失败自动换下一条，
+                // 全部不可用时回落系统 DNS（OkDns 内实现），避免只认第一条导致弱网下直接失效。
+                dns.setDohs(dohItems.take(3))
             } else {
                 // 配置隔离：当前订阅没有 doh 段时清空旧 DoH，回落到系统 DNS。
-                com.github.catvod.net.OkHttp.dns().clearDoh()
+                dns.clearDoh()
             }
-            // config.json 的 proxy 段是纯主机名列表（如 raw.githubusercontent.com），
-            // 语义是"这些域名走本地代理"，与 catvod Proxy bean（hosts+urls 对象）不同；
-            // 原文已存入 WebTvConfigStore，此处不强行注入以免生成空代理规则。
+            val hostLines = com.tvbox.app.data.network.SubscriptionNetworkOverrides.currentHostLines()
+            if (hostLines.isNotEmpty()) dns.addAll(hostLines)
+
+            val selector = com.github.catvod.net.OkHttp.selector()
+            selector.clear()
+            val proxies = com.tvbox.app.data.network.SubscriptionNetworkOverrides.currentCatvodProxies()
+            if (proxies.isNotEmpty()) selector.addAll(proxies)
         } catch (t: Throwable) {
             TLog.w(TAG) { "spider 网络配置注入失败：${t.message}" }
         }

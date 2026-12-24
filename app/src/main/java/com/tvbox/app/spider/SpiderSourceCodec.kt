@@ -22,7 +22,7 @@ private data class SpiderPayload(
     val j: String,
     val n: String = "",
     val s: Int = 1,
-    val q: Int = 0,
+    val q: Int = 1,
     // 新增字段全部带默认值：旧伪 URL（无这些键）仍可解码，旧包也忽略新键，双向兼容。
     val t: Int = 3,
     val f: Int = 1,
@@ -31,6 +31,13 @@ private data class SpiderPayload(
     // 站点级点击脚本/超时（sites[].click / sites[].timeout），带默认值，旧伪 URL 双向兼容。
     val ck: String = "",
     val to: Int = 0,
+    // FongMi Site 其余字段（playUrl/danmaku/hide/indexs/lang），带默认值兼容旧伪 URL。
+    val pu: String = "",
+    val dm: Int = 1,
+    val hi: Int = 0,
+    val ix: Int = 0,
+    val lg: String = "",
+    val ch: Int = 1,
 )
 
 object SpiderSourceCodec {
@@ -59,6 +66,12 @@ object SpiderSourceCodec {
             c = source.categories,
             ck = source.click,
             to = source.timeoutSec,
+            pu = source.playUrl,
+            dm = source.danmaku,
+            hi = source.hide,
+            ix = source.indexs,
+            lg = source.lang,
+            ch = if (source.changeable) 1 else 0,
         )
         val raw = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
         return SpiderSource.SCHEME + source.api + "|" + base64Encode(raw)
@@ -88,6 +101,12 @@ object SpiderSourceCodec {
                 categories = payload.c,
                 click = payload.ck,
                 timeoutSec = payload.to,
+                playUrl = payload.pu,
+                danmaku = payload.dm,
+                hide = payload.hi,
+                indexs = payload.ix,
+                lang = payload.lg,
+                changeable = payload.ch != 0,
             )
         }.getOrNull()
     }

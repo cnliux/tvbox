@@ -202,6 +202,12 @@ data class AppSettings(
     val platformDefaultQuality: String = "original",
     /** 平台直播 FLV 连续播放代理：auto / force / off。 */
     val flvProxyMode: String = "auto",
+    /**
+     * DoH 策略：subscription=跟随订阅 `doh[]`（默认，系统失败才问 DoH）/
+     * system=只用系统 DNS（忽略订阅 DoH）/ prefer=订阅 DoH 优先。
+     * 对齐 FongMi「设置里选 DoH」的产品形态，但保留订阅多模板候选。
+     */
+    val dohMode: String = "subscription",
     /** 局域网解析服务默认关闭；首次开启必须先确认安全提示。 */
     val lanResolverEnabled: Boolean = false,
     val lanResolverConfirmed: Boolean = false,

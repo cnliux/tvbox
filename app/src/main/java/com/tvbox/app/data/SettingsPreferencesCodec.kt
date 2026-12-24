@@ -174,6 +174,7 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putString(SettingsStorageKeys.EPG_OUT_OF_RANGE_POLICY, settings.epgOutOfRangePolicy)
     putString(SettingsStorageKeys.PLATFORM_DEFAULT_QUALITY, settings.platformDefaultQuality)
     putString(SettingsStorageKeys.FLV_PROXY_MODE, settings.flvProxyMode)
+    putString(SettingsStorageKeys.DOH_MODE, settings.dohMode)
     putBoolean(SettingsStorageKeys.LAN_RESOLVER_ENABLED, settings.lanResolverEnabled)
     putBoolean(SettingsStorageKeys.LAN_RESOLVER_CONFIRMED, settings.lanResolverConfirmed)
     putBoolean(SettingsStorageKeys.AI_SEARCH_ENABLED, settings.aiSearchEnabled)

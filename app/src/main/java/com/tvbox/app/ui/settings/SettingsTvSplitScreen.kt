@@ -1186,6 +1186,14 @@ private fun TvSourcesDetail(
             onClick = actions::runPlayabilityAudit,
         )
         SettingsGroupDivider()
+        TvAButtonRow(
+            title = "分类巡检（电影分类）",
+            subtitle = "强制走「电影分类 → 详情 → 取流」，跳过网盘/音乐/直播；报告写到 App 文件目录",
+            text = if (state.source.auditRunning) "巡检中" else "开始",
+            enabled = !state.source.auditRunning,
+            onClick = actions::runCategoryAudit,
+        )
+        SettingsGroupDivider()
         TvASwitchRow(
             title = "打开 App 自动刷新订阅源",
             subtitle = if (state.appSettings.autoRefreshSourcesEnabled) {
@@ -1196,6 +1204,32 @@ private fun TvSourcesDetail(
             checked = state.appSettings.autoRefreshSourcesEnabled,
             onCheckedChange = actions::updateAutoRefreshSourcesEnabled,
         )
+    }
+    TvSettingsGroupGap()
+    TvASection("网络诊断") {
+        val overrides = com.tvbox.app.data.network.SubscriptionNetworkOverrides
+        val hostLines = overrides.currentHostLines().size
+        val proxies = overrides.currentCatvodProxies().size
+        val dohTemplates = overrides.currentDohTemplates().size
+        val headerRules = overrides.currentHeaderRuleCount()
+        val rules = overrides.currentRules().size
+        val parses = overrides.currentParses().size
+        TvARow(
+            "DNS over HTTPS",
+            when (state.appSettings.dohMode) {
+                "system" -> "系统 DNS · 订阅模板 $dohTemplates 条（已忽略）"
+                "prefer" -> "优先 DoH · 订阅模板 $dohTemplates 条"
+                else -> "跟随订阅 · 订阅模板 $dohTemplates 条"
+            },
+        )
+        SettingsGroupDivider()
+        TvARow("Hosts 覆盖", if (hostLines == 0) "未配置" else "$hostLines 条 · 主网络与爬虫网络同时生效")
+        SettingsGroupDivider()
+        TvARow("代理规则", if (proxies == 0) "未配置" else "$proxies 条 · 按 host 生效")
+        SettingsGroupDivider()
+        TvARow("请求头规则", if (headerRules == 0) "未配置" else "$headerRules 条")
+        SettingsGroupDivider()
+        TvARow("嗅探规则 / 解析接口", "$rules 条 / $parses 个")
     }
 }
 

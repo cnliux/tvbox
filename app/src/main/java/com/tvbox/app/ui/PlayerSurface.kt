@@ -216,6 +216,7 @@ internal fun playbackFailureTitle(kind: PlaybackFailureKind): String = when (kin
     PlaybackFailureKind.StallSoft -> "正在重连"
     PlaybackFailureKind.Stalled -> "播放已中断"
     PlaybackFailureKind.ParseFailed -> "视频地址解析失败"
+    PlaybackFailureKind.SourceInvalid -> "线路返回失效页面"
 }
 
 internal fun playbackFailureMessage(kind: PlaybackFailureKind): String = when (kind) {
@@ -224,6 +225,7 @@ internal fun playbackFailureMessage(kind: PlaybackFailureKind): String = when (k
     PlaybackFailureKind.StallSoft -> "连接短暂中断，正在自动恢复，请稍候。"
     PlaybackFailureKind.Stalled -> "画面已中断，可重试当前线路或切换到下一台。"
     PlaybackFailureKind.ParseFailed -> "当前线路返回的是播放网页，未能解析出视频直链，可重试或切换到下一线路。"
+    PlaybackFailureKind.SourceInvalid -> "源返回的是失效/错误页面（链接已过期或站点侧拒绝），可换线路或换源再试。"
 }
 
 /**

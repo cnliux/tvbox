@@ -178,6 +178,31 @@ internal class SpiderApi(
         }
     }
 
+    /**
+     * 站点级分类限定（sites[].categories）：仅保留配置中声明的分类名。
+     * 未配置或解析失败时保持原样，避免误伤。
+     */
+    private fun filterAllowedCategories(resp: MacCmsResponse): MacCmsResponse {
+        val raw = source.categories.trim()
+        if (raw.isBlank() || resp.categories.isEmpty()) return resp
+        val allowed = runCatching {
+            json.decodeFromString<List<String>>(raw)
+        }.getOrNull()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.map { it.lowercase() }
+            ?.toSet()
+            .orEmpty()
+        if (allowed.isEmpty()) return resp
+        val filtered = resp.categories.filter { category ->
+            val name = com.tvbox.app.domain.cleanHtml(category.typeName).trim().lowercase()
+            name in allowed || category.typeId.toString() in allowed
+        }
+        // 若一个都匹配不上，宁可保留原始分类，避免配置名与站点名不一致时整站空白。
+        if (filtered.isEmpty()) return resp
+        return if (filtered.size == resp.categories.size) resp else resp.copy(categories = filtered)
+    }
+
     override suspend fun getVod(
         action: String,
         page: Int?,
@@ -225,7 +250,7 @@ internal class SpiderApi(
                     // 首页：homeContent 提供分类 + 影片，homeVideoContent 追加首屏影片。
                     val homeRaw = spider.homeContent(true)
                     rememberTypeIds(homeRaw)
-                    val home = parse(homeRaw)
+                    val home = filterAllowedCategories(parse(homeRaw))
                     val videos = parse(spider.homeVideoContent())
                     if (videos.list.isNotEmpty() && home.list.isEmpty()) {
                         home.copy(list = videos.list)
@@ -268,7 +293,13 @@ internal class SpiderApi(
         }
         val siteHeaders = parseSiteHeaderForPlayback(source.header)
         val merged = if (siteHeaders.isEmpty()) content else content.copy(headers = siteHeaders + content.headers)
-        val entry = runCatching { cacheEntryFor(merged, flag, source.click, source.timeoutSec) }
+        // FongMi Site.playUrl：站点级解析 URL 前缀，playerContent 未指定 playUrl 时作为默认指令。
+        val withSitePlayUrl = if (merged.playUrl.isBlank() && source.playUrl.isNotBlank()) {
+            merged.copy(playUrl = source.playUrl.trim())
+        } else {
+            merged
+        }
+        val entry = runCatching { cacheEntryFor(withSitePlayUrl, flag, source.click, source.timeoutSec) }
             .onFailure { TLog.w("SpiderApi") { "播放条目构建失败 $flag/$id: ${it.message}" } }
             .getOrNull() ?: return@withContext null
         if (playbackCache.size >= MAX_PLAYBACK_CACHE_ENTRIES) playbackCache.clear()

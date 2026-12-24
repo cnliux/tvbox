@@ -1497,6 +1497,30 @@ private fun SourcesDetail(
     onOpenBilibiliLogin: () -> Unit = {},
     onOpenNetdiskAccounts: () -> Unit = {},
 ) {
+    // 订阅地址前置（对齐 FongMi「配置」入口的用法）：换地址、看当前订阅是最高频操作，
+    // 不再需要滚到页面中部「订阅仓库」才找得到；详细管理仍在下方。
+    ASection("订阅地址") {
+        val active = state.appSettings.subscriptionSources.firstOrNull {
+            it.id == state.appSettings.activeSubscriptionId
+        }
+        ARow(
+            title = active?.name?.takeIf { it.isNotBlank() } ?: "未选择订阅",
+            subtitle = active?.url?.takeIf { it.isNotBlank() }
+                ?: "粘贴订阅地址导入后自动设为当前订阅",
+        )
+        SettingsGroupDivider()
+        AStackedRow(
+            title = "添加 / 更换订阅地址",
+            subtitle = "支持 JSON / TVBox 格式与加密订阅；同一地址重复导入不会产生副本",
+            trailing = {
+                TextValueEditor(
+                    value = "",
+                    onSave = { actions.importSourceConfig(it) },
+                )
+            },
+        )
+    }
+    SettingsGroupGap()
     // 网盘登录已独立成设置主页底部的入口（NetdiskAccountsPage），这里只保留 B 站账号登录。
     ASection("账号登录") {
         val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
@@ -1638,6 +1662,13 @@ private fun SourcesDetail(
             onClick = actions::runPlayabilityAudit,
         )
         SettingsGroupDivider()
+        AButtonRow(
+            title = "分类巡检（电影分类）",
+            subtitle = "强制走「电影分类 → 详情 → 取流」，跳过网盘/音乐/直播；报告写到 App 文件目录",
+            label = if (state.source.auditRunning) "巡检中…" else "开始",
+            onClick = actions::runCategoryAudit,
+        )
+        SettingsGroupDivider()
         ASwitchRow(
             title = "打开 App 自动刷新订阅源",
             subtitle = if (state.appSettings.autoRefreshSourcesEnabled) {
@@ -1690,6 +1721,32 @@ private fun SourcesDetail(
             label = "打开",
             onClick = onOpenNetdiskAccounts,
         )
+    }
+    SettingsGroupGap()
+    ASection("网络诊断") {
+        val overrides = com.tvbox.app.data.network.SubscriptionNetworkOverrides
+        val hostLines = overrides.currentHostLines().size
+        val proxies = overrides.currentCatvodProxies().size
+        val dohTemplates = overrides.currentDohTemplates().size
+        val headerRules = overrides.currentHeaderRuleCount()
+        val rules = overrides.currentRules().size
+        val parses = overrides.currentParses().size
+        ARow(
+            "DNS over HTTPS",
+            when (state.appSettings.dohMode) {
+                "system" -> "系统 DNS · 订阅模板 $dohTemplates 条（已忽略）"
+                "prefer" -> "优先 DoH · 订阅模板 $dohTemplates 条"
+                else -> "跟随订阅 · 订阅模板 $dohTemplates 条"
+            },
+        )
+        SettingsGroupDivider()
+        ARow("Hosts 覆盖", if (hostLines == 0) "未配置" else "$hostLines 条 · 主网络与爬虫网络同时生效")
+        SettingsGroupDivider()
+        ARow("代理规则", if (proxies == 0) "未配置" else "$proxies 条 · 按 host 生效")
+        SettingsGroupDivider()
+        ARow("请求头规则", if (headerRules == 0) "未配置" else "$headerRules 条")
+        SettingsGroupDivider()
+        ARow("嗅探规则 / 解析接口", "$rules 条 / $parses 个")
     }
 }
 
@@ -1769,6 +1826,14 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onSelect = { v -> actions.updateAppSettings { it.copy(flvProxyMode = v) } },
         )
         SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "DNS over HTTPS",
+            subtitle = "跟随订阅按 doh 段启用（系统失败才问 DoH）；系统档不向第三方解析器发请求",
+            options = listOf("subscription", "system", "prefer"),
+            selected = state.appSettings.dohMode,
+            label = { when (it) { "system" -> "系统"; "prefer" -> "优先 DoH"; else -> "跟随订阅" } },
+            onSelect = { v -> actions.updateAppSettings { it.copy(dohMode = v) } },
+        )
         ASwitchRow(
             title = "局域网解析服务",
             subtitle = "默认关闭；首次开启需确认安全提示",
@@ -2639,6 +2704,22 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (sub.url.isNotBlank()) {
+                Text(
+                    text = sub.url,
+                    color = TvColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // 切换当前订阅：此前只能在别处切，订阅行只有「同步 / 删除」。
+        TextButton(
+            enabled = !isActive,
+            onClick = { actions.switchSubscriptionSource(sub.id) },
+        ) {
+            Text(if (isActive) "当前" else "使用", color = if (isActive) TvColors.TextTertiary else TvColors.Accent)
         }
         TextButton(
             enabled = sub.url.isNotBlank(),

@@ -619,37 +619,79 @@ internal fun PlayerChrome(
         enter = if (fade) fadeIn(tween(150)) else EnterTransition.None,
         exit = if (fade) fadeOut(tween(250)) else ExitTransition.None,
     ) {
-        if (touch) {
-            PlayerChromeTouch(
-                state = state,
-                data = data,
-                capabilities = effectiveCapabilities,
-                actions = actions,
-                episodeSortReverse = episodeSortReverse,
-                onSortReverse = onSortReverse,
-                introSkipSeconds = introSkipSeconds,
-                outroSkipSeconds = outroSkipSeconds,
-                onIntroSkip = onIntroSkip,
-                onOutroSkip = onOutroSkip,
-                statusContent = statusContent,
-                modifier = modifier,
-            )
-        } else {
-            PlayerChromeTv(
-                state = state,
-                data = data,
-                capabilities = effectiveCapabilities,
-                actions = actions,
-                episodeSortReverse = episodeSortReverse,
-                onSortReverse = onSortReverse,
-                introSkipSeconds = introSkipSeconds,
-                outroSkipSeconds = outroSkipSeconds,
-                onIntroSkip = onIntroSkip,
-                onOutroSkip = onOutroSkip,
-                statusContent = statusContent,
-                modifier = modifier,
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (touch) {
+                PlayerChromeTouch(
+                    state = state,
+                    data = data,
+                    capabilities = effectiveCapabilities,
+                    actions = actions,
+                    episodeSortReverse = episodeSortReverse,
+                    onSortReverse = onSortReverse,
+                    introSkipSeconds = introSkipSeconds,
+                    outroSkipSeconds = outroSkipSeconds,
+                    onIntroSkip = onIntroSkip,
+                    onOutroSkip = onOutroSkip,
+                    statusContent = statusContent,
+                    modifier = modifier,
+                )
+            } else {
+                PlayerChromeTv(
+                    state = state,
+                    data = data,
+                    capabilities = effectiveCapabilities,
+                    actions = actions,
+                    episodeSortReverse = episodeSortReverse,
+                    onSortReverse = onSortReverse,
+                    introSkipSeconds = introSkipSeconds,
+                    outroSkipSeconds = outroSkipSeconds,
+                    onIntroSkip = onIntroSkip,
+                    onOutroSkip = onOutroSkip,
+                    statusContent = statusContent,
+                    modifier = modifier,
+                )
+            }
+            // 弹出层打开时在画面顶部居中显示当前时间：面板/控制栏展开会遮住播放进度条，
+            // 用户失去时间参照，电视端习惯把时钟放在画面上方中央。
+            if (state.panel != PlayerPanel.None) {
+                PlayerClockOverlay(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 24.dp),
+                )
+            }
         }
+    }
+}
+
+/** 播放器弹出层打开时显示的居中时钟（时间 + 日期）；秒级刷新用于跨分钟时立即跳变。 */
+@Composable
+private fun PlayerClockOverlay(modifier: Modifier = Modifier) {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    val locale = java.util.Locale.getDefault()
+    val time = remember(nowMs / 60_000L) {
+        java.text.SimpleDateFormat("HH:mm", locale).format(java.util.Date(nowMs))
+    }
+    val date = remember(nowMs / 60_000L) {
+        java.text.SimpleDateFormat("M月d日 EEEE", locale).format(java.util.Date(nowMs))
+    }
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = time,
+            style = MaterialTheme.typography.displaySmall,
+            color = Color.White,
+        )
+        Text(
+            text = date,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = 0.72f),
+        )
     }
 }
 
@@ -1345,6 +1387,11 @@ private fun PlayerChromePanel(
             data.sources[index].lineId
         }
     }
+    // 选集面板的「倒序」此前只改了标题文案，列表本身仍按原始顺序渲染（详情页倒序、播放器不倒序）。
+    // 这里与线路面板同口径：episodeOrder 只决定展示顺序，所有回传仍用原始下标。
+    val episodeOrder = remember(data.episodes, episodeSortReverse) {
+        if (episodeSortReverse) data.episodes.indices.reversed().toList() else data.episodes.indices.toList()
+    }
     val subtitleOptions = remember(data.subtitleTracks) {
         listOf(
             PlayerChromeTrack(
@@ -1358,14 +1405,14 @@ private fun PlayerChromePanel(
     val latencyColors = rememberLatencyColors()
     // 进度更新每 250ms 触发一次重组，但标签只依赖面板与列表引用；缓存避免重复 map。
     val labels: List<AnnotatedString> = remember(
-        panel, data.episodes, orderedIndexes, data.sources,
+        panel, data.episodes, episodeOrder, orderedIndexes, data.sources,
         data.sourceLatencies, data.audioTracks, subtitleOptions, latencyColors,
     ) {
         when (panel) {
             // 选集只显示剧集内容：源标题里的「1.」「第01集」前缀会与网格位置重复，
             // 显示成「1. 1.」这种编号叠编号。
-            PlayerPanel.Episodes -> data.episodes.mapIndexed { index, title ->
-                AnnotatedString(displayEpisodeTitle(title, index))
+            PlayerPanel.Episodes -> episodeOrder.map { index ->
+                AnnotatedString(displayEpisodeTitle(data.episodes[index], index))
             }
             PlayerPanel.Sources -> orderedIndexes.map { sourceTabLabel(data.sources[it], data.sourceLatencies, latencyColors) }
             PlayerPanel.Audio -> data.audioTracks.map { AnnotatedString(it.label) }
@@ -1373,7 +1420,7 @@ private fun PlayerChromePanel(
         }
     }
     val selected = when (panel) {
-        PlayerPanel.Episodes -> data.episodeIndex
+        PlayerPanel.Episodes -> episodeOrder.indexOf(data.episodeIndex).coerceAtLeast(0)
         PlayerPanel.Sources -> orderedIndexes.indexOf(data.sourceIndex).coerceAtLeast(0)
         PlayerPanel.Audio -> data.audioTracks.indexOfFirst { it.selected }.coerceAtLeast(0)
         PlayerPanel.Subtitle -> subtitleOptions.indexOfFirst { it.selected }.coerceAtLeast(0)
@@ -1463,10 +1510,10 @@ private fun PlayerChromePanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(labels, key = { index, label -> "$index-$label" }) { index, label ->
                         // 线路面板已按延迟重排：必须按「原下标」回传，否则会切到另一条线路。
-                        val realIndex = if (panel == PlayerPanel.Sources) {
-                            orderedIndexes[index]
-                        } else {
-                            index
+                        val realIndex = when (panel) {
+                            PlayerPanel.Sources -> orderedIndexes[index]
+                            PlayerPanel.Episodes -> episodeOrder.getOrElse(index) { index }
+                            else -> index
                         }
                         val enabled = when (panel) {
                             PlayerPanel.Sources -> data.sourceEnabled.getOrNull(realIndex) ?: true

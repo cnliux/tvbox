@@ -564,3 +564,28 @@ internal object PlaybackSniffer {
         }
     }
 }
+
+/**
+ * 失败现场探针：只取响应前 1KB，判断站点是不是回了「错误 / 失效」页面。
+ *
+ * 典型场景：解析代理给的 m3u8 地址已过期，服务端回 200 + 「链接失效，请重新获取」网页，
+ * ExoPlayer 只能报「容器不支持（E-301）」，用户看到的原因完全不对。
+ * 这里仅用于失败提示分类，不参与播放决策；超时、异常、非文本响应一律返回 false。
+ */
+internal suspend fun looksLikeErrorPage(url: String, headers: Map<String, String>): Boolean =
+    withContext(Dispatchers.IO) {
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return@withContext false
+        runCatching {
+            val builder = okhttp3.Request.Builder()
+                .url(url)
+                .get()
+                .header("Range", "bytes=0-1023")
+            headers.forEach { (key, value) -> builder.header(key, value) }
+            com.tvbox.app.data.network.HttpClients.probe.newCall(builder.build()).execute().use { response ->
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (!contentType.contains("html") && !contentType.contains("text/plain")) return@use false
+                val body = response.body?.string().orEmpty().trimStart()
+                body.startsWith("<") || body.contains("链接失效") || body.contains("无法访问")
+            }
+        }.getOrDefault(false)
+    }

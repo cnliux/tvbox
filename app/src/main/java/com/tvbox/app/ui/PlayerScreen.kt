@@ -426,6 +426,16 @@ fun PlayerScreen(
             vodSniffedTargets[index] = target
             return target
         }
+        // 未包装的 jar 占位 id（历史缓存/旧版本写入的裸 id）：直接当 URL 交给播放器只会报
+        // 2001/3003。这里按当前线路的 flag 调一次 playerContent，拿不到就判失败，绝不硬播。
+        if (decoded == null && !com.tvbox.app.spider.isDirectPlayableUrl(rawUrl)) {
+            val source = state.detailMovie?.playSources?.getOrNull(state.playerSourceIndex)
+            val resolved = actions.resolvePlayback(source?.lineId.orEmpty(), source?.name.orEmpty(), rawUrl)
+            if (resolved.isNullOrBlank() || resolved == rawUrl) return null
+            val target = resolvePlaybackTarget(context, resolved, allowSniff = true) ?: return null
+            vodSniffedTargets[index] = target
+            return target
+        }
         val needsSniff = decoded?.needsSniff == true
         // 直链/带 header 直链与嗅探目标共用目标缓存：起播不重复探测容器类型。
         vodSniffedTargets[index]?.let { return it }
@@ -586,6 +596,8 @@ fun PlayerScreen(
     val canCast = !isTelevision
     val dlnaCaster = remember(context) { DlnaCaster(context) }
     val castScope = rememberCoroutineScope()
+    // 失败现场探针：仅用于把「容器不支持」纠正成「线路返回失效页面」，不参与播放决策。
+    val sourceProbeScope = rememberCoroutineScope()
     // 投屏停止需要在页面销毁时发出，使用页面持有的作用域，避免随 rememberCoroutineScope 一起被取消。
     val castStopScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     var castDialogVisible by remember { mutableStateOf(false) }
@@ -759,6 +771,21 @@ fun PlayerScreen(
                         CrashHandler.recordOperation("player.onPlayerError", "page-pending uriLen=${pendingUri?.length}")
                         vodSniffRequestNonce++
                         return
+                    }
+                }
+                // 站点侧「失效/错误页面」：解析代理返回的地址过期时服务端回 200 + 网页，
+                // ExoPlayer 只能报 3003「容器不支持」。回查一次响应体，把提示纠正成
+                // 「线路返回失效页面」，避免用户按解码问题排查。
+                if (pendingDecoded == null &&
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                ) {
+                    val probeTarget = pendingUri.orEmpty()
+                    if (probeTarget.startsWith("http://", true) || probeTarget.startsWith("https://", true)) {
+                        sourceProbeScope.launch {
+                            if (looksLikeErrorPage(probeTarget, emptyMap())) {
+                                firstFrameFailure = PlaybackFailureKind.SourceInvalid
+                            }
+                        }
                     }
                 }
                 CrashHandler.recordOperation("player.onPlayerError", "code=${error.errorCode} msg=${error.message}")
@@ -1062,8 +1089,11 @@ fun PlayerScreen(
         // 那只会报 E-301「容器/编码不支持」，把「解析失败」误导成「线路格式不支持」。
         val startPageUnresolved = startTarget == null && startRawUrl.isNotBlank() &&
             startDecoded == null && looksLikePlayPage(startRawUrl)
+        // 未包装的 jar 占位 id（历史缓存）解析失败：同样不能当 URL 播，走「解析失败」出口。
+        val startPlaceholderUnresolved = startTarget == null && startRawUrl.isNotBlank() &&
+            startDecoded == null && !com.tvbox.app.spider.isDirectPlayableUrl(startRawUrl)
         if (startTarget == null && startRawUrl.isNotBlank()) {
-            val needsNotice = startPageUnresolved ||
+            val needsNotice = startPageUnresolved || startPlaceholderUnresolved ||
                 (startDecoded != null && (startDecoded.needsSniff || startDecoded.needsPlayerContent))
             if (needsNotice) {
                 playbackNotice = "解析视频地址失败，可稍后重试或切换线路"
@@ -1081,7 +1111,10 @@ fun PlayerScreen(
             startIndex,
             startPositionMs,
         )
-        if (startPageUnresolved) {
+        // jar 占位集解析失败：同样不能把占位 id 交给 ExoPlayer（否则报 2001/3003 误导性错误）。
+        if (startPageUnresolved || startPlaceholderUnresolved ||
+            (startTarget == null && startDecoded?.needsPlayerContent == true)
+        ) {
             firstFrameFailure = PlaybackFailureKind.ParseFailed
             return@LaunchedEffect
         }
@@ -1123,11 +1156,30 @@ fun PlayerScreen(
             session.preparePlayback(player)
             return@LaunchedEffect
         }
+        // 未包装的占位 id（历史缓存）：切集时按需解析；拿不到就判失败，绝不把 id 交给播放器。
+        if (decodedRaw == null && !com.tvbox.app.spider.isDirectPlayableUrl(raw)) {
+            if (!isCurrentPlayback()) return@LaunchedEffect
+            val placeholderTarget = resolveVodTarget(index, raw)
+            if (placeholderTarget == null) {
+                vodSniffFailedIndexes.value = vodSniffFailedIndexes.value + index
+                if (!firstFrameRendered) firstFrameFailure = PlaybackFailureKind.ParseFailed
+                return@LaunchedEffect
+            }
+            player.setMediaItem(buildVodMediaItem(index, raw, placeholderTarget), 0L)
+            player.prepare()
+            session.preparePlayback(player)
+            return@LaunchedEffect
+        }
         val decoded = decodedRaw ?: return@LaunchedEffect
         if (!isCurrentPlayback()) return@LaunchedEffect
         // 切到尚未解析的 jar 占位集：按需 playerContent 后替换当前 MediaItem。
         if (decoded.needsPlayerContent) {
-            val target = resolveVodTarget(index, raw) ?: return@LaunchedEffect
+            val target = resolveVodTarget(index, raw)
+            if (target == null) {
+                vodSniffFailedIndexes.value = vodSniffFailedIndexes.value + index
+                if (!firstFrameRendered) firstFrameFailure = PlaybackFailureKind.ParseFailed
+                return@LaunchedEffect
+            }
             val currentUri = runCatching {
                 player.currentMediaItem?.localConfiguration?.uri?.toString()
             }.getOrNull()
@@ -1811,7 +1863,13 @@ fun PlayerScreen(
         // 点播弹幕（FongMi danmaku 接口）：仅当订阅配置了弹幕模板时开放按钮。
         // 开启后按当前集加载并做时间轴同步；模板无占位符则按规范走后端 POST 表单。
         val danmakuTemplate = state.webTvDanmakuTemplate
-        val danmakuAvailable = danmakuTemplate.isNotBlank()
+        // FongMi sites[].danmaku=0：该站停用弹幕自动搜索，不开放弹幕入口。
+        val siteDanmakuAllowed = state.appSettings.customVideoApiLines
+            .firstOrNull { it.id == movie.apiLineId }
+            ?.baseUrl
+            ?.let { com.tvbox.app.spider.SpiderSourceCodec.decode(it) }
+            ?.danmaku != 0
+        val danmakuAvailable = danmakuTemplate.isNotBlank() && siteDanmakuAllowed
         // {episode} 占位符：取当前集序号（第 1 集为 1），与 TVBox 生态常见编号习惯一致。
         val danmakuEpisode = currentEpisodeIndex + 1
         var danmakuEnabled by remember(movie.apiLineId, movie.id, currentEpisodeIndex) { mutableStateOf(false) }
