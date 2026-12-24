@@ -144,9 +144,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 自动化巡检入口（排障用，正常使用走「设置 → 数据源与网络 → 分类巡检」）：
+     * `adb shell am start -n com.tvbox.app/.MainActivity --es audit category`
+     * 启动后等订阅解析完成再跑一次分类巡检，报告写到 App 外部目录 `files/category-audit.md`。
+     */
+    private fun maybeRunCategoryAudit(intent: android.content.Intent?) {
+        if (intent?.getStringExtra("audit") != "category") return
+        lifecycleScope.launch {
+            // 订阅拉取 + jar 信任锚点恢复在启动 IO 协程里，8 秒后再开始，避免 apiLines 仍为空。
+            kotlinx.coroutines.delay(8_000)
+            viewModel.runCategoryAudit()
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        maybeRunCategoryAudit(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sanitizeExternalIntent()
+        maybeRunCategoryAudit(intent)
         notifyPendingCrashLogs()
         // debug 包开启 StrictMode：主线程 IO 只写 logcat，不 crash，release 编译期即剔除。
         enableStrictModeInDebug()

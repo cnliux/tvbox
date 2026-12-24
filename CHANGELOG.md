@@ -1,3 +1,22 @@
+## v1.0.134
+
+**你会感觉到**：
+
+- 「设置 → 视频源 → 分类巡检（电影分类）」的结果不再一律判失败：详情只看当前站点自己的响应，起播按线路真实 flag 调 `playerContent`，网页播放页也不再被当成「可播直链」。
+- 新增 `资料/XC订阅分类巡检报告.md`：XC 订阅 85 个采集站的实测结论（可用 32 / 不可用 53），逐站标注爬虫类型、命中分类与失败环节。
+
+### 修复
+
+- `CategoryAuditRunner`：详情阶段改用 `getDetailProgressively(...).firstOrNull()` 只取主源首个结果。此前用 `getDetail` 会等整轮跨源合并，把「别的源慢」记成被巡检站点超时（实测同一批站点从「0 可用」变为「32 可用」）。
+- `CategoryAuditRunner`：取流 flag 改从 `tvbox-play://` 包装或线路 `sourceName`（原 `vod_play_from`）取，id 用包装内原始 id。此前传站点 id，jar 的 `playerContent` 找不到线路恒返回空。
+- `CategoryAuditRunner`：可播判定改为真实媒体扩展名（`.m3u8/.mp4/.mpd/.flv/.ts` 等），`/vod/play/id/1/sid/1/nid/1.html` 这类网页地址不再算直链；`magnet:` 单列为「需 BT/网盘客户端」。
+- `MainActivity`：新增 `--es audit category` 入口（`onCreate` 与 `onNewIntent`），可用 adb 触发巡检，便于无人值守复测。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:assembleRelease` 通过。
+- 真机 192.168.1.37 实跑：85 站、3 并发、单环节 15s 预算，约 4 分钟完成，报告落在 `/sdcard/Android/data/com.tvbox.app/files/category-audit.md`。
+
 ## v1.0.133
 
 **你会感觉到**：

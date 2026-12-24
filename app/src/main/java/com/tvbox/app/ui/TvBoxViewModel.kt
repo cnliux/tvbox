@@ -3806,7 +3806,13 @@ class TvBoxViewModel(
             _state.update {
                 it.copy(source = it.source.copy(auditRunning = true, auditSummary = "分类巡检中 0/${lines.size}"))
             }
-            val budget = (_state.value.appSettings.perSourceTimeoutMs.coerceAtLeast(3_000L)) * 3
+            // 单环节预算：失败站点会等满预算，100 站 × 45s / 3 并发 ≈ 25 分钟，太久；
+            // 分类巡检只看「能不能走通」，15s 量级足够，失败也更快暴露。
+            val budget = _state.value.appSettings.perSourceTimeoutMs.coerceIn(5_000L, 20_000L)
+            runCatching {
+                val dir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+                java.io.File(dir, "category-audit.started").writeText("${lines.size} sites\n")
+            }
             val outcomes = java.util.Collections.synchronizedList(
                 mutableListOf<com.tvbox.app.data.CategoryAuditRunner.Outcome>(),
             )
