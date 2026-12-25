@@ -38,6 +38,13 @@ object SpiderRuntime {
     @Volatile
     private var declaredJarsAttemptAtMs: Long = 0L
 
+    /**
+     * 订阅 `flags` 段（vipFlags）：对齐 FongMi `spider.playerContent(flag, id, VodConfig.get().getFlags())`。
+     * XC 订阅没有 flags 段，这里是空列表；带 flags 的订阅需要透传，否则依赖它的 jar 解析会失败。
+     */
+    @Volatile
+    private var vipFlags: List<String> = emptyList()
+
     /** 已导入配置声明的 jar 信任锚点：url -> "type:hash"。仅这些 jar 允许加载。 */
     private val trustedJars = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -140,8 +147,12 @@ object SpiderRuntime {
      */
     fun restoreWebTvConfig(config: WebTvConfig?) {
         if (config != null) registerConfigAnchors(config)
+        vipFlags = config?.flags.orEmpty()
         applyNetworkConfig(config)
     }
+
+    /** 当前订阅声明的 vipFlags（playerContent 第三参）。 */
+    fun currentVipFlags(): List<String> = vipFlags
 
     /**
      * 从已导入的视频源（spider 伪 URL）重放 jar 信任锚点。

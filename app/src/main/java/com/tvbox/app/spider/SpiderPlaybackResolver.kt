@@ -139,13 +139,23 @@ private fun firstPlayableUrl(raw: String): String {
 internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     if (raw.isNullOrBlank()) return null
     val trimmed = raw.trim()
+    // FongMi 的两个 Extractor scheme：
+    // - `video://<url>`：去掉前缀直接播（Video.java: `url.substring(8)`）；
+    // - `webview://<url>`：把原页面交给 WebView 嗅探（WebView.java 原样返回，随后 parse=1 走嗅探）。
+    // 不认这两种 scheme 时，播放器会拿到 `video://https://...` 这种非法地址直接失败。
+    if (trimmed.startsWith("video://", ignoreCase = true) || trimmed.startsWith("webview://", ignoreCase = true)) {
+        val webView = trimmed.startsWith("webview://", ignoreCase = true)
+        val inner = trimmed.substring(if (webView) 10 else 8).trim()
+        if (inner.isEmpty()) return null
+        return SpiderPlayerContent(url = inner, needsParse = webView)
+    }
     // 形态 1：裸 URL。
     if (isDirectPlayableUrl(trimmed)) return SpiderPlayerContent(url = firstPlayableUrl(trimmed), needsParse = false)
     val root = runCatching { Json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
     val headers = parseHeaderField(root["header"])
     val playUrl = (root["playUrl"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val format = (root["format"] as? JsonPrimitive)?.content?.trim().orEmpty()
-    val url = when (val urlEl = root["url"]) {
+    val rawUrl = when (val urlEl = root["url"]) {
         is JsonPrimitive -> firstPlayableUrl(urlEl.content.trim())
         is JsonArray -> urlEl
             .mapNotNull { el -> (el as? JsonPrimitive)?.content?.trim()?.let(::firstPlayableUrl) }
@@ -153,10 +163,16 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
             .orEmpty()
         else -> ""
     }
+    val webView = rawUrl.startsWith("webview://", ignoreCase = true)
+    val url = when {
+        webView -> rawUrl.substring(10)
+        rawUrl.startsWith("video://", ignoreCase = true) -> rawUrl.substring(8)
+        else -> rawUrl
+    }
     // parse=1 但有 playUrl 代理时 url 允许是网页地址（交给嗅探/json 解析）。
     // FongMi `Result.needParse()` 是 `parse == 1 || jx == 1`：只认 parse 会让返回 jx=1 的站点
     // 被当成直链，播放器直接拿到网页地址报容器错误。
-    val needsParse = parseFlag(root["parse"]) || parseFlag(root["jx"])
+    val needsParse = parseFlag(root["parse"]) || parseFlag(root["jx"]) || webView
     if (url.isBlank()) return null
     if (!needsParse && playUrl.isBlank() && !isDirectPlayableUrl(url)) return null
     return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl, format = format)
@@ -304,7 +320,7 @@ internal object SpiderPlaybackResolver {
                         async {
                             semaphore.withPermit {
                                 if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
-                                val raw = runCatching { spider.playerContent(ph.flag, ph.id, emptyList()) }
+                                val raw = runCatching { spider.playerContent(ph.flag, ph.id, SpiderRuntime.currentVipFlags()) }
                                     .onFailure {
                                         val err = it::class.java.name + (it.message?.let { m -> ": $m" } ?: "")
                                         TLog.w("SpiderApi") { "playerContent ${ph.flag}/${ph.id} 抛异常[${err}]" }

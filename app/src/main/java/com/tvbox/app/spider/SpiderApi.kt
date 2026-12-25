@@ -272,7 +272,7 @@ internal class SpiderApi(
         val key = "${source.siteKey}|$flag|$id"
         playbackCache[key]?.let { return@withContext it }
         val spider = spider() ?: return@withContext null
-        var raw = runCatching { spider.playerContent(flag, id, emptyList()) }
+        var raw = runCatching { spider.playerContent(flag, id, SpiderRuntime.currentVipFlags()) }
             .onFailure { TLog.w("SpiderApi") { "playerContent $flag/$id 抛异常: ${it.message}" } }
             .getOrNull()?.trim().orEmpty()
         if (raw.isEmpty()) {
@@ -315,7 +315,7 @@ internal class SpiderApi(
      */
     override suspend fun probePlayback(flag: String, id: String): String? = withContext(Dispatchers.IO) {
         val spider = spider() ?: return@withContext null
-        runCatching { spider.playerContent(flag, id, emptyList()) }
+        runCatching { spider.playerContent(flag, id, SpiderRuntime.currentVipFlags()) }
             .onFailure { TLog.w("SpiderApi") { "playerContent 探针 $flag/$id 抛异常: ${it.message}" } }
             .getOrNull()
             ?.trim()

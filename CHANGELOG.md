@@ -1,3 +1,22 @@
+## v1.0.136
+
+**你会感觉到**：
+
+- 少数返回 `video://`、`webview://` 写法的站点不再直接报「容器/编码不支持」：前者去掉前缀直接播，后者强制走 WebView 嗅探（与 FongMi 的 Extractor 一致）。
+- 订阅里如果有 `flags` 段（vipFlags），起播时会真正带给爬虫；此前恒传空列表，依赖它的站点解析会失败。
+- 新增 `资料/fongmi-TV/缺失代码清单.md`：按 FongMi 源码逐项对照我们的播放链路，标出已对齐、本轮补齐与仍未实现的缺口。
+
+### 修复
+
+- `SpiderPlaybackResolver.parsePlayerContentJson`：识别 `video://`（去前缀）与 `webview://`（去前缀 + `needsParse`），对齐 FongMi `Video`/`WebView` 两个 Extractor。
+- `SpiderRuntime`：新增 `vipFlags`（来自订阅 `flags` 段）与 `currentVipFlags()`，在 `restoreWebTvConfig` 时更新。
+- `SpiderApi` / `SpiderPlaybackResolver`：`playerContent(flag, id, vipFlags)` 三处调用改传订阅声明的 flags，不再恒传空列表。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest` 通过。
+- 对照结论见 `资料/fongmi-TV/缺失代码清单.md`；仍未实现：`Result.msg` 展示、YouTube 解析、BT/迅雷引擎、`tvbus://`、`.strm`、崩溃保护。
+
 ## v1.0.135
 
 **你会感觉到**：
