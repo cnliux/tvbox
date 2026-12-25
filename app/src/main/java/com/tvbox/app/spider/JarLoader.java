@@ -505,11 +505,22 @@ public class JarLoader {
             }
             Spider spider = (Spider) clz.newInstance();
             spider.siteKey = key;
-            spider.net = new Net();
+            // 对齐 FongMi `new Net(JsHost.INSTANCE, key)`：Net 需要绑定站点 key 才能共享
+            // 该站的 cookie 存储与请求追踪。此前用无参 `new Net()`，jar 侧拿到的是一份
+            // 没有站点身份的客户端，依赖 net 做登录态/请求的站点会与 FongMi 表现不一致。
+            spider.net = new Net(null, key);
             spider.local = new Local(key);
             try {
-                // 哔哩哔哩等站点：宿主扫码登录的 cookie 注入 ext（文件不可写时兜底；订阅有 cookie 时不覆盖）。
-                String patchedExt = com.tvbox.app.domain.BilibiliAuth.INSTANCE.patchExt(api, encodeUrlIfNeeded(ext));
+                // ext 必须按原样交给 jar（FongMi `spider.init(context, ext)` 同样不编码）：
+                // 订阅里的 ext 多是 JSON，percent-encode 后 jar 的 JSON 解析会直接失败，
+                // 表现为「分类正常但详情为空 / 主线路获取失败」。只有非 JSON 形态的 URL 才做 ASCII 化。
+                String rawExt = ext == null ? "" : ext;
+                String trimmedExt = rawExt.trim();
+                String preparedExt = trimmedExt.startsWith("{") || trimmedExt.startsWith("[")
+                    ? rawExt
+                    : encodeUrlIfNeeded(rawExt);
+                // 哔哩哔哩等站点：宿主扫码登录的 cookie 注入 ext（订阅已有 cookie 时不覆盖）。
+                String patchedExt = com.tvbox.app.domain.BilibiliAuth.INSTANCE.patchExt(api, preparedExt);
                 spider.init(context, patchedExt);
             } catch (Throwable initError) {
                 // 部分 spider 的 init(Context) 单参实现不接受 ext：回落单参。

@@ -377,6 +377,15 @@ data class SubscriptionSource(
  */
 object SubscriptionSourceStore {
 
+    /**
+     * 固定使用某个订阅：把 [AppSettings.activeSubscriptionId] 指向它，并关闭「多订阅合并」。
+     *
+     * 合并模式取的是所有启用订阅的并集、完全忽略 activeSubscriptionId，所以只改 active 而不关合并，
+     * 用户看到的就是「怎么切都没变化」——这正是「无法固定某个订阅源」的根因。
+     */
+    fun pinTo(settings: AppSettings, id: String): AppSettings =
+        settings.copy(activeSubscriptionId = id, mergeMultiSourceEnabled = false)
+
     /** URL 订阅条目 id：按地址稳定复现，重复导入同一地址即更新同一条记录。 */
     fun entryIdForUrl(url: String): String = "sub_" + Integer.toUnsignedString(url.trim().lowercase().hashCode(), 36)
 

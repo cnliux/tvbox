@@ -1,6 +1,7 @@
 package com.tvbox.app.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,6 +36,22 @@ class SubscriptionSourceStoreTest {
             SubscriptionSource(id = "s2", name = "B"),
         )
         assertEquals(listOf("s1", "s2"), list.map { it.id })
+    }
+
+    @Test
+    fun pinToPinsSubscriptionAndTurnsOffMerge() {
+        // 合并模式会忽略 activeSubscriptionId，所以「固定」必须同时关掉合并，否则切了也不生效。
+        val settings = AppSettings(
+            activeSubscriptionId = "s1",
+            mergeMultiSourceEnabled = true,
+            subscriptionSources = listOf(
+                SubscriptionSource(id = "s1", name = "A"),
+                SubscriptionSource(id = "s2", name = "B"),
+            ),
+        )
+        val pinned = SubscriptionSourceStore.pinTo(settings, "s2")
+        assertEquals("s2", pinned.activeSubscriptionId)
+        assertFalse(pinned.mergeMultiSourceEnabled)
     }
 
     @Test

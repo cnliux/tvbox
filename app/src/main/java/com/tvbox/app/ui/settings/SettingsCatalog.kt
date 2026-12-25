@@ -272,6 +272,7 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Sources, "UA 作用域", "ua 统一 分工 scope")
     add(SettingsCategory.Sources, "导出 UA 脱敏", "ua 脱敏 导出")
     add(SettingsCategory.Sources, "局域网解析服务", "局域网 解析 服务 lan 代理")
+    add(SettingsCategory.Sources, "网络诊断", "诊断 doh hosts proxy 代理 网络 生效")
 
     // 直播
     add(SettingsCategory.Live, "EPG 节目单", "节目单 节目指南 epg")

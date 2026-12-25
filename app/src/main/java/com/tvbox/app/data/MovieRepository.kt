@@ -709,10 +709,11 @@ class DefaultMovieRepository(
 
         return withFallback(line, budgetMs = DETAIL_SOURCE_TIMEOUT_MS) { api ->
             // 字符串 vod_id 的代理 ID 需还原成原始 ID（URL/长字符串），否则详情必空。
+            val rawId = RawVodIdStore.resolve(line.id, matched.id) ?: matched.id.toString()
             api.getVod(
                 action = "videolist",
-                ids = RawVodIdStore.resolve(line.id, matched.id) ?: matched.id.toString(),
-            ).primaryPlayableMovieOrNull(line)
+                ids = rawId,
+            ).primaryPlayableMovieOrNull(line, fallbackId = rawId)
         }
     }
 
@@ -817,11 +818,13 @@ class DefaultMovieRepository(
         // 用 getEntry 区分「未命中」与「缓存的 null」：此前 get 返回 null 一律当未命中，
         // 「查无此片」的负缓存形同虚设，重复点同一失效影片每次都全镜像重试。
         detailsCache.getEntry(key, nowMs())?.let { return it.value }
+        // 详情响应缺 vod_id 时用这个兜底（见 primaryPlayableMovieOrNull 的注释）。
+        val rawId = RawVodIdStore.resolve(line.id, id) ?: id.toString()
         val detail = withFallback(line, budgetMs = budgetMs) { api ->
             api.getVod(
                 action = "videolist",
-                ids = RawVodIdStore.resolve(line.id, id) ?: id.toString(),
-            ).primaryPlayableMovieOrNull(line)
+                ids = rawId,
+            ).primaryPlayableMovieOrNull(line, fallbackId = rawId)
         }
         detailsCache.put(key, detail, nowMs() + DETAIL_CACHE_TTL_MS)
         return detail

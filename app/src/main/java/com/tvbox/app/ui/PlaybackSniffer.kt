@@ -239,7 +239,11 @@ private suspend fun extractPageMediaUrl(pageUrl: String, headers: Map<String, St
             val builder = okhttp3.Request.Builder().url(pageUrl).get()
             pageRequestHeaders(pageUrl, headers).forEach { (key, value) -> builder.header(key, value) }
             com.tvbox.app.data.network.HttpClients.content.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) return@use null
+                if (!response.isSuccessful) {
+                    // 把真实状态带出去：播放页 403/404 与「页面里没有直链」是两回事，提示不能都写成解析失败。
+                    com.tvbox.app.spider.SpiderRuntime.setLastFailureHint("播放页 HTTP ${response.code}")
+                    return@use null
+                }
                 val body = response.peekBody(MAX_PAGE_BYTES).string()
                 pickPageMediaUrl(body)
             }
@@ -276,6 +280,8 @@ internal suspend fun resolvePlaybackTarget(
     allowSniff: Boolean,
 ): PlaybackTarget? {
     if (rawUrl.isBlank()) return null
+    // 每次解析前清掉上一轮的失败线索，避免把上一条线路的 HTTP 状态贴到这次失败上。
+    com.tvbox.app.spider.SpiderRuntime.setLastFailureHint(null)
     // 磁力/电骡/迅雷链接不是 HTTP 资源，探测与嗅探都无意义（由播放页转外部客户端）。
     if (P2pLink.of(rawUrl) != null) return null
     // YouTube / TVBus 需要专门的解析与播放引擎（FongMi 分别用 newpipe 与 tvbus core），

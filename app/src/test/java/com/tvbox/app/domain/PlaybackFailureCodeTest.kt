@@ -34,6 +34,12 @@ class PlaybackFailureCodeTest {
         assertEquals(PlaybackFailureCode.ForbiddenOrGone, PlaybackFailureCode.fromHttpStatus(404))
         assertEquals(PlaybackFailureCode.RateLimited, PlaybackFailureCode.fromHttpStatus(429))
         assertEquals(PlaybackFailureCode.ConnectionRefused, PlaybackFailureCode.fromHttpStatus(503))
+        // 3xx/401/410/408 此前全部折叠成 E-202，用户按「资源下架」排查会跑偏。
+        assertEquals(PlaybackFailureCode.RedirectBroken, PlaybackFailureCode.fromHttpStatus(304))
+        assertEquals(PlaybackFailureCode.RedirectBroken, PlaybackFailureCode.fromHttpStatus(301))
+        assertEquals(PlaybackFailureCode.Unauthorized, PlaybackFailureCode.fromHttpStatus(401))
+        assertEquals(PlaybackFailureCode.ForbiddenOrGone, PlaybackFailureCode.fromHttpStatus(410))
+        assertEquals(PlaybackFailureCode.ConnectionRefused, PlaybackFailureCode.fromHttpStatus(408))
         assertNull(PlaybackFailureCode.fromHttpStatus(200))
     }
 

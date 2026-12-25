@@ -215,12 +215,41 @@ internal fun playbackErrorMessage(errorCode: Int): String = when (errorCode) {
  * T3-22：把 ExoPlayer 错误码映射为结构化 [PlaybackFailureCode]。
  * 返回 null 表示没有更精确的归属，由调用方回退到 [playbackErrorMessage]。
  */
-internal fun failureCodeFromExo(errorCode: Int): PlaybackFailureCode? = when (errorCode) {
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> PlaybackFailureCode.ConnectionRefused
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> PlaybackFailureCode.ConnectionRefused
-    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> PlaybackFailureCode.ForbiddenOrGone
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> PlaybackFailureCode.ContainerUnsupported
-    else -> null
+/**
+ * 从异常链里取真实 HTTP 状态码。
+ *
+ * ExoPlayer 把 4xx/5xx 包成 [androidx.media3.datasource.HttpDataSource.ResponseCodeException]，
+ * 只按 `ERROR_CODE_IO_BAD_HTTP_STATUS` 归类会把 401/429/5xx 全显示成 E-202（403/404），
+ * 用户按「资源下架」去换源，实际原因是限流或需要登录——这就是「错误传递」丢信息的地方。
+ */
+internal fun httpStatusFromThrowable(error: Throwable?): Int? {
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth++ < 8) {
+        // 不同 media3/exoplayer2 版本里这个异常叫 HttpDataSource.ResponseCodeException 或
+        // InvalidResponseCodeException，编译期依赖不统一，这里按类名 + 字段反射读取，避免版本耦合。
+        if (current.javaClass.simpleName.endsWith("ResponseCodeException")) {
+            runCatching {
+                val field = current.javaClass.getField("responseCode")
+                (field.get(current) as? Int)?.let { return it }
+            }
+        }
+        current = current.cause
+    }
+    return null
+}
+
+internal fun failureCodeFromExo(errorCode: Int, cause: Throwable? = null): PlaybackFailureCode? {
+    httpStatusFromThrowable(cause)?.let { status ->
+        return PlaybackFailureCode.fromHttpStatus(status) ?: PlaybackFailureCode.ForbiddenOrGone
+    }
+    return when (errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> PlaybackFailureCode.ConnectionRefused
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> PlaybackFailureCode.ConnectionRefused
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> PlaybackFailureCode.ForbiddenOrGone
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> PlaybackFailureCode.ContainerUnsupported
+        else -> null
+    }
 }
 
 internal const val PLAYBACK_SNAPSHOT_INTERVAL_MS = 250L

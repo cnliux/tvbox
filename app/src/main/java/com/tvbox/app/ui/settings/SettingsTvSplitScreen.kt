@@ -1207,29 +1207,12 @@ private fun TvSourcesDetail(
     }
     TvSettingsGroupGap()
     TvASection("网络诊断") {
-        val overrides = com.tvbox.app.data.network.SubscriptionNetworkOverrides
-        val hostLines = overrides.currentHostLines().size
-        val proxies = overrides.currentCatvodProxies().size
-        val dohTemplates = overrides.currentDohTemplates().size
-        val headerRules = overrides.currentHeaderRuleCount()
-        val rules = overrides.currentRules().size
-        val parses = overrides.currentParses().size
-        TvARow(
-            "DNS over HTTPS",
-            when (state.appSettings.dohMode) {
-                "system" -> "系统 DNS · 订阅模板 $dohTemplates 条（已忽略）"
-                "prefer" -> "优先 DoH · 订阅模板 $dohTemplates 条"
-                else -> "跟随订阅 · 订阅模板 $dohTemplates 条"
-            },
-        )
-        SettingsGroupDivider()
-        TvARow("Hosts 覆盖", if (hostLines == 0) "未配置" else "$hostLines 条 · 主网络与爬虫网络同时生效")
-        SettingsGroupDivider()
-        TvARow("代理规则", if (proxies == 0) "未配置" else "$proxies 条 · 按 host 生效")
-        SettingsGroupDivider()
-        TvARow("请求头规则", if (headerRules == 0) "未配置" else "$headerRules 条")
-        SettingsGroupDivider()
-        TvARow("嗅探规则 / 解析接口", "$rules 条 / $parses 个")
+        // P2-8：只读展示当前生效的订阅网络段，与手机端共用同一份快照。
+        com.tvbox.app.data.network.NetworkDiagnostics.rows(state.appSettings.dohMode)
+            .forEachIndexed { index, row ->
+                if (index > 0) SettingsGroupDivider()
+                TvARow(row.title, row.value)
+            }
     }
 }
 
@@ -1707,6 +1690,7 @@ private fun TvAButtonRow(
 @Composable
 private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, actions: TvBoxViewModel) {
     val isActive = state.appSettings.activeSubscriptionId == sub.id
+    var renameOpen by remember(sub.id) { mutableStateOf(false) }
     val healthText = when (sub.healthState) {
         SubscriptionHealth.Healthy -> "正常"
         SubscriptionHealth.Partial -> "部分异常"
@@ -1755,7 +1739,26 @@ private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, 
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            // 订阅地址：此前电视端这一行完全不显示地址，用户无法确认这条订阅指向哪里。
+            Text(
+                text = sub.url.ifBlank { "粘贴配置导入（无地址）" },
+                color = TvColors.TextTertiary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+        TvFocusButton(
+            text = if (isActive) "当前" else "固定",
+            enabled = !isActive,
+            onClick = { actions.switchSubscriptionSource(sub.id) },
+        )
+        Spacer(Modifier.width(8.dp))
+        TvFocusButton(
+            text = "改名",
+            onClick = { renameOpen = true },
+        )
+        Spacer(Modifier.width(8.dp))
         TvFocusButton(
             text = "同步",
             enabled = sub.url.isNotBlank(),
@@ -1765,6 +1768,16 @@ private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, 
         TvFocusButton(
             text = "删除",
             onClick = { actions.deleteSubscriptionSource(sub.id) },
+        )
+    }
+    if (renameOpen) {
+        SubscriptionRenameDialog(
+            initialName = sub.name,
+            onDismiss = { renameOpen = false },
+            onConfirm = {
+                renameOpen = false
+                actions.renameSubscriptionSource(sub.id, it)
+            },
         )
     }
 }

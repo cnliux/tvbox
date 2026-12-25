@@ -3808,7 +3808,9 @@ class TvBoxViewModel(
             }
             // 单环节预算：FongMi 起播没有硬超时，*Amns 系站点首次解包普遍要 20s+，
             // 15s 会把「慢」记成「死」。放到 30s 上限，失败站点各环节最多等满一次。
-            val budget = _state.value.appSettings.perSourceTimeoutMs.coerceIn(10_000L, 30_000L)
+            // 巡检下限抬到 30s、上限 45s：用户设置的最大档只有 30s，不再让它把巡检预算压低。
+            val budget = maxOf(_state.value.appSettings.perSourceTimeoutMs, 30_000L)
+                .coerceAtMost(45_000L)
             runCatching {
                 val dir = appContext.getExternalFilesDir(null) ?: appContext.filesDir
                 java.io.File(dir, "category-audit.started").writeText("${lines.size} sites\n")
@@ -3819,7 +3821,9 @@ class TvBoxViewModel(
             val done = java.util.concurrent.atomic.AtomicInteger(0)
             try {
                 kotlinx.coroutines.coroutineScope {
-                    val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+                    // jar 站点首包要 dex 解包 + HTML 解析，3 路并发互相抢 CPU 会把彼此拖成超时；
+                    // 2 路更接近真实「用户只点一个站」的负载。
+                    val semaphore = kotlinx.coroutines.sync.Semaphore(2)
                     lines.map { line ->
                         async(kotlinx.coroutines.Dispatchers.IO) {
                             semaphore.withPermit {
@@ -6729,10 +6733,15 @@ class TvBoxViewModel(
                 return@launch
             }
             val before = _state.value.appSettings
-            if (before.activeSubscriptionId != id) {
-                val marked = before.copy(activeSubscriptionId = id)
+            // 固定订阅 = activeSubscriptionId + 关闭多订阅合并：合并模式下 active 会被忽略，
+            // 只改 active 会出现「怎么切都没变化」。
+            val mergeWasOn = before.mergeMultiSourceEnabled
+            if (before.activeSubscriptionId != id || mergeWasOn) {
+                val marked = SubscriptionSourceStore.pinTo(before, id)
                 saveSettings(marked)
-                _state.update { it.copy(appSettings = it.appSettings.copy(activeSubscriptionId = id)) }
+                _state.update {
+                    it.copy(appSettings = it.appSettings.copy(activeSubscriptionId = id, mergeMultiSourceEnabled = false))
+                }
                 // 切订阅先恢复该订阅的 webtv 辅助配置（解析组/规则/DoH）；有地址的订阅随后重新拉取时再刷新。
                 runCatching { activateStoredWebTvConfig(id) }
             }
@@ -6741,8 +6750,9 @@ class TvBoxViewModel(
             } else {
                 "已切换到订阅“${entry.name}”（粘贴导入，没有可重新拉取的地址）"
             }
+            val mergeNote = if (mergeWasOn) "（已关闭多订阅合并，首页/搜索固定只加载该订阅）" else ""
             _state.update {
-                it.copy(source = it.source.copy(managerMessage = "$message；可在首页源下拉按该订阅选源"))
+                it.copy(source = it.source.copy(managerMessage = "$message$mergeNote；可在首页源下拉按该订阅选源"))
             }
         }
     }

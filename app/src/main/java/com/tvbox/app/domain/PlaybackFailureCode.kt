@@ -35,9 +35,11 @@ enum class PlaybackFailureCode(
     ConnectionRefused("E-201", FailureOrigin.REMOTE, "连接被拒", FailureRemedy.SwitchLine),
     ForbiddenOrGone("E-202", FailureOrigin.REMOTE, "403/404（Referer/UA 或资源下架）", FailureRemedy.RetryWithUa),
     RateLimited("E-203", FailureOrigin.REMOTE, "429 被源站限流", FailureRemedy.CooldownSource),
+    RedirectBroken("E-204", FailureOrigin.REMOTE, "3xx 重定向/缓存异常（304 等）", FailureRemedy.SwitchLine),
     ContainerUnsupported("E-301", FailureOrigin.LOCAL, "容器/编码不支持", FailureRemedy.None),
     AudioPassthrough("E-302", FailureOrigin.LOCAL, "音频直通失败", FailureRemedy.FallbackAudio),
     DrmLocked("E-401", FailureOrigin.REMOTE, "需要平台登录态", FailureRemedy.RequireLogin),
+    Unauthorized("E-402", FailureOrigin.REMOTE, "需要登录/鉴权（401）", FailureRemedy.RequireLogin),
     LocalOom("E-501", FailureOrigin.LOCAL, "本地内存不足", FailureRemedy.None),
     LocalDiskFull("E-502", FailureOrigin.LOCAL, "本地磁盘已满", FailureRemedy.CheckStorage),
     LocalProxy("E-503", FailureOrigin.LOCAL, "代理不通", FailureRemedy.CheckProxy),
@@ -46,7 +48,10 @@ enum class PlaybackFailureCode(
     companion object {
         /** HTTP 状态码 → 失败码；未知状态返回 null，由调用方按 Throwable 再判。 */
         fun fromHttpStatus(status: Int): PlaybackFailureCode? = when (status) {
-            403, 404 -> ForbiddenOrGone
+            301, 302, 303, 304, 307, 308 -> RedirectBroken
+            401 -> Unauthorized
+            403, 404, 410, 451 -> ForbiddenOrGone
+            408 -> ConnectionRefused
             429 -> RateLimited
             in 500..599 -> ConnectionRefused
             else -> null
@@ -71,9 +76,11 @@ fun describeFailure(failure: PlaybackFailureCode): PlaybackFailurePresentation {
         PlaybackFailureCode.ConnectionRefused -> "源站主动断开，常见于防盗链"
         PlaybackFailureCode.ForbiddenOrGone -> "先用备用 UA 重试一次，仍失败则换源"
         PlaybackFailureCode.RateLimited -> "我们被这个源限流了，15 分钟后再试"
+        PlaybackFailureCode.RedirectBroken -> "源站重定向或缓存校验异常，换一条线路试试"
         PlaybackFailureCode.ContainerUnsupported -> "这台盒子解码不了该格式，换低码率线路"
         PlaybackFailureCode.AudioPassthrough -> "已回落到立体声重新准备播放器"
         PlaybackFailureCode.DrmLocked -> "这个房间需要平台登录态，本应用刻意不支持"
+        PlaybackFailureCode.Unauthorized -> "这条线路需要登录态，先到账号登录里授权"
         PlaybackFailureCode.LocalOom -> "本机内存不足，请重启应用或减少后台程序"
         PlaybackFailureCode.LocalDiskFull -> "本机存储空间不足，清理后再试"
         PlaybackFailureCode.LocalProxy -> "检查代理地址与端口是否可达"

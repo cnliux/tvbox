@@ -19,6 +19,12 @@ object RawVodIdStore {
             size > MAX_ENTRIES
     }
 
+    /** 列表阶段的片名：详情响应缺 `vod_name` 时用它兜底（`*Amns` 壳站就是这样）。 */
+    private val names = object : LinkedHashMap<String, String>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
     private fun key(lineId: String, rawId: String): String = "$lineId|$rawId"
 
     /** 为字符串 ID 生成稳定正数代理 ID，并登记原始值。 */
@@ -34,8 +40,22 @@ object RawVodIdStore {
     @Synchronized
     fun resolve(lineId: String, id: Int): String? = ids[key(lineId, id.toString())]
 
+    /** 记录列表里的片名，供详情缺片名时兜底。 */
+    @Synchronized
+    fun rememberName(lineId: String, rawId: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        names[key(lineId, rawId)] = clean
+    }
+
+    /** 取列表阶段记下的片名；没有则 null。 */
+    @Synchronized
+    fun nameOf(lineId: String, rawId: String): String? =
+        if (rawId.isBlank()) null else names[key(lineId, rawId)]
+
     @Synchronized
     fun clear() {
         ids.clear()
+        names.clear()
     }
 }

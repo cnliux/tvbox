@@ -152,8 +152,14 @@ class MainActivity : ComponentActivity() {
     private fun maybeRunCategoryAudit(intent: android.content.Intent?) {
         if (intent?.getStringExtra("audit") != "category") return
         lifecycleScope.launch {
-            // 订阅拉取 + jar 信任锚点恢复在启动 IO 协程里，8 秒后再开始，避免 apiLines 仍为空。
-            kotlinx.coroutines.delay(8_000)
+            // 订阅拉取 + jar 信任锚点恢复在启动 IO 协程里。固定 8 秒在大订阅/慢设备上会抢跑
+            // （apiLines 仍为空，runCategoryAudit 直接返回、一个文件都不写）。改为轮询到源就绪。
+            kotlinx.coroutines.withTimeoutOrNull(120_000) {
+                while (viewModel.state.value.apiLines.isEmpty()) {
+                    kotlinx.coroutines.delay(1_000)
+                }
+            }
+            kotlinx.coroutines.delay(1_500)
             viewModel.runCategoryAudit()
         }
     }

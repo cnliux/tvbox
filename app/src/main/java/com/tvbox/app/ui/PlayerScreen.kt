@@ -799,11 +799,12 @@ fun PlayerScreen(
                 // 不展示 ExoPlayer 原始异常文本，按错误码映射为可读提示；
                 // 能分级时追加可操作的自愈建议（重试 / 换线路 / 换来源）。
                 // T3-22：结构化失败码进 OSD 文案与全局展示文本，用户可贴 E-xxx 定位。
-                val failure = failureCodeFromExo(error.errorCode)
+                // 带上真实 HTTP 状态：401/429/5xx 之前被统一折叠成 E-202，用户按「资源下架」排查跑偏。
+                val httpStatus = httpStatusFromThrowable(error.cause)
+                val failure = failureCodeFromExo(error.errorCode, error.cause)
                 val baseMessage = playbackErrorMessage(error.errorCode)
-                val displayText = failure?.let {
-                    "${it.code} · ${it.title}"
-                } ?: baseMessage
+                val displayText = (failure?.let { "${it.code} · ${it.title}" } ?: baseMessage) +
+                    if (httpStatus != null) " · HTTP $httpStatus" else ""
                 GlobalPlayState.lastFailureDisplayText = displayText
                 // T3-23：失败出口取走 64 帧面包屑并只落本地诊断日志（不上传）。
                 // drain 会清空缓冲，保证同一次故障不会重复落盘；下一次换源/失败重新累积。
@@ -1715,11 +1716,15 @@ fun PlayerScreen(
                 // FongMi 起播失败会把 Result.msg 展示给用户（「未扫码登录」「链接失效」）。
                 // 这里把最近一次 playerContent 的站点提示拼进原因，避免只有统一的「解析失败」。
                 val siteMessage = com.tvbox.app.spider.SpiderRuntime.lastPlaybackMessage()
+                val failureHint = com.tvbox.app.spider.SpiderRuntime.lastFailureHint()
+                val detailLines = buildList {
+                    if (failureHint.isNotBlank()) add(failureHint)
+                    if (siteMessage.isNotBlank()) add("提示：$siteMessage")
+                }
                 PlaybackStatus.Failed(
                     kind = failureKind,
                     title = playbackFailureTitle(failureKind),
-                    message = playbackFailureMessage(failureKind) +
-                        if (siteMessage.isBlank()) "" else "\n提示：$siteMessage",
+                    message = (listOf(playbackFailureMessage(failureKind)) + detailLines).joinToString("\n"),
                     nextLabel = if (movie.playSources.size > 1) "下一线路" else null,
                 )
             }

@@ -384,9 +384,13 @@ class MovieRepositoryTest {
         )
         assertEquals("整包必须解析成功，坏条目只影响自身", 2, decoded.list.size)
 
-        val movies = decoded.list.mapNotNull { it.toDomainOrNull(line("x")) }
-        assertEquals(listOf("正常片"), movies.map { it.name })
-        assertEquals(7, movies.single().id)
+        val apiLine = line("x")
+        val movies = decoded.list.mapNotNull { it.toDomainOrNull(apiLine) }
+        // 超界 ID 不再丢条目：改用代理 ID 承接，详情前由 RawVodIdStore 还原成原始 ID。
+        // 短剧/聚合站大量用雪花 ID，丢掉条目会表现为「分类下无条目」。
+        assertEquals(listOf("超界片", "正常片"), movies.map { it.name })
+        assertEquals(7, movies.last().id)
+        assertEquals("9007199254740993", RawVodIdStore.resolve(apiLine.id, movies.first().id))
     }
 
     /** 空壳源：ac=list 秒回但无分类/影片/total，测速必须判失败，不能挤占健康排序。 */

@@ -170,21 +170,69 @@ object SpiderRuntime {
 
     fun lastPlaybackMessage(): String = lastPlaybackMessage
 
+    /** 最近一次播放链路（播放页/直链探测）拿到的失败线索，如 `播放页 HTTP 403`。 */
+    @Volatile
+    private var lastFailureHint: String = ""
+
+    fun setLastFailureHint(value: String?) {
+        lastFailureHint = value.orEmpty().trim().take(120)
+    }
+
+    fun lastFailureHint(): String = lastFailureHint
+
+    /**
+     * 最近一次爬虫调用（getVod 的 list/category/detail/search）抛出的原始错误。
+     *
+     * [SpiderApi.getVod] 把异常吞成空响应，巡检只能看到「分类为空」，分不清是 jar 内部报错、
+     * 还是站点接口变了、还是我们超时。这里把原始 message 旁路带出来，供巡检与日志归因。
+     */
+    @Volatile
+    private var lastSpiderError: String = ""
+
+    fun setLastSpiderError(value: String?) {
+        lastSpiderError = value.orEmpty().trim().take(160)
+    }
+
+    fun lastSpiderError(): String = lastSpiderError
+
+    /** 最近一次详情响应的结构摘要（条目数/首个条目 id、片名、播放地址），排障用。 */
+    @Volatile
+    private var lastDetailSummary: String = ""
+
+    fun setLastDetailSummary(value: String?) {
+        lastDetailSummary = value.orEmpty().trim().take(220)
+    }
+
+    fun lastDetailSummary(): String = lastDetailSummary
+
+    /** v1.0.137 遗留的全局崩溃标记 key（升级后需一次性清除）。 */
+    private const val LEGACY_HOME_PENDING = "home_pending"
+
     /**
      * 上次 `homeContent` 调用中进程崩溃的标记，对齐 FongMi `Prefers.getBoolean("crash")`：
-     * 调用前置位、正常返回后清除；若进程在调用中被杀，下次启动读到 true 就跳过一次首页，
-     * 避免「一进首页就崩」的死循环。
+     * 调用前置位、返回后清除；若进程在调用中被杀，下次读到 true 就跳过一次首页，避免崩溃死循环。
+     *
+     * 必须**按站点 key** 存（v1.0.137 用全局 key，一个站点异常会让所有站点的首页被跳过，
+     * 表现为「很多采集站打不开」）。这里按 `source.api` 隔离。
      */
     private fun crashPrefs() = appContext?.getSharedPreferences("spider_crash", Context.MODE_PRIVATE)
 
-    fun isHomeCrashSuspected(): Boolean = crashPrefs()?.getBoolean("home_pending", false) == true
+    private fun pendingKey(api: String): String = "home_pending:" + api
 
-    fun markHomePending() {
-        crashPrefs()?.edit()?.putBoolean("home_pending", true)?.apply()
+    fun isHomeCrashSuspected(api: String): Boolean {
+        // 清掉 v1.0.137 遗留的全局标记：它会让所有站点被跳过，必须一次性移除。
+        crashPrefs()?.let { prefs ->
+            if (prefs.contains(LEGACY_HOME_PENDING)) prefs.edit()?.remove(LEGACY_HOME_PENDING)?.apply()
+        }
+        return crashPrefs()?.getBoolean(pendingKey(api), false) == true
     }
 
-    fun clearHomePending() {
-        crashPrefs()?.edit()?.putBoolean("home_pending", false)?.apply()
+    fun markHomePending(api: String) {
+        crashPrefs()?.edit()?.putBoolean(pendingKey(api), true)?.apply()
+    }
+
+    fun clearHomePending(api: String) {
+        crashPrefs()?.edit()?.putBoolean(pendingKey(api), false)?.apply()
     }
 
     /**

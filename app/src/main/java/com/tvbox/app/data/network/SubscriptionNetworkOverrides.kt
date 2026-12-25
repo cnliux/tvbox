@@ -110,6 +110,10 @@ object SubscriptionNetworkOverrides {
     @Volatile
     private var flags: List<String> = emptyList()
 
+    /** 是否已按当前订阅安装过网络覆盖：设置页「网络诊断」据此区分「未配置」与「配置后清空」。 */
+    @Volatile
+    private var installed: Boolean = false
+
     /** 用户 DoH 偏好（对齐 FongMi 设置页的 DoH 选择）：subscription / system / prefer。 */
     @Volatile
     private var dohPreference: String = "subscription"
@@ -154,6 +158,12 @@ object SubscriptionNetworkOverrides {
 
     /** 供 ParseRegistry 消费的全域平台旗标（FongMi flags[]）。 */
     fun currentFlags(): List<String> = flags
+
+    /** 当前订阅是否安装过网络覆盖（诊断用）。 */
+    fun isInstalled(): Boolean = installed
+
+    /** 订阅 `ads[]` 归一化后的广告主机规则数（诊断用）。 */
+    fun currentAdHostCount(): Int = adHosts.size
 
     /** 展开外部 URL 后的 rules[]（供 WebRuleRegistry）。 */
     fun currentRules(): List<JsonObject> = expandedRules
@@ -236,6 +246,7 @@ object SubscriptionNetworkOverrides {
         flags = config.flags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         expandedRules = rules
         expandedParses = parses
+        installed = true
     }
 
     fun clear() {
@@ -249,6 +260,7 @@ object SubscriptionNetworkOverrides {
         flags = emptyList()
         expandedRules = emptyList()
         expandedParses = emptyList()
+        installed = false
     }
 
     /** FongMi host 匹配口径：支持 `||domain^`、通配 `*domain`、纯子串与正则。 */

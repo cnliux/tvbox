@@ -166,19 +166,38 @@ data class VodDto(
     @SerialName("vod_play_url")
     val vodPlayUrl: String = "",
 ) {
-    fun toDomainOrNull(apiLine: ApiLine, needsPlayParse: Boolean = false): Movie? {
+    fun toDomainOrNull(
+        apiLine: ApiLine,
+        needsPlayParse: Boolean = false,
+        /**
+         * 是否套用内容过滤（`伦理` / `电影解说`）。
+         * 浏览列表要过滤（产品选择），但详情映射不能再过滤：详情描述里出现这些词时
+         * 整条会被丢掉，用户看到的是「主线路获取失败」，而 FongMi 不做这层过滤、照样能播。
+         */
+        applyContentFilter: Boolean = true,
+    ): Movie? {
         val rawId = vodId.trim()
-        if (rawId.isBlank() || vodName.isBlank()) return null
+        if (rawId.isBlank()) return null
+        // 列表必须要有片名（否则卡片空白）；详情里 jar 常不回 `vod_name`（`*Amns` 壳站实测就是这样），
+        // 此时仍要保留条目，片名由列表阶段记下的名字兜底——FongMi 也不做这个校验。
+        if (applyContentFilter && vodName.isBlank()) return null
+        if (vodName.isNotBlank()) RawVodIdStore.rememberName(apiLine.id, rawId, cleanHtml(vodName))
         // 域模型 id 仍是 Int（UI/历史/详情接口全链路按 Int 索引）：
         // - 数字 ID 在 int32 内直接使用，超出范围单条跳过（PE-13）；
         // - 字符串 ID（盘搜 URL / App 源）生成稳定代理 ID，详情前由 RawVodIdStore 还原。
         val numericId = rawId.toLongOrNull()
         val id = when {
             numericId == null -> RawVodIdStore.surrogate(apiLine.id, rawId)
-            numericId in 1..Int.MAX_VALUE.toLong() -> numericId.toInt()
-            else -> return null
+            // 只有「原样等于数字规范形式」才直接当 Int：带前导零的 ID（`00123`）转成 123 后
+            // 回传给 jar 就变样了，详情/取流会查不到——FongMi 全程用字符串 ID，不存在这个问题。
+            numericId.toString() == rawId && numericId in 1..Int.MAX_VALUE.toLong() -> numericId.toInt()
+            // 超出 int32 的「数字 ID」不能丢条目：短剧/聚合站大量使用雪花 ID
+            // （如 7641639037580608046），此前直接 return null 会把整页条目丢光，
+            // 表现为「分类下无条目」，而 FongMi 用 String ID 能正常打开。
+            else -> RawVodIdStore.surrogate(apiLine.id, rawId)
         }
         if (
+            applyContentFilter &&
             isBlockedContent(
                 vodName,
                 vodSub,
@@ -276,10 +295,29 @@ private fun isDirectMediaUrl(url: String): Boolean {
  * 详情响应 → 可播放 Movie：补齐 parse/jx 嗅探包装与站点级请求头（与列表口径一致）。
  * 此前详情走 `toDomainOrNull` 直出，丢了站点头与嗅探包装，导致「列表能播、点进详情起播 403 / 拿到网页地址」。
  */
-internal fun MacCmsResponse.primaryPlayableMovieOrNull(apiLine: ApiLine): Movie? {
+internal fun MacCmsResponse.primaryPlayableMovieOrNull(
+    apiLine: ApiLine,
+    /**
+     * 详情响应里 `vod_id` 缺失时的兜底 ID（用请求时用的那个）。
+     * 部分短剧/聚合站的 detailContent 不回填 vod_id，此前 `toDomainOrNull` 直接判空，
+     * 表现为「主线路获取失败」，而 FongMi 用请求 ID 继续往下取流。
+     */
+    fallbackId: String? = null,
+): Movie? {
     val needsPlayParse = parse != 0 || jx != 0
     return list.firstOrNull()
-        ?.toDomainOrNull(apiLine, needsPlayParse = needsPlayParse)
+        ?.let { vod ->
+            val withId = if (vod.vodId.isBlank() && !fallbackId.isNullOrBlank()) vod.copy(vodId = fallbackId) else vod
+            // 详情缺片名：用列表阶段记下的名字兜底，否则详情页标题会是空的。
+            if (withId.vodName.isBlank()) {
+                val remembered = RawVodIdStore.nameOf(apiLine.id, withId.vodId)
+                if (!remembered.isNullOrBlank()) withId.copy(vodName = remembered) else withId
+            } else {
+                withId
+            }
+        }
+        // 详情映射不做内容过滤：过滤只用于浏览列表，否则详情描述命中关键词会让整片「消失」。
+        ?.toDomainOrNull(apiLine, needsPlayParse = needsPlayParse, applyContentFilter = false)
         ?.withPlaybackHeaders(apiLine.headers)
 }
 

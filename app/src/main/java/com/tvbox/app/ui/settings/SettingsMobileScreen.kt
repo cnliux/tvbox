@@ -1843,6 +1843,15 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             },
         )
     }
+    SettingsGroupGap()
+    // P2-8：只读展示当前生效的订阅网络段（与电视端共用同一份快照），不做联网测试。
+    ASection("网络诊断") {
+        com.tvbox.app.data.network.NetworkDiagnostics.rows(state.appSettings.dohMode)
+            .forEachIndexed { index, row ->
+                if (index > 0) SettingsGroupDivider()
+                ARow(row.title, row.value)
+            }
+    }
 }
 @Composable
 private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHistory: () -> Unit) {
@@ -2656,6 +2665,7 @@ private fun ASourceQuickRow(row: SourceQuickRow, actions: TvBoxViewModel) {
 @Composable
 private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiState, actions: TvBoxViewModel) {
     val isActive = state.appSettings.activeSubscriptionId == sub.id
+    var renameOpen by remember(sub.id) { mutableStateOf(false) }
     val healthText = when (sub.healthState) {
         SubscriptionHealth.Healthy -> "正常"
         SubscriptionHealth.Partial -> "部分异常"
@@ -2721,6 +2731,10 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
         ) {
             Text(if (isActive) "当前" else "使用", color = if (isActive) TvColors.TextTertiary else TvColors.Accent)
         }
+        // 独立命名：此前只能改「首页源下拉」里的显示名，设置页无法重命名。
+        TextButton(onClick = { renameOpen = true }) {
+            Text("改名", color = TvColors.Accent)
+        }
         TextButton(
             enabled = sub.url.isNotBlank(),
             onClick = { actions.syncSubscriptionSource(sub.id) },
@@ -2732,6 +2746,16 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
         ) {
             Text("删除", color = TvColors.Danger)
         }
+    }
+    if (renameOpen) {
+        SubscriptionRenameDialog(
+            initialName = sub.name,
+            onDismiss = { renameOpen = false },
+            onConfirm = {
+                renameOpen = false
+                actions.renameSubscriptionSource(sub.id, it)
+            },
+        )
     }
 }
 

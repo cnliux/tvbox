@@ -1,3 +1,28 @@
+## v1.0.138
+
+**你会感觉到**：
+
+- 一批「打不开 / 无法播放」的采集站恢复：之前某个站点报错一次，会让**所有站点**的首页被永久跳过（崩溃保护写成了全局标记），现在只跳过出错的那一个站、且只跳过一次。
+- 短剧/动漫类站点（围观短剧、拜拜短剧、喵喵短剧、冬瓜动漫、瓜子等）能正常出片：这类站的详情接口不回片名，以前整条被丢，现在用列表里的片名兜底。
+- 播放失败提示更准：会带上站点自述原因和真实 HTTP 状态（401 需登录、403/404 失效、429 限流、5xx 源站故障、3xx 重定向异常分别给码）。
+- 多订阅管理：每条订阅能看到地址、能改名字；「固定」某个订阅时会自动关闭多订阅合并，切了不会再「看起来没生效」。
+- 新增「设置 → 数据源与网络 → 网络诊断」（手机 + 电视）：只读展示当前生效的 DoH / 代理 / hosts / 请求头 / 广告 / flags。
+
+### 修复
+
+- `SpiderApi` / `SpiderRuntime`：homeContent 崩溃标记改为按站点 key 存储、读取即清除、异常路径 `finally` 清除（此前是全局 key，一次异常会把所有站点首页拉黑）。
+- `MacCmsDtos`：`vod_id` 超出 int32 不再丢条目（改用代理 ID）；带前导零的数字 ID 不再被规范化；详情允许空片名并用列表阶段片名兜底（`RawVodIdStore.rememberName/nameOf`）；详情映射不再走内容过滤（列表照旧）。
+- `JarLoader`：`ext` 原样交给 jar（JSON 不再 percent-encode，仅非 JSON 的 URL 做 ASCII 化）；`Net` 绑定站点 key，与 FongMi 调用口径一致。
+- `CategoryAuditRunner` / `TvBoxViewModel`：巡检预算 30–45s、并发 3→2、最多试 3 个分类、最多试 3 条线路（换线口径）、无扩展名直链按 Content-Type 兜底；分类为空时透出 jar 原始异常。
+- `PlaybackFailureCode` / `PlaybackHost` / `PlayerScreen`：新增 E-204（3xx/304）、E-402（401），按异常链里的真实 HTTP 状态归类并展示。
+- `AppSettings` / `TvBoxViewModel` / 设置页：订阅地址展示、改名对话框、固定订阅同时关闭多订阅合并。
+- 新增 `NetworkDiagnostics`（只读网络诊断）与对应单测。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`（1438 用例 0 失败）、`:app:lintDebug`、`:app:assembleRelease` 通过。
+- 真机 192.168.1.37 连跑 12 轮分类巡检（85 站/轮）：可播 35 → 65，FongMi 同订阅基线 44。
+
 ## v1.0.137
 
 **你会感觉到**：

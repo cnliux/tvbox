@@ -88,13 +88,14 @@ internal class SpiderApi(
 
     private fun parse(raw: String?): MacCmsResponse {
         if (raw.isNullOrBlank()) return MacCmsResponse()
-        val parsed = runCatching { json.decodeFromString<MacCmsResponse>(raw) }
-            .onFailure { TLog.w("SpiderApi") { "解析 spider 响应失败: ${it.message} raw=${raw.take(200)}" } }
+        val payload = normalizeSpiderPayload(raw)
+        val parsed = runCatching { json.decodeFromString<MacCmsResponse>(payload) }
+            .onFailure { TLog.w("SpiderApi") { "解析 spider 响应失败: ${it.message} raw=${payload.take(200)}" } }
             .getOrDefault(MacCmsResponse())
         // 空结果是最常见的「源能显示、没有数据」形态：把原始响应的开头带进日志，
         // 便于区分「站点本身没数据」「结构不是 MacCMS」「ext 配置没生效」。
         if (parsed.list.isEmpty() && parsed.categories.isEmpty()) {
-            TLog.w("SpiderApi") { "spider 返回空数据: ${raw.take(300)}" }
+            TLog.w("SpiderApi") { "spider 返回空数据: ${payload.take(300)}" }
         }
         return normalizePics(parsed)
     }
@@ -214,13 +215,32 @@ internal class SpiderApi(
     ): MacCmsResponse = withContext(Dispatchers.IO) {
         val spider = spider() ?: return@withContext MacCmsResponse()
         val pg = (page ?: 1).coerceAtLeast(1).toString()
+        // 每次调用先清掉上一次的错误，巡检据此判断「空结果」到底是不是 jar 抛错。
+        SpiderRuntime.setLastSpiderError(null)
         runCatching {
             when {
                 !ids.isNullOrBlank() -> {
                     // 详情：ids 可能是逗号分隔多 id。只返回原始线路，不再批量 playerContent。
                     // 与 FongMi 对齐：占位 id 在播放时按当前集逐条解析。
                     val idList = ids.split(',').filter { it.isNotBlank() }
-                    val parsedDetail = parse(spider.detailContent(idList))
+                    val detailRaw = spider.detailContent(idList)
+                    val parsedDetail = parse(detailRaw)
+                    // 详情为空时把原始响应前 120 字带进旁路错误：巡检/日志才能判断是
+                    // 「jar 返回空串」「返回非 JSON」还是「我们解析丢了」。
+                    if (parsedDetail.list.isEmpty()) {
+                        SpiderRuntime.setLastSpiderError(
+                            "detail 空(" + (detailRaw?.trim()?.take(120) ?: "<null>") + ")" +
+                                " ids=${idList.joinToString(",").take(40)}",
+                        )
+                    }
+                    // 有条目但映射失败时，需要知道首个条目的关键字段到底缺了什么
+                    // （片名空 / vod_id 空 / vod_play_url 空），巡检会把它带进失败原因。
+                    parsedDetail.list.firstOrNull()?.let { vod ->
+                        SpiderRuntime.setLastDetailSummary(
+                            "n=${parsedDetail.list.size} id=${vod.vodId.take(24)} " +
+                                "name=${vod.vodName.take(24)} url=${vod.vodPlayUrl.take(70)}",
+                        )
+                    }
                     parsedDetail.copy(list = fillMissingVodIds(parsedDetail.list, idList))
                 }
                 !keyword.isNullOrBlank() -> {
@@ -247,28 +267,36 @@ internal class SpiderApi(
                     parse(catRaw)
                 }
                 else -> {
-                    // FongMi crash 保护：上次 homeContent 期间进程崩溃（标记未清）时跳过本次，
-                    // 避免「一进首页就崩」的死循环；标记在正常返回后自动清除。
-                    if (SpiderRuntime.isHomeCrashSuspected()) {
+                    // FongMi crash 保护：上次 homeContent 期间进程崩溃（标记未清）时跳过本次。
+                    // 关键两点（v1.0.137 的回归就出在这里）：
+                    // 1) 标记读一次就清掉——崩溃跳过只生效一次，否则该站首页会永久空白；
+                    // 2) 异常路径也要清（finally），一次网络异常不能把站点拉黑。
+                    val crashSuspected = SpiderRuntime.isHomeCrashSuspected(source.api)
+                    SpiderRuntime.clearHomePending(source.api)
+                    if (crashSuspected) {
                         TLog.w("SpiderApi") { "上次 homeContent 崩溃，本次跳过：${source.api}" }
                         return@withContext MacCmsResponse()
                     }
-                    SpiderRuntime.markHomePending()
-                    // 首页：homeContent 提供分类 + 影片，homeVideoContent 追加首屏影片。
-                    val homeRaw = spider.homeContent(true)
-                    rememberTypeIds(homeRaw)
-                    val home = filterAllowedCategories(parse(homeRaw))
-                    val videos = parse(spider.homeVideoContent())
-                    SpiderRuntime.clearHomePending()
-                    if (videos.list.isNotEmpty() && home.list.isEmpty()) {
-                        home.copy(list = videos.list)
-                    } else {
-                        home
+                    SpiderRuntime.markHomePending(source.api)
+                    try {
+                        // 首页：homeContent 提供分类 + 影片，homeVideoContent 追加首屏影片。
+                        val homeRaw = spider.homeContent(true)
+                        rememberTypeIds(homeRaw)
+                        val home = filterAllowedCategories(parse(homeRaw))
+                        val videos = parse(spider.homeVideoContent())
+                        if (videos.list.isNotEmpty() && home.list.isEmpty()) {
+                            home.copy(list = videos.list)
+                        } else {
+                            home
+                        }
+                    } finally {
+                        SpiderRuntime.clearHomePending(source.api)
                     }
                 }
             }
         }.onFailure { e ->
             TLog.w("SpiderApi") { "spider ${source.api} 调用失败: ${e.message}" }
+            SpiderRuntime.setLastSpiderError("$action: ${e.message ?: e::class.java.simpleName}")
         }.getOrDefault(MacCmsResponse())
     }
 
@@ -342,5 +370,21 @@ internal fun fillMissingVodIds(list: List<VodDto>, ids: List<String>): List<VodD
     if (list.isEmpty() || ids.isEmpty() || list.none { it.vodId.isBlank() }) return list
     return list.mapIndexed { index, vod ->
         if (vod.vodId.isNotBlank()) vod else vod.copy(vodId = ids.getOrElse(index) { ids.last() })
+    }
+}
+
+/**
+ * 把「不是 MacCMS 外壳」的响应包成 `{list:[...]}`。
+ *
+ * `*Amns` 壳 jar 的 `detailContent` 常直接返回 vod 数组或单个 vod 对象（FongMi 的 `Result` 两种都吃），
+ * 只认 `{list:[...]}` 会把它们当成空详情，用户看到的是「主线路获取失败，请稍后重试或切换线路」。
+ */
+internal fun normalizeSpiderPayload(raw: String): String {
+    val text = raw.trim()
+    if (text.isEmpty()) return text
+    return when {
+        text.startsWith("[") -> "{\"list\":$text}"
+        text.startsWith("{") && !text.contains("\"list\"") && text.contains("\"vod_") -> "{\"list\":[$text]}"
+        else -> text
     }
 }

@@ -5,6 +5,7 @@ import com.tvbox.app.domain.MovieRepository
 import com.tvbox.app.spider.PlaybackPlayUrl
 import com.tvbox.app.spider.SpiderSourceCodec
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -65,38 +66,114 @@ internal object CategoryAuditRunner {
         val crawler = crawlerLabel(line)
         val categories = withTimeoutOrNull(budgetMs) { repository.getCategories(line.id) }
             ?: return Outcome(line.name, crawler, "-", "分类", false, "分类接口超时")
-        if (categories.isEmpty()) return Outcome(line.name, crawler, "-", "分类", false, "分类为空")
-        // 优先「电影」，没有就用第一个分类：避免只在推荐位可用、分类页全空的站点被判为可用。
-        val target = categories.firstOrNull { it.name.contains("电影") } ?: categories.first()
-
-        val page = withTimeoutOrNull(budgetMs) {
-            repository.getMovies(apiLineId = line.id, page = 1, typeId = target.id)
-        } ?: return Outcome(line.name, crawler, target.name, "列表", false, "分类列表超时")
-        val movie = page.movies.firstOrNull()
-            ?: return Outcome(line.name, crawler, target.name, "列表", false, "分类下无条目")
+        if (categories.isEmpty()) {
+            // getVod 把异常吞成空响应：把 jar 的原始报错带出来，才能区分「jar 报错」与「站点没分类」。
+            val err = com.tvbox.app.spider.SpiderRuntime.lastSpiderError()
+            return Outcome(
+                line.name, crawler, "-", "分类", false,
+                if (err.isBlank()) "分类为空（jar 未报错）" else "分类为空（$err）",
+            )
+        }
+        // 优先「电影」，再依次试其它分类：短剧/动漫站常把内容放在自己的分类里，
+        // 只试「电影」会把「该分类空、其它分类有片」误判成站点不可用。
+        val ordered = (listOfNotNull(categories.firstOrNull { it.name.contains("电影") }) +
+            categories.filterNot { it.name.contains("电影") }).take(3)
+        var page: com.tvbox.app.domain.PagedMovies? = null
+        var target = ordered.first()
+        for (candidate in ordered) {
+            val p = withTimeoutOrNull(budgetMs) {
+                repository.getMovies(apiLineId = line.id, page = 1, typeId = candidate.id)
+            }
+            if (p != null && p.movies.isNotEmpty()) {
+                page = p
+                target = candidate
+                break
+            }
+            target = candidate
+        }
+        val firstMovie = page?.movies?.firstOrNull()
+            ?: return Outcome(
+                line.name, crawler, target.name, "列表", false,
+                "分类下无条目（试过 ${ordered.size} 个分类：${ordered.joinToString("、") { it.name }}）",
+            )
 
         // 只取主源的首个 update：getDetail 会把详情再扇出到其余几十个源做跨源合并，
         // 那是「多源找片」的能力，不是被巡检站点自身的表现。用全量 getDetail 判超时
         // 会把「本站点详情正常、别的源慢」误记成该站点失败。
-        val update = withTimeoutOrNull(budgetMs) {
-            repository.getDetailProgressively(line.id, movie.id).firstOrNull()
-        } ?: return Outcome(line.name, crawler, target.name, "详情", false, "详情超时（${movie.name}）")
-        if (update.error != null) {
-            return Outcome(line.name, crawler, target.name, "详情", false, "${update.error}（${movie.name}）")
+        // 分类首条未必是「详情可用」的那条（短剧站首条常是推荐占位），失败就换下一条再试，
+        // 最多 3 条——否则单条坏数据会让整站被判成「主线路获取失败」。
+        var movie = firstMovie
+        var playSource: com.tvbox.app.domain.PlaySource? = null
+        var detailMovie: com.tvbox.app.domain.Movie? = null
+        var detailFailure: String? = null
+        for (candidate in page.movies.take(3)) {
+            val update = withTimeoutOrNull(budgetMs) {
+                repository.getDetailProgressively(line.id, candidate.id).firstOrNull()
+            }
+            if (update == null) {
+                detailFailure = "详情超时（${candidate.name}）"
+                continue
+            }
+            if (update.error != null) {
+                detailFailure = "${update.error}（${candidate.name}）"
+                continue
+            }
+            val source = update.movie.playSources.firstOrNull { it.episodes.isNotEmpty() }
+            if (source == null) {
+                detailFailure = "详情无播放线路（${candidate.name}）"
+                continue
+            }
+            movie = candidate
+            playSource = source
+            detailMovie = update.movie
+            break
         }
-        val play = update.movie.playSources.firstOrNull { it.episodes.isNotEmpty() }
-            ?: return Outcome(line.name, crawler, target.name, "详情", false, "详情无播放线路（${movie.name}）")
+        val play = playSource ?: run {
+            // 带上 jar 详情原始响应（SpiderApi 旁路记录），否则只能看到「主线路获取失败」这一句。
+            val raw = com.tvbox.app.spider.SpiderRuntime.lastSpiderError()
+            val summary = com.tvbox.app.spider.SpiderRuntime.lastDetailSummary()
+            val detail = buildString {
+                append(detailFailure ?: "详情为空（${movie.name}）")
+                if (summary.isNotBlank()) append(" | 详情条目: ").append(summary)
+                if (raw.isNotBlank()) append(" | ").append(raw)
+            }
+            return Outcome(line.name, crawler, target.name, "详情", false, detail)
+        }
+        // 详情可能有多条线路（VIP / 4K / 专线…）。FongMi 是用户点哪条试哪条，
+        // 巡检按「换线」口径最多试 3 条：首条是会员专线时不至于把整站判死。
+        val candidates = detailMovie?.playSources.orEmpty()
+            .filter { it.episodes.isNotEmpty() }
+            .ifEmpty { listOf(play) }
+            .take(3)
+        var lastFailure: Outcome? = null
+        for (candidate in candidates) {
+            val outcome = tryLine(repository, line, crawler, target.name, candidate, budgetMs)
+            if (outcome.ok) return outcome
+            lastFailure = outcome
+        }
+        return lastFailure ?: Outcome(line.name, crawler, target.name, "详情", false, "详情无播放线路")
+    }
+
+    /** 单条线路的取流尝试：成功 / 需嗅探 / 需客户端返回 ok=true，失败返回 ok=false 供调用方换线。 */
+    private suspend fun tryLine(
+        repository: MovieRepository,
+        line: ApiLine,
+        crawler: String,
+        category: String,
+        play: com.tvbox.app.domain.PlaySource,
+        budgetMs: Long,
+    ): Outcome {
         val episode = play.episodes.first()
         // 115/ed2k 离线摘要（`hash+hash+片名.mp4`）看着像媒体文件名，实际要网盘客户端转存；
         // FongMi 里同样交给 Thunder/网盘模块，不算直链。
         offlineSummary(episode.url)?.let {
             return Outcome(
-                line.name, crawler, target.name, "取流", true,
+                line.name, crawler, category, "取流", true,
                 "网盘离线摘要（ed2k/115），需网盘客户端：${it.take(80)}", needsClient = true,
             )
         }
-        mediaTarget(episode.url)?.let {
-            return Outcome(line.name, crawler, target.name, "取流", true, "直链 ${it.take(140)}")
+        mediaTargetOrProbed(episode.url)?.let {
+            return Outcome(line.name, crawler, category, "取流", true, "直链 ${it.take(140)}")
         }
         // jar 站点 playerContent(flag, id) 的 flag 是详情里的 vod_play_from、id 是 vod_play_url 里的
         // 原始 id：两者都可能被 `tvbox-play://` 包装携带（见 PlayerScreen.resolveVodTarget）。
@@ -110,7 +187,7 @@ internal object CategoryAuditRunner {
             return Outcome(
                 line.name,
                 crawler,
-                target.name,
+                category,
                 "取流",
                 true,
                 "磁力链：需 BT/网盘客户端（FongMi 走迅雷模块）${playId.take(70)}",
@@ -127,7 +204,7 @@ internal object CategoryAuditRunner {
             return Outcome(
                 line.name,
                 crawler,
-                target.name,
+                category,
                 "取流",
                 false,
                 "playerContent 未返回地址${probeReason(probe)}（flag=$flag）",
@@ -136,28 +213,28 @@ internal object CategoryAuditRunner {
         val inner = PlaybackPlayUrl.decode(resolved)
         offlineSummary(resolved)?.let {
             return Outcome(
-                line.name, crawler, target.name, "取流", true,
+                line.name, crawler, category, "取流", true,
                 "网盘离线摘要（ed2k/115），需网盘客户端：${it.take(80)}", needsClient = true,
             )
         }
-        val media = mediaTarget(resolved)
+        val media = mediaTargetOrProbed(resolved)
         return when {
             // FongMi 口径：`parse=1`（或 jx=1）的网页地址不是失败，ParseJob 会启动 WebView 嗅探。
             inner?.needsSniff == true -> Outcome(
                 line.name,
                 crawler,
-                target.name,
+                category,
                 "取流",
                 true,
                 "需嗅探解析（parse=1，FongMi 走 WebView）：${inner.url.take(110)}",
                 needsSniff = true,
             )
-            media != null -> Outcome(line.name, crawler, target.name, "取流", true, "解析出直链 ${media.take(140)}")
+            media != null -> Outcome(line.name, crawler, category, "取流", true, "解析出直链 ${media.take(140)}")
             // 既不是媒体、也没被标 parse：FongMi 会直接把这个地址交给播放器，实际必失败。
             else -> Outcome(
                 line.name,
                 crawler,
-                target.name,
+                category,
                 "取流",
                 false,
                 "返回非媒体地址且未标记 parse（${resolved.take(110)}）",
@@ -196,6 +273,30 @@ internal object CategoryAuditRunner {
         // 本地代理（FongMi/catvod 的 `/proxy?do=...`）本身就是可播入口，扩展名在查询参数里。
         if (LOCAL_PROXY_REGEX.containsMatchIn(trimmed)) return trimmed
         return trimmed.takeIf { MEDIA_URL_REGEX.containsMatchIn(it) }
+    }
+
+    /**
+     * 没有扩展名的 http(s) 地址：用 Content-Type 兜底判定。
+     *
+     * tiktok / ixigua 这类 CDN 直链不带 `.mp4/.m3u8`，只按扩展名会把它们记成「非媒体地址」；
+     * 播放器（ExoPlayer/Media3）实际是按 Content-Type + 容器嗅探起播的，所以这里同样按响应头判。
+     */
+    private suspend fun mediaTargetOrProbed(raw: String): String? {
+        mediaTarget(raw)?.let { return it }
+        val trimmed = (PlaybackPlayUrl.decode(raw)?.url ?: raw).trim()
+        if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) return null
+        val contentType = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val request = okhttp3.Request.Builder().url(trimmed).head().build()
+                com.tvbox.app.data.network.HttpClients.probe.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null else response.header("Content-Type").orEmpty().lowercase()
+                }
+            }.getOrNull()
+        } ?: return null
+        val playable = contentType.contains("mpegurl") || contentType.contains("dash+xml") ||
+            contentType.startsWith("video/") || contentType.startsWith("audio/") ||
+            contentType.contains("octet-stream")
+        return trimmed.takeIf { playable }
     }
 
     private val LOCAL_PROXY_REGEX = Regex(
