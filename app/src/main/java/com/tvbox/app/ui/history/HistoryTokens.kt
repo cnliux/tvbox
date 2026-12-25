@@ -16,13 +16,13 @@ object HistoryTokens {
     val Canvas      = Color(0xFF121212)
     val Divider     = Color(0xFF222222)
     val Title       = Color(0xFFEEEEEE)
-    val Meta        = Color(0xFF888888)
-    val MetaDim     = Color(0xFF5C5C5C)
-    val IconIdle    = Color(0xFF555555)
+    val Meta        = Color(0xFFB0B0B0)
+    val MetaDim     = Color(0xFF8A8A8A)
+    val IconIdle    = Color(0xFF8A8A8A)
 
     /** "有更新"主色：红→橙渐变起点/终点 + 角标点 / 文字区。 */
-    val NewFrom     = Color(0xFFFF416C)
-    val NewTo       = Color(0xFFFF4B2B)
+    val NewFrom     = Color(0xFFD81B3C)
+    val NewTo       = Color(0xFFC8321A)
     val NewDot      = Color(0xFFFF3B52)
     val NewText     = Color(0xFFFF5C7A)
     val NewTextBg   = Color(0xFF3A1620)

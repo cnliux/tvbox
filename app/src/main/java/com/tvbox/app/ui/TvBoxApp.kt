@@ -1841,10 +1841,11 @@ private fun MobileHomeFeed(
             // 影片标题（信息流归属）
             item(span = { GridItemSpan(maxLineSpan) }) {
                 val apiLineName = state.selectedApiLine?.name ?: "资源"
+                val totalSuffix = if (state.total > 0) " · 共 ${state.total} 部" else ""
                 val feedTitle = when {
-                    state.isShowingDoubanHot -> "豆瓣热播 · 共 ${state.total} 部"
-                    state.doubanHotFallbackActive -> "$apiLineName 最近更新 · 共 ${state.total} 部"
-                    else -> "$apiLineName · 共 ${state.total} 部"
+                    state.isShowingDoubanHot -> "豆瓣热播$totalSuffix"
+                    state.doubanHotFallbackActive -> "$apiLineName 最近更新$totalSuffix"
+                    else -> "$apiLineName$totalSuffix"
                 }
                 Text(
                     text = feedTitle,
@@ -1997,6 +1998,44 @@ private fun CategoryRow(
                         selected = state.selectedCategoryId == cat.id,
                         onClick = { actions.selectChildCategory(cat.id) },
                     )
+                }
+            }
+        }
+        val filterGroups = state.selectedCategoryId
+            ?.let { id -> state.categories.firstOrNull { it.id == id }?.filters }
+            .orEmpty()
+        filterGroups.forEach { group ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = group.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvColors.TextSecondary,
+                    maxLines = 1,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        CategoryPill(
+                            label = "全部",
+                            selected = state.categoryFilterSelections[group.key] == null,
+                            onClick = { actions.selectCategoryFilter(group.key, null) },
+                        )
+                    }
+                    items(group.values, key = { "${group.key}:${it.value}" }) { option ->
+                        CategoryPill(
+                            label = option.label,
+                            selected = state.categoryFilterSelections[group.key] == option.value,
+                            onClick = {
+                                val selected = state.categoryFilterSelections[group.key] == option.value
+                                actions.selectCategoryFilter(group.key, if (selected) null else option.value)
+                            },
+                        )
+                    }
                 }
             }
         }

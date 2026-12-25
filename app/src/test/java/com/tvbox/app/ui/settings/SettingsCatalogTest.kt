@@ -72,4 +72,15 @@ class SettingsCatalogTest {
             assertTrue("搜索索引缺少分类 ${category.name}", category in covered)
         }
     }
+
+    @Test
+    fun searchIndexNeverTargetsOverview() {
+        // 手机端「概览」没有独立详情正文；搜索命中概览会打开空白页。
+        assertTrue(settingsSearchIndex.none { it.category == SettingsCategory.Overview })
+        assertEquals(SettingsCategory.Sources, searchSettingsIndex("哔哩哔哩登录").first().category)
+        assertEquals(SettingsCategory.Sources, searchSettingsIndex("网盘登录").first().category)
+        assertEquals(SettingsCategory.Data, searchSettingsIndex("清理存储").first().category)
+        assertEquals(SettingsCategory.About, searchSettingsIndex("检查更新").first().category)
+        assertEquals(SettingsCategory.About, searchSettingsIndex("导出崩溃日志").first().category)
+    }
 }

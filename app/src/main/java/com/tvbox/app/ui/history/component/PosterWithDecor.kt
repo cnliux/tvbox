@@ -1,5 +1,11 @@
 package com.tvbox.app.ui.history.component
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,14 +35,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import com.tvbox.app.ui.components.rememberTvImageLoader
+import com.tvbox.app.ui.components.PosterImage
+import com.tvbox.app.ui.components.PosterKind
 import com.tvbox.app.ui.history.CoverBadgeState
 import com.tvbox.app.ui.history.CoverDecor
 import com.tvbox.app.ui.history.CoverTagState
 import com.tvbox.app.ui.history.HistoryTokens
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
  * 书签形角标：右上圆角 + 左下圆角。
@@ -54,6 +58,7 @@ fun PosterWithDecor(
     itemUrl: String,
     decor: CoverDecor,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
     var posterFailed by remember(itemUrl) { mutableStateOf(false) }
 
@@ -65,13 +70,13 @@ fun PosterWithDecor(
         contentAlignment = Alignment.Center,
     ) {
         if (itemUrl.isNotBlank() && !posterFailed) {
-            AsyncImage(
-                model = itemUrl,
-                contentDescription = null,
+            PosterImage(
+                url = itemUrl,
+                kind = PosterKind.CARD,
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 onError = { posterFailed = true },
-                imageLoader = rememberTvImageLoader(),
             )
         } else {
             Box(
@@ -234,9 +239,17 @@ private fun PulseDot(pulse: Boolean) {
         }
         return
     }
-    // 简化呼吸：基于 System.currentTimeMillis 的正弦波，1.5s 周期（对齐基准稿 pulse 1.5s）。
-    val t = System.currentTimeMillis() / 1500f
-    val wave = (0.5f + 0.5f * sin(t * 2 * PI)).toFloat()
+    // 呼吸动画：由 InfiniteTransition 驱动，1.5s 周期（对齐基准稿 pulse 1.5s）。
+    val transition = rememberInfiniteTransition(label = "history-pulse")
+    val wave by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "history-pulse-wave",
+    )
     val scale = 1f + 0.18f * wave
     val alpha = 0.85f + 0.15f * wave
     Canvas(

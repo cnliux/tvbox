@@ -518,7 +518,7 @@ private fun FeaturesCard(twoColumns: Boolean) {
                 letterSpacing = 1.5.sp,
                 color = TvColors.TextSecondary,
             )
-            features.chunked(2).forEach { rowItems ->
+            features.chunked(if (twoColumns) 2 else 1).forEach { rowItems ->
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     rowItems.forEach { feature ->
                         Row(

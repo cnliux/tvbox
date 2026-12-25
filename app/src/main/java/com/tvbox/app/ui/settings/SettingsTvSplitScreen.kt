@@ -407,7 +407,7 @@ private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onSelect = actions::updateThemeAccent,
         )
         SettingsGroupDivider()
-        // TV 字体缩放：仅 TV 端生效，整体缩放设置页文字。
+        // 字体缩放：由 MainActivity 的 TVBoxTheme 全局生效，手机/TV 共用同一档位。
         TvAChoiceChipsRow(
             title = "字体缩放",
             subtitle = "整体缩放设置页文字",

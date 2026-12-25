@@ -264,7 +264,8 @@ internal fun SettingsCategoryIcon(
         androidx.compose.material3.Icon(
             imageVector = category.icon,
             contentDescription = null,
-            tint = Color.White,
+            // 分类渐变起点多为浅色，白图标对比度不足；统一用深色图标保证可读性。
+            tint = Color(0xFF101418),
             modifier = Modifier.size(iconSize),
         )
     }

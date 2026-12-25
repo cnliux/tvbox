@@ -82,82 +82,89 @@ fun FirstRunScreen(onAccepted: suspend () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(scrollState),
+                .padding(padding),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Top,
         ) {
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // 标题
-            Text(
-                text = "聚合视频 合规使用声明",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "请仔细阅读以下条款并逐项确认后继续",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TvColors.TextSecondary,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 条款正文：外层 Column 已整体 verticalScroll，这里**不能再嵌套滚动容器**——
-            // 嵌套滚动会收到父级给出的无限高约束，ScrollNode 直接抛
-            // IllegalStateException("Vertically scrollable component was measured with an
-            // infinity maximum height constraints")，导致首启页启动即崩。
-            // 因此仅保留 heightIn(min=260dp) 保证视觉最小高度，超出部分由外层滚动承载，
-            // 小屏/大字号/横屏依然不裁切（M-02 意图不变）。
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .heightIn(min = 260.dp),
-                color = TvColors.Surface,
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Text(
-                    text = LegalTerms.TEXT,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TvColors.TextSecondary,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 三项勾选项
             Column(
                 modifier = Modifier
-                    .selectableGroup()
-                    .padding(horizontal = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Top,
             ) {
-                TermCheckbox(
-                    label = "① 客户端能力边界：我理解本应用仅提供本地播放客户端，不内置/托管/推荐任何公开订阅地址。",
-                    checked = checkOne,
-                    onCheckedChange = { checkOne = it },
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // 标题
+                Text(
+                    text = "聚合视频 合规使用声明",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TvColors.TextPrimary,
+                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
-                TermCheckbox(
-                    label = "② 合规使用：我承诺不规避技术措施、不伪造平台登录态，并对所使用的源内容承担所在地区的合法授权责任。",
-                    checked = checkTwo,
-                    onCheckedChange = { checkTwo = it },
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "请仔细阅读以下条款并逐项确认后继续",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TvColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
-                TermCheckbox(
-                    label = "③ 下游分发约束：我知悉再分发必须保留本声明与 NOTICE，不得改名冒用，不得预置任何源。",
-                    checked = checkThree,
-                    onCheckedChange = { checkThree = it },
-                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // 条款正文：外层 Column 已整体 verticalScroll，这里**不能再嵌套滚动容器**——
+                // 嵌套滚动会收到父级给出的无限高约束，ScrollNode 直接抛
+                // IllegalStateException("Vertically scrollable component was measured with an
+                // infinity maximum height constraints")，导致首启页启动即崩。
+                // 因此仅保留 heightIn(min=260dp) 保证视觉最小高度，超出部分由外层滚动承载，
+                // 小屏/大字号/横屏依然不裁切（M-02 意图不变）。
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .heightIn(min = 260.dp),
+                    color = TvColors.Surface,
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Text(
+                        text = LegalTerms.TEXT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvColors.TextSecondary,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // 三项勾选项
+                Column(
+                    modifier = Modifier
+                        .selectableGroup()
+                        .padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TermCheckbox(
+                        label = "① 客户端能力边界：我理解本应用仅提供本地播放客户端，不内置/托管/推荐任何公开订阅地址。",
+                        checked = checkOne,
+                        onCheckedChange = { checkOne = it },
+                    )
+                    TermCheckbox(
+                        label = "② 合规使用：我承诺不规避技术措施、不伪造平台登录态，并对所使用的源内容承担所在地区的合法授权责任。",
+                        checked = checkTwo,
+                        onCheckedChange = { checkTwo = it },
+                    )
+                    TermCheckbox(
+                        label = "③ 下游分发约束：我知悉再分发必须保留本声明与 NOTICE，不得改名冒用，不得预置任何源。",
+                        checked = checkThree,
+                        onCheckedChange = { checkThree = it },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
             }
 
-            Spacer(modifier = Modifier.weight(1f))
-
-            // 确认按钮
+            // 确认按钮固定在底部，不随条款滚动。
             Button(
                 onClick = {
                     if (!acceptEnabled) return@Button
@@ -199,7 +206,7 @@ fun FirstRunScreen(onAccepted: suspend () -> Unit) {
                 )
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -250,7 +257,7 @@ private fun TermCheckbox(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (checked) Color.White else TvColors.TextSecondary,
+                color = if (checked) TvColors.TextPrimary else TvColors.TextSecondary,
             )
         }
     }

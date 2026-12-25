@@ -44,8 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -265,7 +265,7 @@ internal fun MobileTopBar(
                 Icon(
                     imageVector = Icons.Filled.Settings,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.7f),
+                    tint = TvColors.TextSecondary,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -309,7 +309,7 @@ internal fun MobileSourceDropdown(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = currentLine?.name ?: "选择源",
-                    color = Color.White,
+                    color = TvColors.TextPrimary,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -318,7 +318,7 @@ internal fun MobileSourceDropdown(
                 Icon(
                     imageVector = Icons.Filled.ArrowDropDown,
                     contentDescription = "切换视频源",
-                    tint = Color.White.copy(alpha = 0.7f),
+                    tint = TvColors.TextSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -331,7 +331,7 @@ internal fun MobileSourceDropdown(
         ) {
             if (lines.isEmpty()) {
                 DropdownMenuItem(
-                    text = { Text("暂无可切换的视频源", color = Color.White.copy(alpha = 0.7f)) },
+                    text = { Text("暂无可切换的视频源", color = TvColors.TextSecondary) },
                     onClick = { expanded = false },
                 )
             } else {
@@ -341,7 +341,7 @@ internal fun MobileSourceDropdown(
                         text = {
                             Text(
                                 text = if (selected) "✓ ${line.name}" else line.name,
-                                color = if (selected) TvColors.Success else Color.White,
+                                color = if (selected) TvColors.Success else TvColors.TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -384,13 +384,13 @@ internal fun MobileSearchEntry(
             Icon(
                 imageVector = Icons.Filled.Search,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.7f),
+                tint = TvColors.TextSecondary,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = if (query.isNotBlank()) query else "搜索影片...",
-                color = if (query.isNotBlank()) Color.White else Color.White.copy(alpha = 0.4f),
+                color = if (query.isNotBlank()) TvColors.TextPrimary else TvColors.TextTertiary,
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

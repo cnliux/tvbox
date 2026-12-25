@@ -193,12 +193,12 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     fun add(category: SettingsCategory, title: String, keywords: String = "") {
         add(SettingSearchEntry(category, title, keywords))
     }
-    // 概览 / 快捷入口
-    add(SettingsCategory.Overview, "哔哩哔哩登录", "bilibili 扫码 cookie 账号 会员")
-    add(SettingsCategory.Overview, "网盘登录", "阿里云盘 夸克 aliyun quark 扫码")
-    add(SettingsCategory.Overview, "清理存储", "缓存 临时文件 旧版 jar 日志")
-    add(SettingsCategory.Overview, "检查更新", "升级 版本 更新 ota")
-    add(SettingsCategory.Overview, "导出崩溃日志", "诊断 日志 crash log")
+    // 快捷入口：映射到实际承载这些操作的分类，避免手机端打开「概览」空白页。
+    add(SettingsCategory.Sources, "哔哩哔哩登录", "bilibili 扫码 cookie 账号 会员")
+    add(SettingsCategory.Sources, "网盘登录", "阿里云盘 夸克 aliyun quark 扫码")
+    add(SettingsCategory.Data, "清理存储", "缓存 临时文件 旧版 jar 日志")
+    add(SettingsCategory.About, "检查更新", "升级 版本 更新 ota")
+    add(SettingsCategory.About, "导出崩溃日志", "诊断 日志 crash log")
 
     // 通用与外观
     add(SettingsCategory.General, "设备模式", "电视 手机 自动识别 device")

@@ -266,16 +266,18 @@ fun SearchScreen(
                 .padding(padding),
         ) {
             val wideLayout = maxWidth >= 860.dp
-            // 焦点索引表只在结果列表/布局真正变化时重建：每次输入一个字符都会重组整页，
-            // 之前每轮都给上百条结果重新拼 key 字符串，低端盒子遥控输入会明显顿一下。
+            // 窄屏一体化网格的焦点索引表；宽屏分组网格的索引在 SearchResultsPanel 内按
+            // 「分组头 + 卡片」的真实网格下标计算，避免返回详情后滚到错误位置。
             val focusItems = remember(state.searchResults, state.searchSourceFilter, wideLayout) {
-                state.searchResults
-                    .filter { state.searchSourceFilter.isEmpty() || it.apiLineId == state.searchSourceFilter }
-                    .mapIndexed { index, item ->
-                        "${item.apiLineId}:${item.id}" to (
-                            index + if (wideLayout) 0 else SEARCH_RESULT_LEADING_ITEMS
-                            )
-                    }
+                if (wideLayout) {
+                    emptyList()
+                } else {
+                    state.searchResults
+                        .filter { state.searchSourceFilter.isEmpty() || it.apiLineId == state.searchSourceFilter }
+                        .mapIndexed { index, item ->
+                            "${item.apiLineId}:${item.id}" to (index + SEARCH_RESULT_LEADING_ITEMS)
+                        }
+                }
             }
             RestoreGridFocus(returnFocus, grid, focusItems)
             if (wideLayout) {
@@ -659,6 +661,9 @@ private fun SearchCompactBar(
     onBack: () -> Unit,
     onToggleRemoteSearch: () -> Unit,
 ) {
+    val tvMode = state.effectiveDeviceMode != DeviceMode.Mobile
+    val softwareKeyboardController =
+        androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -678,13 +683,25 @@ private fun SearchCompactBar(
             OutlinedTextField(
                 value = fieldValue,
                 onValueChange = onValueChange,
+                readOnly = tvMode,
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(fieldFocus)
+                    .onFocusChanged { focusState ->
+                        if (tvMode && focusState.isFocused) {
+                            runCatching { softwareKeyboardController?.hide() }
+                        }
+                    }
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                            onMoveToResults()
-                            true
+                        if (event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionDown -> {
+                                    onMoveToResults()
+                                    true
+                                }
+                                Key.DirectionLeft, Key.DirectionRight -> tvMode
+                                else -> false
+                            }
                         } else {
                             false
                         }
@@ -963,10 +980,7 @@ private fun SearchHistoryRow(
                 focusedBorder = TvColors.FocusRing,
             )
             .clip(shape)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(role = Role.Button, onClick = onSelect)
-            .semantics { contentDescription = "搜索记录：$word" }
-            .focusable(),
+            .onFocusChanged { focused = it.isFocused || it.hasFocus },
         shape = shape,
         color = if (focused) TvColors.SurfaceRaised else TvColors.Surface,
         contentColor = if (focused) TvColors.TextPrimary else TvColors.TextSecondary,
@@ -975,13 +989,21 @@ private fun SearchHistoryRow(
             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = word,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(role = Role.Button, onClick = onSelect)
+                    .semantics { contentDescription = "搜索记录：$word" }
+                    .focusable()
+                    .padding(vertical = 4.dp),
+            ) {
+                Text(
+                    text = word,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = "✕",
                 style = MaterialTheme.typography.labelMedium,
@@ -1080,10 +1102,7 @@ private fun SearchHistoryChip(
                 focusedBorder = TvColors.FocusRing,
             )
             .clip(shape)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(role = Role.Button, onClick = onSelect)
-            .semantics { contentDescription = "搜索记录：$word" }
-            .focusable(),
+            .onFocusChanged { focused = it.isFocused || it.hasFocus },
         shape = shape,
         color = if (focused) TvColors.SurfaceRaised else TvColors.Surface,
         contentColor = if (focused) TvColors.TextPrimary else TvColors.TextSecondary,
@@ -1092,12 +1111,20 @@ private fun SearchHistoryChip(
             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = word,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(
+                modifier = Modifier
+                    .clickable(role = Role.Button, onClick = onSelect)
+                    .semantics { contentDescription = "搜索记录：$word" }
+                    .focusable()
+                    .padding(vertical = 4.dp),
+            ) {
+                Text(
+                    text = word,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = "✕",
                 style = MaterialTheme.typography.labelMedium,
@@ -1296,6 +1323,22 @@ private fun SearchResultsPanel(
         if (state.searchSourceFilter.isEmpty()) sourceGroups
         else sourceGroups.filter { it.sourceId == state.searchSourceFilter }
     }
+    // 宽屏分组网格的焦点索引：分组头占一个网格 item，折叠的分组不产生卡片 item。
+    val focusItems = remember(visibleGroups, collapsedSources) {
+        buildList {
+            var gridIndex = 0
+            visibleGroups.forEach { group ->
+                gridIndex++ // 分组头
+                if (group.sourceId !in collapsedSources) {
+                    group.movies.forEach { movie ->
+                        add("${movie.apiLineId}:${movie.id}" to gridIndex)
+                        gridIndex++
+                    }
+                }
+            }
+        }
+    }
+    RestoreGridFocus(returnFocus, grid, focusItems)
     Column(modifier = modifier) {
         SearchResultsHeader(state = state)
         if (sourceGroups.isNotEmpty()) {
@@ -1381,7 +1424,8 @@ private fun SearchResultsPanel(
                 ) {
                     // 源分组折叠布局（对齐手机端）：分组头占满整行，卡片保持普通网格单元。
                     // 不用 LazyColumn 包 LazyVerticalGrid 的同向嵌套（滚动/焦点会互相打架）。
-                    var globalIndex = 0
+                    var gridIndex = 0
+                    var firstMovie = true
                     visibleGroups.forEach { group ->
                         val isCollapsed = group.sourceId in collapsedSources
                         item(
@@ -1394,9 +1438,12 @@ private fun SearchResultsPanel(
                                 onToggle = { onToggleCollapse(group.sourceId) },
                             )
                         }
+                        gridIndex++ // 分组头
                         if (!isCollapsed) {
                             group.movies.forEach { movie ->
-                                val index = globalIndex++
+                                val index = gridIndex++
+                                val isFirstMovie = firstMovie
+                                firstMovie = false
                                 item(
                                     key = "group-${group.sourceId}-${movie.apiLineId}-${movie.id}-$index",
                                 ) {
@@ -1409,7 +1456,7 @@ private fun SearchResultsPanel(
                                         modifier = returnFocus
                                             .modifier("${movie.apiLineId}:${movie.id}", index)
                                             .then(
-                                                if (index == 0 && returnFocus.lastKey == null) {
+                                                if (isFirstMovie && returnFocus.lastKey == null) {
                                                     resultsFocus.anchor
                                                 } else {
                                                     Modifier

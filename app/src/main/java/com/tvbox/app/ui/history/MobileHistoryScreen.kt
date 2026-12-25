@@ -360,7 +360,7 @@ internal fun MobileHistoryScreen(
                                         Box(modifier = Modifier.weight(1f)) {
                                             if (historyQuery.isEmpty()) {
                                                 Text(
-                                                    text = "搜索剧名 / 演员 / 源名",
+                                                    text = "搜索剧名 / 类型 / 源名",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = TvColors.TextTertiary,
                                                     maxLines = 1,
@@ -667,7 +667,7 @@ internal fun MobileHistoryScreen(
                         ) {
                             Text(
                                 text = "↓ $newCount",
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.Black,
                             )
@@ -824,7 +824,7 @@ private fun HistoryChip(
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
             color = fg,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
