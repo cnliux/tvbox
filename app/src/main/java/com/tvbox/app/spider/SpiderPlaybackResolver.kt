@@ -47,6 +47,8 @@ internal data class SpiderPlayerContent(
     val playUrl: String = "",
     /** playerContent 的 `format` 字段（原始值，如 `application/dash+xml`）。 */
     val format: String = "",
+    /** 站点自述提示（FongMi `Result.msg`）：如「未扫码登录无法观看」。 */
+    val msg: String = "",
 )
 
 /** 常见直链媒体扩展名：用于识别「parse=1 但 url 本身就是媒体直链」的生态返回（如酷狗 MP3）。 */
@@ -155,6 +157,7 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     val headers = parseHeaderField(root["header"])
     val playUrl = (root["playUrl"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val format = (root["format"] as? JsonPrimitive)?.content?.trim().orEmpty()
+    val msg = (root["msg"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val rawUrl = when (val urlEl = root["url"]) {
         is JsonPrimitive -> firstPlayableUrl(urlEl.content.trim())
         is JsonArray -> urlEl
@@ -175,7 +178,7 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     val needsParse = parseFlag(root["parse"]) || parseFlag(root["jx"]) || webView
     if (url.isBlank()) return null
     if (!needsParse && playUrl.isBlank() && !isDirectPlayableUrl(url)) return null
-    return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl, format = format)
+    return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl, format = format, msg = msg)
 }
 
 /** `parse`/`jx` 既可能是布尔也可能是 0/1 数字（各 jar 写法不一）。 */

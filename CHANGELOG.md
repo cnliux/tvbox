@@ -1,3 +1,25 @@
+## v1.0.137
+
+**你会感觉到**：
+
+- 起播失败时不再只有一句「视频地址解析失败」：站点自己给的原因（如「请先扫码登录」「链接已失效」）会以「提示：…」显示在失败浮层里。
+- 本地 `.strm` 文件（含 `content://`、`file://`、本地路径与远程 strm）现在能播了：读取首行地址作为播放源。
+- 某个站点爬虫一进首页就崩时，不再每次都崩：上次崩过就先跳过该站首页一次。
+- 订阅里 `youtube://`、`tvbus://` 的地址不再报「容器/编码不支持」，而是明确提示需要对应的解析/播放模块。
+
+### 修复
+
+- `SpiderRuntime`：新增 `setLastPlaybackMessage` / `lastPlaybackMessage`（最近一次 playerContent 的 `msg`）与 `spider_crash` 偏好（`isHomeCrashSuspected` / `markHomePending` / `clearHomePending`）。
+- `SpiderPlaybackResolver`：`SpiderPlayerContent` 增加 `msg` 字段并解析响应根节点的 `msg`；`SpiderApi.resolvePlayback` 在拿到响应后写入旁路缓存，地址为空时清空。
+- `PlayerScreen`：播放失败浮层在原因后追加「提示：<站点 msg>」，对齐 FongMi 直接展示 `Result.msg` 的行为。
+- `SpiderApi.getVod` 首页分支：调用 `homeContent` 前置位崩溃标记、正常返回后清除；检测到上次未清除时跳过该站首页，避免崩溃循环。
+- `PlaybackSniffer`：新增 `resolveStrmTarget`（对齐 FongMi `Strm` Extractor，取首行非空非 `#` 内容，最多读 64KB）；识别 `youtube://`、`tvbus://`、`youtube.com`、`youtu.be` 并给出明确提示。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`（1430 个用例 0 失败）、`:app:lintDebug` 通过。
+- 仍未实现（本轮按要求不做）：Thunder/BT 引擎、YouTube 解析引擎、`tvbus://` 播放引擎；详见 `资料/fongmi-TV/缺失代码清单.md`。
+
 ## v1.0.136
 
 **你会感觉到**：

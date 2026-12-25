@@ -157,6 +157,51 @@ internal fun looksLikePlayPage(url: String): Boolean {
 /** 页面静态提取的最大读取字节数：播放页通常几十 KB，2MB 足够且不会把大文件读进内存。 */
 private const val MAX_PAGE_BYTES = 2L * 1024 * 1024
 
+/** `.strm` 文件最大读取字节数：只取首行地址，64KB 足够。 */
+private const val MAX_STRM_BYTES = 64 * 1024
+
+/**
+ * 解析 `.strm` 文件：对齐 FongMi `Strm` Extractor，取首行（非空、非 `#` 注释）作为播放地址。
+ *
+ * 支持 `content://`（文件选择器）、`file://`、本地绝对路径与 http(s) 远程 strm。
+ * 返回 null 表示不是 strm 或解析失败，调用方继续按普通地址处理。
+ */
+private suspend fun resolveStrmTarget(context: Context, rawUrl: String): String? = withContext(Dispatchers.IO) {
+    val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)?.url ?: rawUrl
+    val path = decoded.substringBefore('?').substringBefore('#')
+    if (!path.endsWith(".strm", ignoreCase = true)) return@withContext null
+    runCatching {
+        val text = when {
+            decoded.startsWith("content://", ignoreCase = true) -> context.contentResolver
+                .openInputStream(android.net.Uri.parse(decoded))
+                ?.use { input -> input.reader(Charsets.UTF_8).readText() }
+                .orEmpty()
+
+            decoded.startsWith("file://", ignoreCase = true) -> {
+                val file = android.net.Uri.parse(decoded).path?.let { java.io.File(it) } ?: return@runCatching null
+                if (!file.isFile) return@runCatching null
+                file.reader(Charsets.UTF_8).readText()
+            }
+
+            decoded.startsWith("http", ignoreCase = true) -> {
+                val request = okhttp3.Request.Builder().url(decoded).get().build()
+                com.tvbox.app.data.network.HttpClients.content.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@runCatching null
+                    response.peekBody(MAX_STRM_BYTES.toLong()).string()
+                }
+            }
+
+            else -> {
+                val file = java.io.File(decoded)
+                if (!file.isFile) return@runCatching null
+                file.reader(Charsets.UTF_8).readText()
+            }
+        }
+        text.take(MAX_STRM_BYTES).lineSequence().map(String::trim)
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+    }.onFailure { TLog.w("PlaybackSniffer") { "strm 解析失败(${it.javaClass.simpleName})" } }.getOrNull()
+}
+
 /** 页面内媒体直链特征（含 JSON 转义前的形态；读取后会先还原 `\/` 再匹配）。 */
 private val PAGE_MEDIA_URL_REGEX = Regex(
     "https?://[^\\s\"'<>\\\\]{6,}?\\.(?:m3u8|mp4|mpd|flv)(?:\\?[^\\s\"'<>\\\\]*)?",
@@ -233,6 +278,25 @@ internal suspend fun resolvePlaybackTarget(
     if (rawUrl.isBlank()) return null
     // 磁力/电骡/迅雷链接不是 HTTP 资源，探测与嗅探都无意义（由播放页转外部客户端）。
     if (P2pLink.of(rawUrl) != null) return null
+    // YouTube / TVBus 需要专门的解析与播放引擎（FongMi 分别用 newpipe 与 tvbus core），
+    // 当前版本未集成。这里给出明确原因，而不是让播放器报「容器/编码不支持」。
+    val scheme = rawUrl.substringBefore(':').lowercase()
+    val host = runCatching { java.net.URI(rawUrl).host.orEmpty().lowercase() }.getOrDefault("")
+    if (scheme == "youtube" || scheme == "tvbus" || host.endsWith("youtube.com") || host == "youtu.be") {
+        com.tvbox.app.spider.SpiderRuntime.setLastPlaybackMessage(
+            if (scheme == "tvbus") "TVBus 源需要 P2P 播放模块，当前版本暂不支持"
+            else "YouTube 链接需要 YouTube 解析模块，当前版本暂不支持",
+        )
+        return null
+    }
+    // FongMi Strm Extractor：`.strm` 文件本身不是媒体，内容首行才是真正的地址。
+    // 本地文件站、网盘挂载、部分 CMS 都用这种写法，不解析会直接报「容器不支持」。
+    resolveStrmTarget(context, rawUrl)?.let { strmTarget ->
+        val normalized = SpiderProxyServer.normalizePlaybackUrl(firstUrlOf(strmTarget))
+        if (allowSniff && looksLikePlayPage(normalized)) return resolvePageTarget(context, normalized, emptyMap())
+        return PlaybackTarget(url = normalized, headers = emptyMap(), mime = probeVodContainerMime(normalized))
+            .withFallbackPlaybackUserAgent()
+    }
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded == null) {
         val normalized = SpiderProxyServer.normalizePlaybackUrl(firstUrlOf(rawUrl))

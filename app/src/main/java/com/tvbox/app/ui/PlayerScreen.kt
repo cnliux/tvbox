@@ -1711,12 +1711,18 @@ fun PlayerScreen(
                 title = "已播完",
                 message = "${movie.name} 已播放完毕，可返回详情页。",
             )
-            failureKind != null -> PlaybackStatus.Failed(
-                kind = failureKind,
-                title = playbackFailureTitle(failureKind),
-                message = playbackFailureMessage(failureKind),
-                nextLabel = if (movie.playSources.size > 1) "下一线路" else null,
-            )
+            failureKind != null -> {
+                // FongMi 起播失败会把 Result.msg 展示给用户（「未扫码登录」「链接失效」）。
+                // 这里把最近一次 playerContent 的站点提示拼进原因，避免只有统一的「解析失败」。
+                val siteMessage = com.tvbox.app.spider.SpiderRuntime.lastPlaybackMessage()
+                PlaybackStatus.Failed(
+                    kind = failureKind,
+                    title = playbackFailureTitle(failureKind),
+                    message = playbackFailureMessage(failureKind) +
+                        if (siteMessage.isBlank()) "" else "\n提示：$siteMessage",
+                    nextLabel = if (movie.playSources.size > 1) "下一线路" else null,
+                )
+            }
             player.playWhenReady && !firstFrameRendered && !session.interrupted &&
                 chrome.panel == PlayerPanel.None -> PlaybackStatus.Loading("正在加载 ${movie.name}…")
             else -> PlaybackStatus.Hidden

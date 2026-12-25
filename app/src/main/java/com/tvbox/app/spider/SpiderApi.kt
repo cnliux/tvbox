@@ -247,11 +247,19 @@ internal class SpiderApi(
                     parse(catRaw)
                 }
                 else -> {
+                    // FongMi crash 保护：上次 homeContent 期间进程崩溃（标记未清）时跳过本次，
+                    // 避免「一进首页就崩」的死循环；标记在正常返回后自动清除。
+                    if (SpiderRuntime.isHomeCrashSuspected()) {
+                        TLog.w("SpiderApi") { "上次 homeContent 崩溃，本次跳过：${source.api}" }
+                        return@withContext MacCmsResponse()
+                    }
+                    SpiderRuntime.markHomePending()
                     // 首页：homeContent 提供分类 + 影片，homeVideoContent 追加首屏影片。
                     val homeRaw = spider.homeContent(true)
                     rememberTypeIds(homeRaw)
                     val home = filterAllowedCategories(parse(homeRaw))
                     val videos = parse(spider.homeVideoContent())
+                    SpiderRuntime.clearHomePending()
                     if (videos.list.isNotEmpty() && home.list.isEmpty()) {
                         home.copy(list = videos.list)
                     } else {
@@ -284,6 +292,7 @@ internal class SpiderApi(
                 raw = compat
             } else {
                 TLog.w("SpiderApi") { "playerContent $flag/$id 返回空（无可用播放地址）" }
+                SpiderRuntime.setLastPlaybackMessage(null)
                 return@withContext null
             }
         }
@@ -291,6 +300,8 @@ internal class SpiderApi(
             TLog.w("SpiderApi") { "playerContent $flag/$id 解析失败: ${raw.take(300)}" }
             return@withContext null
         }
+        // FongMi 把 Result.msg 直接展示给用户；这里记录下来，供播放失败浮层解释原因。
+        SpiderRuntime.setLastPlaybackMessage(content.msg)
         val siteHeaders = parseSiteHeaderForPlayback(source.header)
         val merged = if (siteHeaders.isEmpty()) content else content.copy(headers = siteHeaders + content.headers)
         // FongMi Site.playUrl：站点级解析 URL 前缀，playerContent 未指定 playUrl 时作为默认指令。

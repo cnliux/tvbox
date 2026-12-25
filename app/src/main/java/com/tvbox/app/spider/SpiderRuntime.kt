@@ -155,6 +155,39 @@ object SpiderRuntime {
     fun currentVipFlags(): List<String> = vipFlags
 
     /**
+     * 最近一次 `playerContent` 的站点自述提示（FongMi `Result.msg`）。
+     *
+     * FongMi 在起播失败时直接展示 `msg`（如「请到配置中心登录夸夸云盘」）；我们此前只提示
+     * 「视频地址解析失败」，用户看不出是站点要求登录还是链接失效。这里按最近一次调用记录，
+     * 播放失败浮层拼接展示。
+     */
+    @Volatile
+    private var lastPlaybackMessage: String = ""
+
+    fun setLastPlaybackMessage(value: String?) {
+        lastPlaybackMessage = value.orEmpty().trim().take(160)
+    }
+
+    fun lastPlaybackMessage(): String = lastPlaybackMessage
+
+    /**
+     * 上次 `homeContent` 调用中进程崩溃的标记，对齐 FongMi `Prefers.getBoolean("crash")`：
+     * 调用前置位、正常返回后清除；若进程在调用中被杀，下次启动读到 true 就跳过一次首页，
+     * 避免「一进首页就崩」的死循环。
+     */
+    private fun crashPrefs() = appContext?.getSharedPreferences("spider_crash", Context.MODE_PRIVATE)
+
+    fun isHomeCrashSuspected(): Boolean = crashPrefs()?.getBoolean("home_pending", false) == true
+
+    fun markHomePending() {
+        crashPrefs()?.edit()?.putBoolean("home_pending", true)?.apply()
+    }
+
+    fun clearHomePending() {
+        crashPrefs()?.edit()?.putBoolean("home_pending", false)?.apply()
+    }
+
+    /**
      * 从已导入的视频源（spider 伪 URL）重放 jar 信任锚点。
      *
      * [trustedJars] 是进程内缓存：应用重启后它是空的，若不重放，所有爬虫源都会在
