@@ -84,4 +84,21 @@ class PlaybackPageDetectTest {
         assertEquals("MyUA", headers["User-Agent"])
         assertEquals("https://ref.example/", headers["Referer"])
     }
+
+    @Test
+    fun `失效页判定 - 200 文本错误页与状态码错误`() {
+        assertTrue(isErrorPageResponse(200, "text/plain;charset=UTF-8", "<pre>靓仔链接失效了 请重新获取</pre>"))
+        assertTrue(isErrorPageResponse(200, "text/html", "<html><body>404 Not Found</body></html>"))
+        assertTrue(isErrorPageResponse(200, "text/plain", "链接已失效，请重新获取"))
+        assertFalse(isErrorPageResponse(200, "text/plain", "#EXTM3U\n#EXT-X-VERSION:3"))
+        assertFalse(isErrorPageResponse(200, "application/octet-stream", "<html>not text</html>"))
+    }
+
+    @Test
+    fun `失效页判定 - 无 Content-Type 的 403 404 也识别`() {
+        assertTrue(isErrorPageResponse(404, "", "file not found"))
+        assertTrue(isErrorPageResponse(403, "application/octet-stream", ""))
+        assertTrue(isErrorPageResponse(410, "", ""))
+        assertFalse(isErrorPageResponse(200, "", "file not found"))
+    }
 }

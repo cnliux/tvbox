@@ -123,7 +123,7 @@ internal object SpiderProxyServer {
      * 已移除 m3u8 去广告包装：贴片剔除的启发式会误伤个别线路（重写后的播放列表
      * 播放器解析失败，表现为 E-301「容器/编码不支持」），直链交由播放器按源站原始内容播放。
      */
-    fun normalizePlaybackUrl(url: String): String = resolveIfProxy(url)
+    fun normalizePlaybackUrl(url: String): String = stripPlayMarker(resolveIfProxy(url))
 
     private suspend fun acceptLoop(socket: ServerSocket) {
         while (!socket.isClosed) {

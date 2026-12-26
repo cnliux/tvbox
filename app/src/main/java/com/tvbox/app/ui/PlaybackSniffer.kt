@@ -652,10 +652,44 @@ internal suspend fun looksLikeErrorPage(url: String, headers: Map<String, String
                 .header("Range", "bytes=0-1023")
             headers.forEach { (key, value) -> builder.header(key, value) }
             com.tvbox.app.data.network.HttpClients.probe.newCall(builder.build()).execute().use { response ->
-                val contentType = response.header("Content-Type").orEmpty().lowercase()
-                if (!contentType.contains("html") && !contentType.contains("text/plain")) return@use false
-                val body = response.body?.string().orEmpty().trimStart()
-                body.startsWith("<") || body.contains("链接失效") || body.contains("无法访问")
+                val contentType = response.header("Content-Type").orEmpty()
+                val body = if (isTextResponse(contentType)) response.body?.string().orEmpty() else ""
+                isErrorPageResponse(response.code, contentType, body)
             }
         }.getOrDefault(false)
     }
+
+private fun isTextResponse(contentType: String): Boolean {
+    val lower = contentType.lowercase()
+    return lower.contains("html") || lower.contains("text/plain") || lower.contains("json")
+}
+
+/**
+ * 纯判定：HTTP 状态码 + Content-Type + 响应体是否像站点失效/错误页。
+ * 不少 CDN 的 403/404 不带 Content-Type（或标成 octet-stream），状态码本身已足够判定。
+ */
+internal fun isErrorPageResponse(code: Int, contentType: String, body: String): Boolean {
+    val statusError = code == 403 || code == 404 || code == 410 || code == 451
+    if (!isTextResponse(contentType)) return statusError
+    val trimmed = body.trimStart()
+    if (trimmed.startsWith("<")) return true
+    val lower = trimmed.lowercase()
+    return ERROR_PAGE_HINTS.any { lower.contains(it) } || statusError
+}
+
+/** 站点失效页常见文案（中英文）；只用于失败提示分类，不参与播放决策。 */
+private val ERROR_PAGE_HINTS = listOf(
+    "链接失效",
+    "链接已失效",
+    "请重新获取",
+    "115云盘",
+    "无法访问",
+    "资源已失效",
+    "视频不存在",
+    "页面不存在",
+    "访问受限",
+    "403 forbidden",
+    "404 not found",
+    "invalid request",
+    "the requested url could not be retrieved",
+)

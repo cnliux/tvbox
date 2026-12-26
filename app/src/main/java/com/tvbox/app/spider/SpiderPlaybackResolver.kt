@@ -81,12 +81,31 @@ internal fun normalizePlaybackFormat(raw: String): String {
     }
 }
 
-private val HEADER_ALLOWED_KEYS = setOf("user-agent", "ua", "referer", "cookie")
+/**
+ * 透传 playerContent 的 header 时剔除会破坏 HTTP 请求的头：
+ * Host/Content-Length 由协议栈按目标地址生成，Connection/Transfer-Encoding 等属于逐跳头，
+ * Range/Accept-Encoding 交给播放器自己协商（固定值会破坏拖动与解压）。
+ * 其余头（Icy-MetaData、Origin、自定义鉴权头等）与 FongMi 一样原样透传。
+ */
+private val HEADER_DENIED_KEYS = setOf(
+    "host",
+    "content-length",
+    "connection",
+    "transfer-encoding",
+    "upgrade",
+    "proxy-connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "expect",
+    "range",
+    "if-range",
+    "accept-encoding",
+)
 
 /**
  * 解析 playerContent 的 `header` 字段。生态里有两种形态：JSON 对象，或内嵌 JSON 的字符串。
- * 只保留 UA/Referer/Cookie 三类（对齐 FongMi ParseJob.getHeader——其余头交给系统协议栈，
- * 例如 Host 这类头透传会直接破坏请求），`ua` 统一规范成 `User-Agent`。
+ * 除 [HEADER_DENIED_KEYS] 外全部透传（对齐 FongMi ParseJob.getHeader），`ua` 统一规范成 `User-Agent`。
  */
 internal fun parseHeaderField(element: kotlinx.serialization.json.JsonElement?): Map<String, String> {
     if (element == null) return emptyMap()
@@ -100,7 +119,7 @@ internal fun parseHeaderField(element: kotlinx.serialization.json.JsonElement?):
         val text = (value as? JsonPrimitive)?.content ?: return@forEach
         if (text.isBlank()) return@forEach
         val lower = key.trim().lowercase()
-        if (lower !in HEADER_ALLOWED_KEYS) return@forEach
+        if (lower in HEADER_DENIED_KEYS) return@forEach
         val normalized = if (lower == "ua") "User-Agent" else key.trim()
         result[normalized] = text
     }
@@ -133,9 +152,22 @@ internal fun parseSiteHeaderForPlayback(headerJson: String): Map<String, String>
  */
 private fun firstPlayableUrl(raw: String): String {
     val parts = raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }
-    if (parts.size <= 1) return stripHeaderSuffix(raw.trim())
+    if (parts.size <= 1) return stripPlayMarker(stripHeaderSuffix(raw.trim()))
     // 部分 jar 的 playerContent 把 `@ffm3u8@片名@1` 这类后缀拼在直链后面，整串请求必然 404。
-    return stripHeaderSuffix(parts.firstOrNull { isDirectPlayableUrl(it) } ?: parts.first())
+    return stripPlayMarker(stripHeaderSuffix(parts.firstOrNull { isDirectPlayableUrl(it) } ?: parts.first()))
+}
+
+/**
+ * 部分解析接口（如热播 csp_TTian 的 ffzy 线路）会把 `qiaojino` 标记直接拼在 m3u8 地址末尾，
+ * 服务端按带标记的路径返回 404；去掉标记后才是真实媒体地址。
+ * 只对「标记前已是明确媒体扩展名」的地址生效，避免误伤正常 URL。
+ */
+private const val PLAY_MARKER_SUFFIX = "qiaojino"
+
+internal fun stripPlayMarker(url: String): String {
+    if (!url.endsWith(PLAY_MARKER_SUFFIX, ignoreCase = true)) return url
+    val base = url.dropLast(PLAY_MARKER_SUFFIX.length)
+    return if (MEDIA_FILE_REGEX.containsMatchIn(base)) base else url
 }
 
 internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {

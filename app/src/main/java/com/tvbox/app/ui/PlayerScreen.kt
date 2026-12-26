@@ -774,15 +774,22 @@ fun PlayerScreen(
                     }
                 }
                 // 站点侧「失效/错误页面」：解析代理返回的地址过期时服务端回 200 + 网页，
-                // ExoPlayer 只能报 3003「容器不支持」。回查一次响应体，把提示纠正成
-                // 「线路返回失效页面」，避免用户按解码问题排查。
-                if (pendingDecoded == null &&
-                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
-                ) {
+                // ExoPlayer 只能报 3003「容器不支持」；CDN 拒绝时回 403/404 网页，报 2004。
+                // 回查一次响应体，把提示纠正成「线路返回失效页面」，避免用户按解码问题排查。
+                val errorPageCandidate = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                if (pendingDecoded == null && errorPageCandidate) {
                     val probeTarget = pendingUri.orEmpty()
                     if (probeTarget.startsWith("http://", true) || probeTarget.startsWith("https://", true)) {
+                        val probeHeaders = runCatching {
+                            player.currentMediaItem?.requestMetadata?.extras?.let { extras ->
+                                extras.keySet().mapNotNull { key ->
+                                    extras.getString(key)?.let { value -> key to value }
+                                }.toMap()
+                            }
+                        }.getOrNull().orEmpty()
                         sourceProbeScope.launch {
-                            if (looksLikeErrorPage(probeTarget, emptyMap())) {
+                            if (looksLikeErrorPage(probeTarget, probeHeaders)) {
                                 firstFrameFailure = PlaybackFailureKind.SourceInvalid
                             }
                         }

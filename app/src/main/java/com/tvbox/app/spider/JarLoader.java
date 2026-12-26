@@ -70,17 +70,26 @@ public class JarLoader {
     /** 只清空已实例化的 spider（保留 jar 的 ClassLoader），账号态变化后下次调用重新 init。 */
     public void clearSpiders() {
         for (Spider spider : spiders.values()) {
-            try {
-                spider.destroy();
-            } catch (Throwable ignored) {
-            }
+            closeAndDestroy(spider);
         }
         spiders.clear();
         siteSpiders.clear();
     }
 
+    /** 对齐 FongMi SpiderLoader：先 close 释放 js/net/dialog，再 destroy 站点自定义资源。 */
+    private void closeAndDestroy(Spider spider) {
+        try {
+            spider.close();
+        } catch (Throwable ignored) {
+        }
+        try {
+            spider.destroy();
+        } catch (Throwable ignored) {
+        }
+    }
+
     public void clear() {
-        spiders.values().forEach(Spider::destroy);
+        spiders.values().forEach(this::closeAndDestroy);
         loaders.clear();
         methods.clear();
         spiders.clear();

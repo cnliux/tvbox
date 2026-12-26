@@ -158,10 +158,20 @@ class SpiderPlaybackResolverTest {
     }
 
     @Test
-    fun `header 解析 - 对象形式只保留 UA Referer Cookie`() {
-        val raw = """{"url":"https://c.example/e.m3u8","parse":0,"header":{"User-Agent":"ua1","Referer":"r1","Cookie":"c1","Host":"h.example","X-Junk":"j"}}"""
+    fun `header 解析 - 透传安全头并剔除 Host 等协议头`() {
+        val raw = """{"url":"https://c.example/e.m3u8","parse":0,"header":{"User-Agent":"ua1","Referer":"r1","Cookie":"c1","Icy-MetaData":"1","Origin":"https://o.example","Host":"h.example","Content-Length":"10","Range":"bytes=0-1","X-Junk":"j"}}"""
         val result = parsePlayerContentJson(raw)!!
-        assertEquals(mapOf("User-Agent" to "ua1", "Referer" to "r1", "Cookie" to "c1"), result.headers)
+        assertEquals(
+            mapOf(
+                "User-Agent" to "ua1",
+                "Referer" to "r1",
+                "Cookie" to "c1",
+                "Icy-MetaData" to "1",
+                "Origin" to "https://o.example",
+                "X-Junk" to "j",
+            ),
+            result.headers,
+        )
     }
 
     @Test
@@ -301,5 +311,19 @@ class SpiderPlaybackResolverTest {
         )!!
         assertEquals("https://cdn.example.com/x.mp3", entry)
         assertEquals(false, PlaybackPlayUrl.isWrapped(entry))
+    }
+
+    @Test
+    fun `去掉解析接口拼在媒体地址末尾的 qiaojino 标记`() {
+        val raw = """{"url":"https://super.ffzy-online6.com/20261225/48922_b2eb0ba3/index.m3u8qiaojino","parse":0}"""
+        assertEquals(
+            "https://super.ffzy-online6.com/20261225/48922_b2eb0ba3/index.m3u8",
+            parsePlayerContentJson(raw)?.url,
+        )
+        // 非媒体地址不误伤。
+        assertEquals(
+            "https://cdn.example.com/play/qiaojino",
+            parsePlayerContentJson("https://cdn.example.com/play/qiaojino")?.url,
+        )
     }
 }
