@@ -269,7 +269,7 @@ internal object CategoryAuditRunner {
     /** 取出可播地址：先解 `tvbox-play://` 包装（Bili 本地代理等），再按媒体扩展名判定。 */
     private fun mediaTarget(raw: String): String? {
         val url = PlaybackPlayUrl.decode(raw)?.url ?: raw
-        val trimmed = url.trim()
+        val trimmed = com.tvbox.app.spider.stripPlayMarker(url.trim())
         // 本地代理（FongMi/catvod 的 `/proxy?do=...`）本身就是可播入口，扩展名在查询参数里。
         if (LOCAL_PROXY_REGEX.containsMatchIn(trimmed)) return trimmed
         return trimmed.takeIf { MEDIA_URL_REGEX.containsMatchIn(it) }
@@ -283,7 +283,7 @@ internal object CategoryAuditRunner {
      */
     private suspend fun mediaTargetOrProbed(raw: String): String? {
         mediaTarget(raw)?.let { return it }
-        val trimmed = (PlaybackPlayUrl.decode(raw)?.url ?: raw).trim()
+        val trimmed = com.tvbox.app.spider.stripPlayMarker((PlaybackPlayUrl.decode(raw)?.url ?: raw).trim())
         if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) return null
         val contentType = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
