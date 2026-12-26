@@ -1,3 +1,23 @@
+## v1.0.139
+
+**你会感觉到**：
+
+- 瓜子等站点不再只报「容器/编码不支持」：站点返回 403/404 或「链接失效」页面时，失败卡直接显示「线路返回失效页面」，并保留真实 HTTP 状态。
+- 热播（csp_TTian）的 ffzy 线路恢复播放：解析接口拼在 m3u8 末尾的 `qiaojino` 标记会被自动去掉。
+- 播放请求头与 FongMi 对齐：`playerContent` 返回的 `Icy-MetaData`、`Origin` 等自定义头会随播放请求透传（Host/Content-Length/Range 等协议头仍剔除）。
+
+### 修复
+
+- `SpiderPlaybackResolver`：header 解析由白名单改为剔除协议头的透传；新增 `qiaojino` 标记剥离。
+- `PlaybackSniffer` / `PlayerScreen`：失效页识别扩展到无 Content-Type 的 403/404/410/451 与更多中英文失效文案；HTTP 错误也回查响应体并传请求头。
+- `Spider` / `JarLoader`：补齐 FongMi 的 `proxyUrl`/`danmakuUrl`/`danmaku`/`close` 默认实现，清空 spider 时先 `close()` 再 `destroy()`。
+- `CategoryAuditRunner`：媒体地址判定识别 `qiaojino` 标记。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过。
+- 真机 192.168.1.37：瓜子显示「线路返回失效页面」，热播恢复播放。
+
 ## v1.0.138
 
 **你会感觉到**：
