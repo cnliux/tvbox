@@ -57,6 +57,7 @@ import com.tvbox.app.domain.SubscriptionHealth
 import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
+import com.tvbox.app.ui.components.DangerConfirmDialog
 import com.tvbox.app.ui.theme.TvColors
 
 internal data class MobileSettingsGroup(
@@ -134,6 +135,7 @@ internal fun MobileSubscriptionHeroCard(
     val active = subs.firstOrNull { it.id == state.appSettings.activeSubscriptionId } ?: subs.firstOrNull()
     val health = active?.healthState ?: SubscriptionHealth.Unknown
     val healthColor = subscriptionHealthColor(health)
+    val busy = state.source.importing
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
@@ -238,12 +240,22 @@ internal fun MobileSubscriptionHeroCard(
             )
             if (active != null) {
                 MobileHeroButton(
-                    text = "同步",
+                    text = if (busy) "同步中…" else "同步",
                     primary = false,
+                    enabled = !busy,
                     onClick = onSync,
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+        state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            Text(
+                text = message,
+                color = TvColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -278,6 +290,7 @@ private fun MobileHeroStat(label: String, value: String, modifier: Modifier = Mo
 private fun MobileHeroButton(
     text: String,
     primary: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -286,15 +299,33 @@ private fun MobileHeroButton(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(shape)
-            .background(if (primary) TvColors.Accent else TvColors.SurfaceRaised)
-            .border(1.dp, if (primary) TvColors.Accent else TvColors.Border, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .background(
+                when {
+                    !enabled -> TvColors.SurfaceRaised.copy(alpha = 0.5f)
+                    primary -> TvColors.Accent
+                    else -> TvColors.SurfaceRaised
+                }
+            )
+            .border(
+                1.dp,
+                when {
+                    !enabled -> TvColors.Border.copy(alpha = 0.5f)
+                    primary -> TvColors.Accent
+                    else -> TvColors.Border
+                },
+                shape,
+            )
+            .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = if (primary) Color(0xFF101418) else TvColors.TextPrimary,
+            color = when {
+                !enabled -> TvColors.TextTertiary
+                primary -> Color(0xFF101418)
+                else -> TvColors.TextPrimary
+            },
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -487,6 +518,22 @@ internal fun MobileSubscriptionSwitcherSheet(
                     }
                 }
             }
+            state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                item(key = "switcher-message") {
+                    Text(
+                        text = message,
+                        color = TvColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TvColors.Surface)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
             item(key = "switcher-merge") {
                 Row(
                     modifier = Modifier
@@ -539,6 +586,7 @@ internal fun MobileSubscriptionSwitcherSheet(
                     MobileSubscriptionOption(
                         sub = sub,
                         isActive = state.appSettings.activeSubscriptionId == sub.id,
+                        busy = state.source.importing,
                         onSwitch = { actions.switchSubscriptionSource(sub.id) },
                         onSync = { actions.syncSubscriptionSource(sub.id) },
                         onRename = { renameTarget = sub },
@@ -609,6 +657,7 @@ internal fun MobileSubscriptionSwitcherSheet(
 private fun MobileSubscriptionOption(
     sub: SubscriptionSource,
     isActive: Boolean,
+    busy: Boolean,
     onSwitch: () -> Unit,
     onSync: () -> Unit,
     onRename: () -> Unit,
@@ -616,6 +665,7 @@ private fun MobileSubscriptionOption(
 ) {
     val shape = RoundedCornerShape(18.dp)
     val healthColor = subscriptionHealthColor(sub.healthState)
+    var deleteConfirm by remember(sub.id) { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -680,25 +730,37 @@ private fun MobileSubscriptionOption(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
                 onClick = onSwitch,
-                enabled = !isActive,
+                enabled = !isActive && !busy,
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (isActive) "当前订阅" else "切换到此订阅")
+                Text(if (isActive) "当前订阅" else if (busy) "切换中…" else "切换到此订阅")
             }
             TextButton(
                 onClick = onSync,
-                enabled = sub.url.isNotBlank(),
+                enabled = sub.url.isNotBlank() && !busy,
             ) {
-                Text("同步")
+                Text(if (busy) "同步中…" else "同步")
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = onRename) {
+            TextButton(onClick = onRename, enabled = !busy) {
                 Text("改名")
             }
-            TextButton(onClick = onDelete) {
+            TextButton(onClick = { deleteConfirm = true }, enabled = !busy) {
                 Text("删除", color = TvColors.Danger)
             }
         }
+    }
+    if (deleteConfirm) {
+        DangerConfirmDialog(
+            title = "删除订阅",
+            text = "删除订阅“${sub.name}”会同时撤下其关联的视频源，确认继续？",
+            confirmLabel = "删除",
+            onConfirm = {
+                deleteConfirm = false
+                onDelete()
+            },
+            onDismiss = { deleteConfirm = false },
+        )
     }
 }

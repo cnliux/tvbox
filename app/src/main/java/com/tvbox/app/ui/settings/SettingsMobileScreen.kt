@@ -1542,6 +1542,10 @@ private fun SourcesDetail(
                 SubscriptionRepoRowMobile(sub = sub, state = state, actions = actions)
             }
         }
+        state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            SettingsGroupDivider()
+            ARow(title = "最近操作", subtitle = message)
+        }
     }
     SettingsGroupGap()
     ParseLinesSectionMobile(state = state, actions = actions)
@@ -2365,14 +2369,14 @@ private fun AStackedRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column {
             Text(
                 text = title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )
             if (subtitle.isNotBlank()) {
@@ -2649,8 +2653,10 @@ private fun ASourceQuickRow(row: SourceQuickRow, actions: TvBoxViewModel) {
 @Composable
 private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiState, actions: TvBoxViewModel) {
     val isActive = state.appSettings.activeSubscriptionId == sub.id
+    val busy = state.source.importing
     var renameOpen by remember(sub.id) { mutableStateOf(false) }
     var menuOpen by remember(sub.id) { mutableStateOf(false) }
+    var deleteConfirm by remember(sub.id) { mutableStateOf(false) }
     val healthText = subscriptionHealthLabel(sub.healthState)
     val healthColor = subscriptionHealthColor(sub.healthState)
     val fetchText = if (sub.lastFetchedAtMs > 0L) {
@@ -2683,7 +2689,7 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
                     Text(
                         text = sub.name,
                         color = TvColors.TextPrimary,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -2720,14 +2726,15 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
                 ) {
                     DropdownMenuItem(
                         text = { Text("改名") },
+                        enabled = !busy,
                         onClick = {
                             menuOpen = false
                             renameOpen = true
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("同步") },
-                        enabled = sub.url.isNotBlank(),
+                        text = { Text(if (busy) "同步中…" else "同步") },
+                        enabled = sub.url.isNotBlank() && !busy,
                         onClick = {
                             menuOpen = false
                             actions.syncSubscriptionSource(sub.id)
@@ -2735,9 +2742,10 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
                     )
                     DropdownMenuItem(
                         text = { Text("删除", color = TvColors.Danger) },
+                        enabled = !busy,
                         onClick = {
                             menuOpen = false
-                            actions.deleteSubscriptionSource(sub.id)
+                            deleteConfirm = true
                         },
                     )
                 }
@@ -2753,7 +2761,7 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
             )
         }
         TextButton(
-            enabled = !isActive,
+            enabled = !isActive && !busy,
             onClick = { actions.switchSubscriptionSource(sub.id) },
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
@@ -2762,7 +2770,7 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
                 ),
         ) {
             Text(
-                text = if (isActive) "当前订阅" else "切换到此订阅",
+                text = if (isActive) "当前订阅" else if (busy) "切换中…" else "切换到此订阅",
                 color = if (isActive) TvColors.TextTertiary else TvColors.Accent,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -2776,6 +2784,18 @@ private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiSta
                 renameOpen = false
                 actions.renameSubscriptionSource(sub.id, it)
             },
+        )
+    }
+    if (deleteConfirm) {
+        DangerConfirmDialog(
+            title = "删除订阅",
+            text = "删除订阅“${sub.name}”会同时撤下其关联的视频源，确认继续？",
+            confirmLabel = "删除",
+            onConfirm = {
+                deleteConfirm = false
+                actions.deleteSubscriptionSource(sub.id)
+            },
+            onDismiss = { deleteConfirm = false },
         )
     }
 }

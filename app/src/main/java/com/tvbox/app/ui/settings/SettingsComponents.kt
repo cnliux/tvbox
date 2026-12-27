@@ -133,7 +133,7 @@ fun epgPresenceText(state: com.tvbox.app.ui.TvBoxUiState): String =
 
 /**
  * 设置页顶部「当前配置」卡：手机与 TV 两端共用，避免两份逐字重复的卡片布局各自漂移。
- * 只依赖 [state]，不含点击行为，两端调用方无需额外参数。
+ * 只依赖 [state]；TV 概览页可传 [onManageSubscription] 显示「管理订阅」入口。
  */
 @Composable
 fun SettingsHeroCard(

@@ -1,3 +1,23 @@
+## v1.0.142
+
+**你会感觉到**：
+
+- 手机端同步/切换订阅时能看到「同步中…/切换中…」，完成后在订阅卡、切换面板或数据源详情里看到最近操作结果，不会点了没反应。
+- 手机端删除订阅前会先弹确认，不再一点就撤下关联视频源。
+- 订阅同步失败（解码失败、JSON/配置解析失败等）会正确标记为异常，不再显示成「正常」。
+
+### 修复
+
+- `TvBoxViewModel`：新增 `isImportFailureMessage`，`syncSubscriptionSource` 按完整失败文案前缀写回订阅健康态；补 `ImportMessageTest`。
+- `MobileSettingsComponents` / `SettingsMobileScreen`：主页订阅卡、切换订阅面板、数据源详情订阅行接入 `state.source.importing` 与 `managerMessage`；同步/切换/改名/删除在导入中禁用；删除订阅补确认对话框。
+- `SettingsMobileScreen`：`SubscriptionRepoRowMobile` 标题与 `AStackedRow` 标题/内边距收紧到与 `ARow` 一致。
+- `SettingsComponents`：更新 `SettingsHeroCard` 注释，说明 TV 概览页的「管理订阅」入口。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug` 通过。
+- 新增 `ImportMessageTest` 覆盖解码/解析失败与成功文案判定。
+
 ## v1.0.141
 
 **你会感觉到**：

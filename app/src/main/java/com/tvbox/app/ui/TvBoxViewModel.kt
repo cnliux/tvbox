@@ -6716,7 +6716,7 @@ class TvBoxViewModel(
             }
             // 写回健康态：导入失败消息以「导入失败：」开头，否则视为同步成功。
             if (current != null && current.url.isNotBlank()) {
-                val ok = !message.startsWith("导入失败：")
+                val ok = !isImportFailureMessage(message)
                 val health = if (ok) SubscriptionHealth.Healthy else SubscriptionHealth.Down
                 val updated = SubscriptionSourceStore.markFetched(
                     existing = _state.value.appSettings.subscriptionSources,
@@ -8419,4 +8419,25 @@ private class DefaultPlaybackHealthRepositoryPlaceholder : PlaybackHealthReposit
     ): PlaybackHealthSnapshot = PlaybackHealthSnapshot()
 
     override suspend fun clear(): PlaybackHealthSnapshot = PlaybackHealthSnapshot()
+}
+
+/**
+ * 订阅同步/导入返回文案是否代表失败。
+ *
+ * `importSourceConfigInternal` 的失败文案不止「导入失败：」一种：解码失败、JSON/配置解析失败、
+ * 直播文本误当订阅地址等都会返回各自前缀；只看「导入失败：」会把失败同步误标成健康。
+ */
+internal fun isImportFailureMessage(message: String): Boolean {
+    val text = message.trim()
+    return text.startsWith("导入失败：") ||
+        text.startsWith("订阅解码失败：") ||
+        text.startsWith("配置解析失败") ||
+        text.startsWith("JSON 解析失败") ||
+        text.startsWith("配置格式不合法") ||
+        text.startsWith("配置内容为空") ||
+        text.startsWith("配置缺少") ||
+        text.startsWith("webtv 配置解析失败") ||
+        text.startsWith("请粘贴配置内容") ||
+        text.startsWith("正在导入上一份配置") ||
+        text.startsWith("识别为 ")
 }
