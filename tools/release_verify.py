@@ -42,6 +42,7 @@ from _common import UsageError, run as cli_run
 EXPECTED_FLAVORS = ("universal", "tv", "mobile")
 SECRET_PATTERNS = (re.compile(r"sk-[A-Za-z0-9]{20,}"), re.compile(r"AIza[0-9A-Za-z_\-]{35}"))
 PARTIAL_UPLOAD_PATTERN = re.compile(r"\.apk\.\d+$|\.part$|\.tmp$", re.IGNORECASE)
+SIGNER_OUTPUT_PATTERN = re.compile(r"(?:Signer #\d+|V[234] Signer)\b", re.IGNORECASE)
 
 
 def sha256_file(path: Path) -> str:
@@ -216,13 +217,13 @@ def verify_apk_tooling(
             [apksigner, "verify", "--print-certs", str(apk)], capture_output=True, text=True
         )
         combined = f"{signed.stdout}\n{signed.stderr}"
-        if signed.returncode != 0 or "Signer #1" not in combined:
+        if signed.returncode != 0 or not SIGNER_OUTPUT_PATTERN.search(combined):
             detail = (signed.stderr or signed.stdout).strip().splitlines()
             hint = detail[-1][:160] if detail else "无输出"
             problems.append(
                 f"{apk.name} 未检测到有效 release 签名（apksigner verify 失败，exit={signed.returncode}：{hint}）"
             )
-        elif cert_sha256 and cert_sha256.lower() not in signed.stdout.lower():
+        elif cert_sha256 and cert_sha256.lower() not in combined.lower():
             problems.append(f"{apk.name} 签名证书指纹与基线不一致")
     return problems, warnings
 
@@ -345,6 +346,9 @@ def self_test() -> int:
 
     assert PARTIAL_UPLOAD_PATTERN.search("juhe-video.apk.1")
     assert not PARTIAL_UPLOAD_PATTERN.search("juhe-video.apk")
+    assert SIGNER_OUTPUT_PATTERN.search("Signer #1 certificate DN: CN=TVBox")
+    assert SIGNER_OUTPUT_PATTERN.search("V2 Signer: certificate MD5 digest: abc")
+    assert not SIGNER_OUTPUT_PATTERN.search("DOES NOT VERIFY")
     print("release_verify self-test: 6 组断言通过")
     return 0
 
