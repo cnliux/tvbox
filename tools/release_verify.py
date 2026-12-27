@@ -128,14 +128,12 @@ def verify_manifest_and_assets(dist: Path, manifest: dict, update: dict) -> list
 
 def _find_android_tool(name: str, explicit: str = "") -> str | None:
     if explicit:
-        found = shutil.which(explicit)
-        if found:
-            return found
         if Path(explicit).is_file():
             return explicit
-    found = shutil.which(name)
-    if found:
-        return found
+        if os.sep in explicit or (os.altsep and os.altsep in explicit):
+            found = shutil.which(explicit)
+            if found:
+                return found
     for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
         sdk = os.environ.get(env_key)
         if not sdk:
@@ -151,6 +149,9 @@ def _find_android_tool(name: str, explicit: str = "") -> str | None:
             for candidate in sorted(sdk_root.glob(pattern), reverse=True):
                 if candidate.is_file():
                     return str(candidate)
+    found = shutil.which(explicit or name)
+    if found:
+        return found
     return None
 
 
@@ -214,8 +215,13 @@ def verify_apk_tooling(
         signed = subprocess.run(
             [apksigner, "verify", "--print-certs", str(apk)], capture_output=True, text=True
         )
-        if signed.returncode != 0 or "Signer #1" not in signed.stdout:
-            problems.append(f"{apk.name} 未检测到有效 release 签名（apksigner verify 失败）")
+        combined = f"{signed.stdout}\n{signed.stderr}"
+        if signed.returncode != 0 or "Signer #1" not in combined:
+            detail = (signed.stderr or signed.stdout).strip().splitlines()
+            hint = detail[-1][:160] if detail else "无输出"
+            problems.append(
+                f"{apk.name} 未检测到有效 release 签名（apksigner verify 失败，exit={signed.returncode}：{hint}）"
+            )
         elif cert_sha256 and cert_sha256.lower() not in signed.stdout.lower():
             problems.append(f"{apk.name} 签名证书指纹与基线不一致")
     return problems, warnings
