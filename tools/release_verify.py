@@ -140,13 +140,17 @@ def _find_android_tool(name: str, explicit: str = "") -> str | None:
         sdk = os.environ.get(env_key)
         if not sdk:
             continue
-        build_tools = Path(sdk) / "build-tools"
-        if not build_tools.is_dir():
-            continue
-        candidates = sorted(build_tools.glob(f"*/{name}"), reverse=True)
-        for candidate in candidates:
-            if candidate.is_file():
-                return str(candidate)
+        sdk_root = Path(sdk)
+        patterns = (
+            f"build-tools/*/{name}",
+            f"cmdline-tools/*/bin/{name}",
+            f"cmdline-tools/latest/bin/{name}",
+            f"tools/bin/{name}",
+        )
+        for pattern in patterns:
+            for candidate in sorted(sdk_root.glob(pattern), reverse=True):
+                if candidate.is_file():
+                    return str(candidate)
     return None
 
 
