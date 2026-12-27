@@ -211,11 +211,7 @@ fun SettingsMobileScreen(
     confirmResetCategory?.let { category ->
         DangerConfirmDialog(
             title = "重置「${category.title}」",
-            text = if (category == MobileSettingCategory.Data) {
-                "将该分组内全部设置恢复为默认值（包括少儿锁 PIN），确认继续？"
-            } else {
-                "将该分组内全部设置恢复为默认值，确认继续？"
-            },
+            text = "将该分组内全部设置恢复为默认值，确认继续？",
             onConfirm = {
                 actions.resetCategorySettings(category.name)
                 confirmResetCategory = null
@@ -254,6 +250,10 @@ fun SettingsMobileScreen(
                 onOpenNetdiskAccounts = { showNetdiskAccounts = true },
             )
         } else {
+            BackHandler {
+                selectedCategory = null
+                highlightSettingTitle = null
+            }
             MobileSettingsDetailPage(
                 category = currentCategory,
                 state = state,
@@ -868,9 +868,7 @@ private fun MobileSettingsDetailBody(
             when (category) {
                 SettingsCategory.Overview -> Unit
                 MobileSettingCategory.General -> GeneralDetail(state, actions)
-                MobileSettingCategory.Playback -> PlaybackDetail(state, actions) {
-                    onClearPlaybackStats()
-                }
+                MobileSettingCategory.Playback -> PlaybackDetail(state, actions)
                 MobileSettingCategory.Controls -> ControlsDetail(state, actions)
                 MobileSettingCategory.Search -> SearchDetail(state, actions)
                 MobileSettingCategory.Sources -> SourcesDetail(
@@ -881,9 +879,7 @@ private fun MobileSettingsDetailBody(
                     onOpenNetdiskAccounts = onOpenNetdiskAccounts,
                 )
                 MobileSettingCategory.Live -> LiveDetail(state, actions)
-                MobileSettingCategory.Data -> DataDetail(state, actions) {
-                    onClearHistory()
-                }
+                MobileSettingCategory.Data -> DataDetail(state, actions, onClearHistory, onClearPlaybackStats)
                 MobileSettingCategory.About -> AboutDetail(state, actions)
             }
         }
@@ -1105,7 +1101,7 @@ private fun SearchDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 }
 
 @Composable
-private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearPlaybackStats: () -> Unit) {
+private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     ASection("速度") {
         AChoiceChipsRow(
             title = "默认倍速",
@@ -1270,13 +1266,6 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
             label = { if (it == 0) "关闭" else "${it}分" },
             onSelect = SleepTimer::start,
         )
-        SettingsGroupDivider()
-        ARow(
-            title = "清空线路统计",
-            subtitle = "清除各线路的延迟/失败统计，不影响已导入源",
-        ) {
-            TextButton(onClick = onClearPlaybackStats) { Text("清空", color = TvColors.Danger) }
-        }
         SettingsGroupDivider()
         // 定时熄屏授权：设备管理员仅申请 force-lock，到时才能 lockNow 熄屏（两端共用 SleepLockRow.kt）。
         val (sleepLockSubtitle, sleepLockTrailing) = rememberSleepLockUi()
@@ -1743,7 +1732,6 @@ private fun SourcesDetail(
 
 @Composable
 private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
-    var showLanConfirm by remember { mutableStateOf(false) }
     ASection("EPG 节目单") {
         AChoiceChipsRow(
             title = "EPG 缓存时长",
@@ -1783,7 +1771,7 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         SettingsGroupDivider()
         AChoiceChipsRow(
             title = "EPG 节目条数",
-            subtitle = "频道浮层/节目单一次展示的行数",
+            subtitle = "电视直播频道浮层节目单展示的后续行数",
             options = QuantitySettings.EpgCardRows.choices,
             selected = state.appSettings.epgCardRows,
             label = { "$it 行" },
@@ -1792,15 +1780,6 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
     SettingsGroupGap()
     ASection("直播播放") {
-        AChoiceChipsRow(
-            title = "平台直播默认清晰度",
-            subtitle = "各平台不支持时自动回退到可用档",
-            options = listOf("original", "high", "low", "auto"),
-            selected = state.appSettings.platformDefaultQuality,
-            label = { when (it) { "high" -> "高清"; "low" -> "标清"; "auto" -> "弱网自动"; else -> "原画" } },
-            onSelect = { v -> actions.updateAppSettings { it.copy(platformDefaultQuality = v) } },
-        )
-        SettingsGroupDivider()
         AChoiceChipsRow(
             title = "直播切台横幅时长",
             subtitle = if (state.appSettings.liveInfoBannerDurationMs <= 0L) {
@@ -1819,15 +1798,6 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         )
         SettingsGroupDivider()
         AChoiceChipsRow(
-            title = "FLV 连续播放代理",
-            subtitle = "Go 代理为唯一路径；启动失败会回退直连",
-            options = listOf("auto", "force", "off"),
-            selected = state.appSettings.flvProxyMode,
-            label = { when (it) { "force" -> "强制"; "off" -> "关闭"; else -> "自动" } },
-            onSelect = { v -> actions.updateAppSettings { it.copy(flvProxyMode = v) } },
-        )
-        SettingsGroupDivider()
-        AChoiceChipsRow(
             title = "DNS over HTTPS",
             subtitle = "跟随订阅按 doh 段启用（系统失败才问 DoH）；系统档不向第三方解析器发请求",
             options = listOf("subscription", "system", "prefer"),
@@ -1836,49 +1806,16 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onSelect = { v -> actions.updateAppSettings { it.copy(dohMode = v) } },
         )
         SettingsGroupDivider()
-        ASwitchRow(
-            title = "局域网解析服务",
-            subtitle = "默认关闭；首次开启需确认安全提示",
-            checked = state.appSettings.lanResolverEnabled,
-            onCheckedChange = { enabled ->
-                when {
-                    !enabled -> actions.updateAppSettings { it.copy(lanResolverEnabled = false) }
-                    state.appSettings.lanResolverConfirmed -> actions.updateAppSettings { it.copy(lanResolverEnabled = true) }
-                    else -> showLanConfirm = true
-                }
-            },
-        )
-        SettingsGroupDivider()
         KidsLockPinRow(state, actions)
-    }
-    if (showLanConfirm) {
-        AlertDialog(
-            onDismissRequest = { showLanConfirm = false },
-            title = { Text("开启局域网解析服务？") },
-            text = { Text("开启后本机会在局域网内提供解析服务，供同一网络下的设备访问。请仅在可信网络中使用。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showLanConfirm = false
-                    actions.updateAppSettings { it.copy(lanResolverEnabled = true, lanResolverConfirmed = true) }
-                }) { Text("确认开启") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLanConfirm = false }) { Text("取消") }
-            },
-        )
-    }
-    SettingsGroupGap()
-    // P2-8：只读展示当前生效的订阅网络段（与电视端共用同一份快照），不做联网测试。
-    ASection("网络诊断") {
-        com.tvbox.app.data.network.NetworkDiagnostics.rows(state.appSettings.dohMode)
-            .forEachIndexed { index, row ->
-                if (index > 0) SettingsGroupDivider()
-                ARow(row.title, row.value)
-            }
     }
 }
 @Composable
-private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHistory: () -> Unit) {
+private fun DataDetail(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onClearHistory: () -> Unit,
+    onClearPlaybackStats: () -> Unit,
+) {
     val context = LocalContext.current
     // P0-S4 / P0-02：恢复出厂设置真实执行。FactoryReset 提供三档骨架与 DELETE 令牌；
     // AndroidFactoryResetDeps 做白名单路径删除（只清本 App 私有数据，绝不越界）。
@@ -2018,31 +1955,6 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
         )
     }
     SettingsGroupGap()
-    // T6-42 人因合规：少儿锁 / 就寝锁 / 车载模式，默认关闭，运行时拦截由消费侧接入。
-    ASection("家庭") {
-        KidsLockPinRow(state, actions)
-        SettingsGroupDivider()
-        AChoiceChipsRow(
-            title = "使用时长就寝锁",
-            subtitle = if (state.appSettings.screenTimeLimitMinutes == 0) {
-                "关闭，不限制使用时长"
-            } else {
-                "连续使用 ${state.appSettings.screenTimeLimitMinutes} 分钟后锁定"
-            },
-            options = listOf(0, 30, 60, 90, 120),
-            selected = state.appSettings.screenTimeLimitMinutes,
-            label = { if (it == 0) "关闭" else "$it 分钟" },
-            onSelect = { v -> actions.updateAppSettings { s -> s.copy(screenTimeLimitMinutes = v) } },
-        )
-        SettingsGroupDivider()
-        ASwitchRow(
-            title = "车载模式",
-            subtitle = "简化交互，减少行驶中的操作复杂度",
-            checked = state.appSettings.drivingMode,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(drivingMode = it) } },
-        )
-    }
-    SettingsGroupGap()
     // 节目预约提醒：提前量、当前频道下一档快捷预约、已预约列表管理（与 TV 端共用组件）。
     ASection("节目提醒") {
         EpgReminderSettingsSection(state = state, actions = actions)
@@ -2050,6 +1962,13 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
     SettingsGroupGap()
     // P0-S4：危险操作显式可达——重置全部偏好（长按 + 输入 RESET 双因子确认）。
     ASection("危险操作", danger = true) {
+        ARow(
+            title = "清空线路统计",
+            subtitle = "清除自动换线健康度统计，不影响观看历史",
+        ) {
+            TextButton(onClick = onClearPlaybackStats) { Text("清空", color = TvColors.Danger) }
+        }
+        SettingsGroupDivider()
         ARow(
             title = "重置全部偏好",
             subtitle = "长按触发 · 需输入「RESET」确认 · 源与历史保留",
@@ -2462,10 +2381,11 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     // PF-5：统一读 kidsLockPinHash（旧 parentalLockPin 迁移前经回退等效可读）。
-    val enabled = KidsLockPolicy.isEnabled(state.appSettings.effectiveKidsLockPinHash())
+    val enabled = state.appSettings.parentalLockEnabled &&
+        KidsLockPolicy.isValidStoredHash(state.appSettings.effectiveKidsLockPinHash())
     AStackedRow(
         title = "少儿锁",
-        subtitle = if (enabled) "已开启 · 仅保存 PIN 摘要，不保存明文" else "关闭 · 设置 4~6 位数字 PIN 后开启",
+        subtitle = if (enabled) "已开启 · 遥控 4/5 入口需 PIN，仅保存 PIN 摘要" else "关闭 · 设置 4 位数字 PIN 后开启",
         trailing = {
             // M-05：键盘弹起时把本行顶上来，避免「保存 PIN」被输入法遮挡。
             Column(
@@ -2475,7 +2395,7 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                 TextField(
                     value = draft,
                     onValueChange = { draft = it; error = null },
-                    placeholder = { Text("4~6 位数字 PIN") },
+                    placeholder = { Text("4 位数字 PIN") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     // M-05：PIN 应弹数字密码键盘而不是全键盘；Done 收起键盘避免遮挡保存按钮。
@@ -2485,7 +2405,7 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                     ),
                     modifier = Modifier.semantics {
                         // M-11：输入框只播报用途，不念出已输入内容。
-                        contentDescription = TvA11y.input("少儿锁 PIN，4~6 位数字")
+                        contentDescription = TvA11y.input("少儿锁 PIN，4 位数字")
                     },
                 )
                 error?.let {
@@ -2498,7 +2418,7 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
                         if (!KidsLockPolicy.isValidPin(draft)) {
-                            error = "请输入 4~6 位数字 PIN"
+                            error = "请输入 4 位数字 PIN"
                         } else {
                             val hash = KidsLockPolicy.hashPin(draft)
                             // PF-5：写唯一字段并清空旧 TV 端字段，防止回退复活旧 PIN。
@@ -2512,8 +2432,8 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                     TextButton(
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
-                        // PF-5：关闭锁必须连旧字段一起清空，否则回退读取会让旧 TV 端 PIN「复活」。
-                        actions.updateAppSettings { s -> s.copy(kidsLockPinHash = "", parentalLockPin = "", parentalLockEnabled = false) }
+                        // 与 TV 端开关语义一致：关闭只停用，保留摘要以便再次开启时无需重设 PIN。
+                        actions.updateAppSettings { s -> s.copy(parentalLockPin = "", parentalLockEnabled = false) }
                         draft = ""
                         error = null
                         pinSaved = false

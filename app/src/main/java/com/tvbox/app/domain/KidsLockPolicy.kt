@@ -17,9 +17,9 @@ object KidsLockPolicy {
 
     private val storedHashPattern = Regex("[0-9a-fA-F]{$PIN_HASH_HEX_LENGTH}")
 
-    /** PIN 规则：4~6 位纯数字。 */
+    /** PIN 规则：固定 4 位纯数字，与 TV 端 [ParentalLock] 保持一致。 */
     fun isValidPin(pin: String): Boolean =
-        pin.length in 4..6 && pin.all { it in '0'..'9' }
+        pin.length == ParentalLock.PIN_LENGTH && pin.all { it in '0'..'9' }
 
     /** 计算 PIN 摘要；调用方必须先行校验 [isValidPin]，空串/非法 PIN 不用于设置锁。 */
     fun hashPin(pin: String): String {

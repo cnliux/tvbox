@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyColumn
@@ -314,17 +315,43 @@ internal fun MobileHistoryScreen(
         color = TvColors.Background,
     ) {
         if (state.historyItems.isEmpty() && state.followEntries.isEmpty()) {
-            EmptyState(
-                title = "还没有观看记录和收藏",
-                subtitle = "观看影片会记录进度，详情页点「收藏 / 追更」也会集中在这里",
-                actionLabel = "去豆瓣热播",
-                // PD-7：此前 onAction=null 使 EmptyState 判定无动作、按钮永不渲染；
-                // 补上真实动作——切首页 Feed 到豆瓣热播并回到首页 Tab。
-                onAction = {
-                    actions.selectDoubanHot()
-                    actions.openHome()
-                },
-            )
+            PullToRefreshBox(
+                isRefreshing = state.historyUpdateChecking,
+                onRefresh = { actions.refreshHistory() },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Text(
+                        text = "历史",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TvColors.TextPrimary,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    Text(
+                        text = "观看记录与收藏",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvColors.TextSecondary,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    EmptyState(
+                        title = "还没有观看记录和收藏",
+                        subtitle = "观看影片会记录进度，详情页点「收藏 / 追更」也会集中在这里",
+                        actionLabel = "去豆瓣热播",
+                        // PD-7：此前 onAction=null 使 EmptyState 判定无动作、按钮永不渲染；
+                        // 补上真实动作——切首页 Feed 到豆瓣热播并回到首页 Tab。
+                        onAction = {
+                            actions.selectDoubanHot()
+                            actions.openHome()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         } else {
             PullToRefreshBox(
                 isRefreshing = state.historyUpdateChecking,
@@ -401,6 +428,7 @@ internal fun MobileHistoryScreen(
                                                     .clickable { historyQuery = "" }
                                                     // M-03：原约26dp触摸目标过小，扩到 48dp。
                                                     .heightIn(min = 48.dp)
+                                                    .widthIn(min = 48.dp)
                                                     .wrapContentHeight(Alignment.CenterVertically)
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                             )

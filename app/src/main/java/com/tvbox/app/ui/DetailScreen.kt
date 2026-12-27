@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,7 +89,13 @@ fun DetailScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
-    PageSurface { padding ->
+    val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
+    PageSurface(
+        contentPadding = PaddingValues(
+            horizontal = if (isMobile) 16.dp else 28.dp,
+            vertical = 24.dp,
+        ),
+    ) { padding ->
         when {
             state.detailLoading -> LoadingState(text = "正在加载详情", modifier = Modifier.padding(padding))
             state.detailError != null -> ErrorState(
@@ -118,11 +125,9 @@ fun DetailScreen(
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(padding),
                 ) {
-                    val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
                     val compact = isMobile || maxHeight < 560.dp
                     val posterWidth = if (compact) 118.dp else 210.dp
                     val horizontalGap = if (compact) 16.dp else 28.dp
-                    val headerMaxHeight = if (compact) 190.dp else 320.dp
                     val descriptionLines = if (compact) 2 else 5
                     val sectionGap = if (compact) 12.dp else 24.dp
                     // 手机端把头部信息作为列表首项参与整页滚动：旧布局把主演/导演/地区/语言/简介
@@ -154,11 +159,7 @@ fun DetailScreen(
                             episodeSortReverse = state.appSettings.episodeSortReverse,
                             onToggleSort = { actions.toggleEpisodeSortReverse() },
                             header = {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = headerMaxHeight),
-                                ) {
+                                Row(modifier = Modifier.fillMaxWidth()) {
                                     PosterImage(
                                         movie = movie,
                                         modifier = Modifier
@@ -166,11 +167,7 @@ fun DetailScreen(
                                             .aspectRatio(2f / 3f),
                                     )
                                     Spacer(modifier = Modifier.width(horizontalGap))
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .verticalScroll(rememberScrollState()),
-                                    ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -207,21 +204,31 @@ fun DetailScreen(
                                                         )
                                                     },
                                                     enabled = canPlay,
+                                                    modifier = Modifier.tvFocusScale(shape = RoundedCornerShape(50)),
                                                 ) {
                                                     // 有进度时直接告诉用户会从哪里接着播，避免"点了却从头上开始"的困惑。
                                                     Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
                                                 }
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    Button(onClick = { actions.toggleFavorite(movie) }) {
+                                                    Button(
+                                                        onClick = { actions.toggleFavorite(movie) },
+                                                        modifier = Modifier.tvFocusScale(shape = RoundedCornerShape(50)),
+                                                    ) {
                                                         Text(if (actions.followStateOf(movie) == FollowState.Favorite) "取消收藏" else "收藏")
                                                     }
-                                                    Button(onClick = { actions.toggleFollowing(movie) }) {
+                                                    Button(
+                                                        onClick = { actions.toggleFollowing(movie) },
+                                                        modifier = Modifier.tvFocusScale(shape = RoundedCornerShape(50)),
+                                                    ) {
                                                         Text(if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更")
                                                     }
                                                 }
                                                 Spacer(modifier = Modifier.height(8.dp))
-                                                Button(onClick = actions::goBack) {
+                                                OutlinedButton(
+                                                    onClick = actions::goBack,
+                                                    modifier = Modifier.tvFocusScale(shape = RoundedCornerShape(50)),
+                                                ) {
                                                     Text("返回")
                                                 }
                                             }
@@ -351,6 +358,7 @@ private fun MobileDetailContent(
                     Button(
                         onClick = { actions.toggleFavorite(movie) },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Text(
                             text = if (actions.followStateOf(movie) == FollowState.Favorite) "取消收藏" else "收藏",
@@ -361,6 +369,7 @@ private fun MobileDetailContent(
                     Button(
                         onClick = { actions.toggleFollowing(movie) },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Text(
                             text = if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更",
@@ -368,11 +377,12 @@ private fun MobileDetailContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Button(
+                    OutlinedButton(
                         onClick = actions::goBack,
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("返回")
+                        Text("返回", maxLines = 1)
                     }
                 }
                 Spacer(modifier = Modifier.height(sectionGap))
@@ -534,7 +544,6 @@ private fun EpisodeGrid(
     // 仅依赖选中下标时，正倒序切换/换线路后下标可能不变，effect 不会重跑，
     // 导致新列表未滚动到选中集、焦点也留在已重建的旧请求器上。
     LaunchedEffect(safeSelectedEpisodeIndex, displayedEpisodes, episodeSortReverse, touchMode, leadingItemCount) {
-        if (touchMode) return@LaunchedEffect
         withFrameNanos { }
         // LazyVerticalGrid 里「选集/排序」标题行占一个 item；手机端头部信息再多占一个 item，
         // 选集下标要加上这些前置项才是网格 item 下标。
@@ -548,9 +557,11 @@ private fun EpisodeGrid(
         if (gridState.layoutInfo.visibleItemsInfo.none { it.index == targetItemIndex }) {
             gridState.scrollToItem(targetItemIndex)
         }
-        withFrameNanos { }
-        runCatching {
-            focusRequesters.getOrNull(safeSelectedEpisodeIndex)?.requestFocus()
+        if (!touchMode) {
+            withFrameNanos { }
+            runCatching {
+                focusRequesters.getOrNull(safeSelectedEpisodeIndex)?.requestFocus()
+            }
         }
     }
 

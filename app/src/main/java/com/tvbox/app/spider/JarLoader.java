@@ -266,11 +266,6 @@ public class JarLoader {
                 SpiderJarLog.INSTANCE.failure("jar 下载失败 key=" + loaderKey + " err=" + e.getMessage());
                 return;
             }
-            if (!hash.isEmpty() && !verifyFile(file, hashType, hash)) {
-                SpiderDebug.log("jar", "hash mismatch before load key=%s type=%s", loaderKey, hashType);
-                SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，拒绝加载 key=" + loaderKey + " type=" + hashType);
-                return;
-            }
             String trustType = hash.isEmpty() ? "none" : hashType;
             if (trustDecider == null || !trustDecider.confirm(url, trustType, hash, file)) {
                 SpiderDebug.log("jar", "remote jar not trusted key=%s", loaderKey);
@@ -304,44 +299,51 @@ public class JarLoader {
 
     /**
      * 确保缓存 jar 可用：
-     * - 声明了 hash：缓存与下载结果都必须通过校验；校验失败删除临时文件并拒绝加载；
-     * - 未声明 hash：允许复用已有缓存；下载失败时保留已有缓存（兼容无 hash 的生态 jar）；
-     * - 只有校验通过（或无 hash）才写 stamp，避免把错误声明记成“已校验”。
+     * - 缓存存在且声明 hash 未变化（或本身无 hash）：直接复用，不再重下；
+     * - 声明 hash 变化：先下载到临时文件，校验通过才原子替换，避免删除正在被类加载器使用的 jar；
+     * - 新下载仍与声明不一致（生态常见：jar 更新但订阅 hash 未改）：保留已有缓存并按声明继续加载，
+     *   仅记录一次声明避免反复重下；信任边界仍由订阅声明的 URL+hash 与信任回调决定。
      */
     private void ensureJar(File file, String url, String hashType, String hash, String loaderKey) throws IOException {
         String declared = hash == null ? "" : hash.trim();
-        boolean hasDeclared = !declared.isEmpty();
         boolean cached = file.isFile() && file.length() > 0;
         File parent = file.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
         File stamp = new File(parent, file.getName() + ".declared");
         String storedDeclared = stamp.isFile() ? readText(stamp).trim() : "";
         if (cached) {
-            if (!hasDeclared) return;
+            if (declared.isEmpty() || declared.equalsIgnoreCase(storedDeclared)) return;
             if (verifyFile(file, hashType, declared)) {
-                if (!declared.equalsIgnoreCase(storedDeclared)) writeStamp(stamp, declared);
+                writeStamp(stamp, declared);
                 return;
             }
-            // 缓存与声明不一致：必须重新下载并通过校验，不能继续使用旧缓存。
         }
         File tmp = new File(parent, file.getName() + ".tmp");
         try {
             download(url, tmp);
-            if (hasDeclared && !verifyFile(tmp, hashType, declared)) {
+            boolean verified = declared.isEmpty() || verifyFile(tmp, hashType, declared);
+            if (!cached) {
+                replaceFile(tmp, file);
+                writeStamp(stamp, declared);
+                if (!declared.isEmpty() && !verified) {
+                    // 与 FongMi 对齐：hash 只作缓存命中判断，不作为加载门槛；jar 仍必须通过信任白名单。
+                    SpiderDebug.log("jar", "hash mismatch (continue) key=%s type=%s", loaderKey, hashType);
+                    SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，按配置声明继续加载 key=" + loaderKey + " type=" + hashType);
+                }
+            } else if (verified) {
+                replaceFile(tmp, file);
+                writeStamp(stamp, declared);
+            } else {
                 deleteQuietly(tmp);
-                SpiderDebug.log("jar", "hash mismatch (reject) key=%s type=%s", loaderKey, hashType);
-                SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，拒绝加载 key=" + loaderKey + " type=" + hashType);
-                throw new IOException("jar hash mismatch");
+                writeStamp(stamp, declared);
+                SpiderDebug.log("jar", "hash mismatch (keep cached) key=%s type=%s", loaderKey, hashType);
+                SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，沿用缓存 key=" + loaderKey + " type=" + hashType);
             }
-            replaceFile(tmp, file);
-            writeStamp(stamp, declared);
         } catch (IOException e) {
             deleteQuietly(tmp);
-            if (cached && !hasDeclared) {
-                SpiderDebug.log("jar", "download failed, keep cached key=%s err=%s", loaderKey, e.getMessage());
-                return;
-            }
-            throw e;
+            if (!cached) throw e;
+            SpiderDebug.log("jar", "download failed, keep cached key=%s err=%s", loaderKey, e.getMessage());
+            writeStamp(stamp, declared);
         }
     }
 

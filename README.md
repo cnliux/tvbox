@@ -3,7 +3,7 @@
 聚合视频是面向 Android TV、电视盒子与手机的单包多端播放应用，兼容 Android 7.0（API 24）及以上。
 同一份 APK 在运行时按设备模式切换界面：电视端优先遥控器远距离操作，手机端使用触屏手势与竖屏布局。
 
-构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.143` / `20143`；
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.144` / `20144`；
 用户实际收到的版本以仓库根目录 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
 并启用 R8 full mode 与资源压缩。
 

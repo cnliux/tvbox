@@ -2,6 +2,7 @@ package com.tvbox.app.ui
 
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.res.Configuration
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -134,8 +136,9 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     FullscreenWhilePlayingPageVisible(activity)
-    val isTelevision = state.effectiveDeviceMode == DeviceMode.Television
-    val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
+    val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
+    val isTelevision = state.effectiveDeviceMode == DeviceMode.Television && !hasTouch
+    val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile || hasTouch
     // 播放器相关偏好：统一在本页取值，避免每个回调各读一份 state 造成口径漂移。
     val playbackSettings = state.appSettings
     val gesturesEnabled = playbackSettings.playerGesturesEnabled
@@ -1391,8 +1394,9 @@ fun PlayerScreen(
             }
         }
     }
-    LaunchedEffect(firstFrameFailure) {
-        // 面板打开时失败卡不抢焦；用户关闭面板后再由面板回焦逻辑接管。
+    LaunchedEffect(firstFrameFailure, chrome.visible, chrome.panel) {
+        // 面板打开时失败卡不抢焦；控制栏自动隐藏后重新把焦点交给「重试」，
+        // 避免遥控器 OK 只唤出控制栏而无法直达重试按钮。
         if (isTelevision && firstFrameFailure != null && chrome.panel == PlayerPanel.None) {
             runCatching { overlayRetryFocus.requestFocus() }
         }
@@ -2226,7 +2230,7 @@ fun PlayerScreen(
                 castActive = castingDevice != null,
                 // 手机/平板点播提供全屏切换（与直播竖版同规则：竖屏精简只留全屏+返回）。
                 orientation = !isTelevision,
-                lock = true,
+                lock = !isTelevision,
                 // AB 循环：单按钮状态机（关闭 → 设 A → 设 B 开启 → 关闭），
                 // 竖屏精简模式会由共享层自动清空 actions，与既有裁剪规则一致。
                 actions = listOfNotNull(
@@ -2326,6 +2330,10 @@ fun PlayerScreen(
             state = chrome,
             data = PlayerChromeData(
                 title = movie.name,
+                subtitle = listOf(
+                    chromeSources.getOrNull(state.playerSourceIndex)?.name.orEmpty(),
+                    chromeEpisodeTitles.getOrNull(currentEpisodeIndex).orEmpty(),
+                ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
                 episodes = chromeEpisodeTitles,
                 sources = chromeSources,
                 episodeIndex = currentEpisodeIndex,

@@ -284,6 +284,9 @@ fun EmptyState(
     subtitle: String? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    /** 可选次要动作（如空态同时提供「去设置」与「刷新」）。 */
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
     /** 动作按钮附加修饰符，供遥控端把初始焦点落在空态动作上。 */
     actionModifier: Modifier = Modifier,
 ) {
@@ -325,6 +328,17 @@ fun EmptyState(
                     .then(actionModifier),
             ) {
                 Text(actionLabel)
+            }
+        }
+        if (secondaryActionLabel != null && onSecondaryAction != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onSecondaryAction,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { traversalIndex = 1f },
+            ) {
+                Text(secondaryActionLabel)
             }
         }
     }
@@ -835,7 +849,7 @@ fun HistoryItemCard(
                     )
                 }
                 item.newEpisodeHint?.let { hint ->
-                    NewEpisodeBadge(hint = hint, large = true)
+                    NewEpisodeBadge(hint = hint, large = !LocalTouchMode.current)
                 }
                 // 「每周三更新 / 今天更新」：按历史观察推断的更新日，弱化为小字不抢新集提示。
                 item.updateScheduleLabel?.let {

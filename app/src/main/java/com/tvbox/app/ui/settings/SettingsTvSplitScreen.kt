@@ -68,10 +68,15 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.tvbox.app.BuildConfig
+import com.tvbox.app.data.reset.AndroidFactoryResetDeps
 import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DecoderStrategy
+import com.tvbox.app.domain.FactoryReset
+import com.tvbox.app.domain.ResetTier
 import com.tvbox.app.domain.SubscriptionHealth
 import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.domain.FastSeekSetting
@@ -89,6 +94,7 @@ import com.tvbox.app.domain.effectiveKidsLockPinHash
 import com.tvbox.app.domain.migrateLegacyParentalLockPin
 import com.tvbox.app.domain.QuantitySetting
 import com.tvbox.app.domain.QuantitySettings
+import com.tvbox.app.domain.PerSourceTimeout
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.RemoteKeyAction
 import com.tvbox.app.domain.RemoteKeyBindings
@@ -97,6 +103,7 @@ import com.tvbox.app.domain.learnKey
 import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
 import com.tvbox.app.ui.settings.remote.remoteBindingRows
 import com.tvbox.app.domain.UpdateChannel
+import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.LiveInfoBannerDuration
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.HistoryLayout
@@ -522,12 +529,22 @@ private fun TvPlaybackDetail(
             onSelect = { v -> actions.updateAppSettings { it.copy(autoNextCountdownSeconds = v) } },
         )
         SettingsGroupDivider()
-        // 低频网络参数合并为双值 display-only 行：焦点只留给高频项（可在手机端调整后共享偏好）。
-        TvAValueRow(
-            title = "首包超时 · 断线重连",
-            subtitle = "换线预算 / 重试策略",
-            value = "${state.appSettings.firstPacketTimeoutMs / 1000}s · " +
-                if (state.appSettings.reconnectAttempts < 0) "持续" else "${state.appSettings.reconnectAttempts} 次",
+        TvAChoiceChipsRow(
+            title = "首包超时",
+            subtitle = "超过该时间未收到首帧即触发换线/重试",
+            options = listOf(4_000, 8_000, 15_000),
+            selected = state.appSettings.firstPacketTimeoutMs.toInt(),
+            label = { "${it / 1000}s" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(firstPacketTimeoutMs = v.toLong()) } },
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "断线重连",
+            subtitle = "0=关闭；-1=持续重试",
+            options = listOf(0, 1, 3, -1),
+            selected = state.appSettings.reconnectAttempts,
+            label = { if (it < 0) "持续" else "$it 次" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(reconnectAttempts = v) } },
         )
         SettingsGroupDivider()
         TvAChoiceChipsRow(
@@ -586,11 +603,22 @@ private fun TvPlaybackDetail(
     }
     TvSettingsGroupGap()
     TvASection("画面 · 音频 · 系统") {
-        // 低频项合并为双值 display-only 行（方案 A：TV 焦点只留给高频项）。
-        TvAValueRow(
-            title = "画面比例 · 音频输出",
+        TvAChoiceChipsRow(
+            title = "画面比例",
             subtitle = "全局默认；播放时可按片源单独记忆",
-            value = "${state.appSettings.videoScaleMode.displayName} · ${audioOutputModeLabel(state.appSettings.audioOutputMode)}",
+            options = VideoScaleMode.entries,
+            selected = state.appSettings.videoScaleMode,
+            label = { it.displayName },
+            onSelect = actions::updateVideoScaleMode,
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "音频输出",
+            subtitle = "直通需设备支持，不支持时自动回退立体声",
+            options = listOf("auto", "stereo", "passthrough"),
+            selected = state.appSettings.audioOutputMode,
+            label = { when (it) { "stereo" -> "立体声"; "passthrough" -> "直通"; else -> "自动" } },
+            onSelect = { v -> actions.updateAppSettings { it.copy(audioOutputMode = v) } },
         )
         SettingsGroupDivider()
         // 画面亮度：0=跟随系统，1..100=按百分比叠加亮度层（与手机端同语义）。
@@ -599,12 +627,22 @@ private fun TvPlaybackDetail(
             onValueChange = actions::updatePlayerBrightness,
         )
         SettingsGroupDivider()
-        TvAValueRow(
-            title = "后台行为 · 定时关闭",
-            subtitle = "退到后台的行为 / 到点暂停退出",
-            value = when (state.appSettings.backgroundPlaybackMode) {
-                "audio" -> "续播"; "pip" -> "画中画"; else -> "暂停"
-            } + " · " + if (SleepTimer.activeMinutes == 0) "关闭" else "${SleepTimer.activeMinutes}分",
+        TvAChoiceChipsRow(
+            title = "后台行为",
+            subtitle = "退到后台时暂停 / 音频续播 / 画中画（需设备支持）",
+            options = listOf("pause", "audio", "pip"),
+            selected = state.appSettings.backgroundPlaybackMode,
+            label = { when (it) { "audio" -> "音频续播"; "pip" -> "画中画"; else -> "暂停" } },
+            onSelect = { v -> actions.updateAppSettings { it.copy(backgroundPlaybackMode = v) } },
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "定时关闭",
+            subtitle = "到点自动暂停并退出到后台，已授权时熄屏；重启应用后恢复关闭",
+            options = SleepTimer.Options,
+            selected = SleepTimer.activeMinutes,
+            label = { if (it == 0) "关闭" else "${it}分" },
+            onSelect = SleepTimer::start,
         )
         SettingsGroupDivider()
         // 定时熄屏授权：设备管理员仅申请 force-lock，到时才能 lockNow 熄屏（两端共用 SleepLockRow.kt）。
@@ -987,6 +1025,15 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             label = { when (it) { "next" -> "下一档"; "blank" -> "留空"; else -> "裁剪" } },
             onSelect = { v -> actions.updateAppSettings { it.copy(epgOutOfRangePolicy = v) } },
         )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "DNS over HTTPS",
+            subtitle = "跟随订阅按 doh 段启用（系统失败才问 DoH）；系统档不向第三方解析器发请求",
+            options = listOf("subscription", "system", "prefer"),
+            selected = state.appSettings.dohMode,
+            label = { when (it) { "system" -> "系统"; "prefer" -> "优先 DoH"; else -> "跟随订阅" } },
+            onSelect = { v -> actions.updateAppSettings { it.copy(dohMode = v) } },
+        )
     }
     TvSettingsGroupGap()
     TvASection("选台与频道") {
@@ -1023,19 +1070,6 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.liveNumberAutoCommitMs,
             label = { DirectTuneTimeout.displayName(it) },
             onSelect = actions::updateLiveNumberAutoCommitMs,
-        )
-        SettingsGroupDivider()
-        TvAQuantityChipsRow(
-            title = "相关频道数量",
-            subtitle = quantitySummary(
-                state.appSettings.relatedChannelCount,
-                QuantitySettings.RelatedChannelCount,
-                unit = " 个",
-            ),
-            value = "${state.appSettings.relatedChannelCount} 个",
-            setting = QuantitySettings.RelatedChannelCount,
-            selected = state.appSettings.relatedChannelCount,
-            onSelect = actions::updateRelatedChannelCount,
         )
         SettingsGroupDivider()
         TvAChoiceChipsRow(
@@ -1128,6 +1162,13 @@ private fun TvSourcesDetail(
     TvSettingsGroupGap()
     TvASection("订阅仓库") {
         val subs = state.appSettings.subscriptionSources
+        TvATextEditorRow(
+            title = "添加 / 更换订阅地址",
+            subtitle = "支持 JSON / TVBox 格式与加密订阅；同一地址重复导入不会产生副本",
+            value = "",
+            onSave = { actions.importSourceConfig(it) },
+        )
+        SettingsGroupDivider()
         if (subs.isEmpty()) {
             TvARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
         } else {
@@ -1161,6 +1202,15 @@ private fun TvSourcesDetail(
             if (index > 0) SettingsGroupDivider()
             TvASourceQuickRow(row = row, actions = actions)
         }
+        SettingsGroupDivider()
+        TvAButtonRow(
+            title = "平台直播",
+            subtitle = if (state.appSettings.blockedPlatformSiteIds.count { it.isNotEmpty() } > 0) {
+                "已屏蔽 ${state.appSettings.blockedPlatformSiteIds.count { it.isNotEmpty() }} 个站点"
+            } else "虎牙 / 斗鱼 / 哔哩",
+            text = "管理",
+            onClick = actions::openPlatformLive,
+        )
     }
     TvSettingsGroupGap()
     TvASection("网络高级") {
@@ -1183,12 +1233,41 @@ private fun TvSourcesDetail(
             onSave = actions::updateMusicPosterApi,
         )
         SettingsGroupDivider()
-        // 网络参数合并为三值 display-only 行（方案 A：TV 上少 3 次焦点移动；手机端可调）。
-        TvAValueRow(
-            title = "源探测超时 · 多源并发数 · 失败熔断",
-            subtitle = "低于预算放弃慢源 / 并发请求数 / 连续超时休眠",
-            value = "${state.appSettings.perSourceTimeoutMs / 1000}s · ${state.appSettings.maxParallelSourceRequests} · " +
-                if (state.appSettings.sourceCircuitBreakerEnabled) "开" else "关",
+        TvAChoiceChipsRow(
+            title = "源探测超时",
+            subtitle = if (state.appSettings.perSourceTimeoutMs == PerSourceTimeout.DefaultMs) {
+                "默认 ${PerSourceTimeout.DefaultMs / 1000}s"
+            } else {
+                "当前 ${state.appSettings.perSourceTimeoutMs / 1000}s，默认 ${PerSourceTimeout.DefaultMs / 1000}s"
+            },
+            options = PerSourceTimeout.choices,
+            selected = state.appSettings.perSourceTimeoutMs,
+            label = { if (it == PerSourceTimeout.DefaultMs) "默认" else "${it / 1000}s" },
+            onSelect = actions::updatePerSourceTimeoutMs,
+        )
+        SettingsGroupDivider()
+        TvAQuantityChipsRow(
+            title = "多源并发数",
+            subtitle = quantitySummary(
+                state.appSettings.maxParallelSourceRequests,
+                QuantitySettings.MaxParallelSourceRequests,
+                unit = " 个",
+            ),
+            value = "${state.appSettings.maxParallelSourceRequests}",
+            setting = QuantitySettings.MaxParallelSourceRequests,
+            selected = state.appSettings.maxParallelSourceRequests,
+            onSelect = actions::updateMaxParallelSourceRequests,
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "源失败熔断",
+            subtitle = if (state.appSettings.sourceCircuitBreakerEnabled) {
+                "连续 5 次超时自动休眠 10 分钟"
+            } else {
+                "已关闭：失败源不再自动休眠"
+            },
+            checked = state.appSettings.sourceCircuitBreakerEnabled,
+            onCheckedChange = actions::updateSourceCircuitBreakerEnabled,
         )
         SettingsGroupDivider()
         TvASwitchRow(
@@ -1229,6 +1308,36 @@ private fun TvSourcesDetail(
             checked = state.appSettings.autoRefreshSourcesEnabled,
             onCheckedChange = actions::updateAutoRefreshSourcesEnabled,
         )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "UA 作用域",
+            subtitle = "统一自定义 / 按用途分工；所有输入都会拦截换行与控制字符",
+            options = listOf("unified", "scoped"),
+            selected = state.appSettings.uaScopeMode,
+            label = { if (it == "scoped") "按用途分工" else "统一自定义" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(uaScopeMode = v) } },
+        )
+        if (state.appSettings.uaScopeMode == "scoped") {
+            SettingsGroupDivider()
+            TvATextEditorRow("点播 API UA", "跟随全局时留空", state.appSettings.uaForApi) { actions.updateScopedUserAgent("api", it) }
+            SettingsGroupDivider()
+            TvATextEditorRow("Spider / JAR UA", "跟随全局时留空", state.appSettings.uaForSpider) { actions.updateScopedUserAgent("spider", it) }
+            SettingsGroupDivider()
+            TvATextEditorRow("直播 M3U UA", "跟随全局时留空", state.appSettings.uaForLive) { actions.updateScopedUserAgent("live", it) }
+            SettingsGroupDivider()
+            TvATextEditorRow("EPG UA", "跟随全局时留空", state.appSettings.uaForEpg) { actions.updateScopedUserAgent("epg", it) }
+            SettingsGroupDivider()
+            TvATextEditorRow("播放请求 UA", "跟随全局时留空", state.appSettings.uaForPlayback) { actions.updateScopedUserAgent("playback", it) }
+            SettingsGroupDivider()
+            TvATextEditorRow("WebView UA", "跟随全局时留空", state.appSettings.uaForWebView) { actions.updateScopedUserAgent("webview", it) }
+        }
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "导出 UA 脱敏",
+            subtitle = "导出配置时隐藏 UA 中的敏感值",
+            checked = state.appSettings.uaExportRedacted,
+            onCheckedChange = { actions.updateAppSettings { s -> s.copy(uaExportRedacted = it) } },
+        )
     }
     TvSettingsGroupGap()
     TvASection("网络诊断") {
@@ -1244,6 +1353,9 @@ private fun TvSourcesDetail(
 @Composable
 private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHistory: () -> Unit, onClearPlaybackStats: () -> Unit) {
     var showStorageCleanup by remember { mutableStateOf(false) }
+    var showResetAll by remember { mutableStateOf(false) }
+    val resetScope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = LocalContext.current
     TvASection("数据管理") {
         TvAButtonRow(
             title = "观看历史",
@@ -1280,11 +1392,30 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
             onCheckedChange = actions::updateHistoryPrivacyMode,
         )
         SettingsGroupDivider()
-        // 低频数量项合并为双值 display-only 行（方案 A：TV 上少 2 次焦点移动；手机端可调）。
-        TvAValueRow(
-            title = "历史保留条数 · 继续观看条数",
-            subtitle = "超出后按最旧优先清理",
-            value = "${state.appSettings.historyMaxItems} 条 · ${state.appSettings.continueWatchingMaxItems} 条",
+        TvAQuantityChipsRow(
+            title = "继续观看条数",
+            subtitle = quantitySummary(
+                state.appSettings.continueWatchingMaxItems,
+                QuantitySettings.ContinueWatchingCount,
+                unit = " 条",
+            ),
+            value = "${state.appSettings.continueWatchingMaxItems} 条",
+            setting = QuantitySettings.ContinueWatchingCount,
+            selected = state.appSettings.continueWatchingMaxItems,
+            onSelect = actions::updateContinueWatchingMaxItems,
+        )
+        SettingsGroupDivider()
+        TvAQuantityChipsRow(
+            title = "历史保留条数",
+            subtitle = quantitySummary(
+                state.appSettings.historyMaxItems,
+                QuantitySettings.HistoryMaxItems,
+                unit = " 条",
+            ),
+            value = "${state.appSettings.historyMaxItems} 条",
+            setting = QuantitySettings.HistoryMaxItems,
+            selected = state.appSettings.historyMaxItems,
+            onSelect = actions::updateHistoryMaxItems,
         )
         SettingsGroupDivider()
         TvASwitchRow(
@@ -1322,6 +1453,31 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
         )
     }
     TvSettingsGroupGap()
+    TvASection("更新策略") {
+        TvASwitchRow(
+            title = "更新前自动导出设置",
+            subtitle = "保留最近 2 份",
+            checked = state.appSettings.updateExportBeforeInstall,
+            onCheckedChange = { actions.updateAppSettings { s -> s.copy(updateExportBeforeInstall = it) } },
+        )
+        SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "回滚包保留",
+            subtitle = "过期后自动清理上一版 APK",
+            options = listOf(0, 12, 24, 72),
+            selected = state.appSettings.updateRollbackHours,
+            label = { if (it == 0) "不保留" else "${it}h" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(updateRollbackHours = v) } },
+        )
+        SettingsGroupDivider()
+        TvASwitchRow(
+            title = "强提醒仅安全/播放阻断级",
+            subtitle = "减少非必要更新打扰",
+            checked = state.appSettings.updateStrongReminderOnly,
+            onCheckedChange = { actions.updateAppSettings { s -> s.copy(updateStrongReminderOnly = it) } },
+        )
+    }
+    TvSettingsGroupGap()
     TvASection("备份与清理") {
         TvAButtonRow(
             title = "存储清理",
@@ -1343,9 +1499,38 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
             text = "清空",
             onClick = onClearPlaybackStats,
         )
+        SettingsGroupDivider()
+        TvAButtonRow(
+            title = "重置全部偏好",
+            subtitle = "清除偏好设置并恢复默认值；视频源、网络缓存与观看历史保留",
+            text = "重置",
+            onClick = { showResetAll = true },
+        )
     }
     if (showStorageCleanup) {
         StorageCleanupDialog(onDismiss = { showStorageCleanup = false })
+    }
+    if (showResetAll) {
+        DangerConfirmDialog(
+            title = "重置全部偏好",
+            text = "将清除偏好设置并恢复默认值；视频源、网络缓存与观看历史保留。此操作不可撤销。",
+            confirmLabel = "确认重置",
+            onConfirm = {
+                showResetAll = false
+                resetScope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            FactoryReset.reset(
+                                tier = ResetTier.PreferencesOnly,
+                                deps = AndroidFactoryResetDeps(context),
+                            )
+                        }
+                    }
+                    actions.reloadSettingsAfterFactoryReset()
+                }
+            },
+            onDismiss = { showResetAll = false },
+        )
     }
 }
 

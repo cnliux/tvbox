@@ -36,7 +36,7 @@ class HumanFactorsSettingsPersistenceTest {
 
     @Test
     fun `read clamps minutes and preserves stored pin hash`() {
-        val hash = KidsLockPolicy.hashPin("135790")
+        val hash = KidsLockPolicy.hashPin("1357")
         val values = mapOf<String, Any?>(
             HumanFactorsPrefsKeys.KIDS_LOCK_PIN_HASH to "  $hash  ",
             HumanFactorsPrefsKeys.SCREEN_TIME_LIMIT_MINUTES to -7,
@@ -46,13 +46,13 @@ class HumanFactorsSettingsPersistenceTest {
         assertEquals(hash, loaded.kidsLockPinHash)
         assertEquals(0, loaded.screenTimeLimitMinutes)
         assertTrue(loaded.drivingMode)
-        assertTrue(KidsLockPolicy.matches("135790", loaded.kidsLockPinHash))
+        assertTrue(KidsLockPolicy.matches("1357", loaded.kidsLockPinHash))
     }
 
     @Test
     fun `write to preferences then read back through codec primitives`() {
         val original = AppSettings(
-            kidsLockPinHash = KidsLockPolicy.hashPin("123456"),
+            kidsLockPinHash = KidsLockPolicy.hashPin("1234"),
             screenTimeLimitMinutes = 60,
             drivingMode = true,
         )
@@ -68,7 +68,7 @@ class HumanFactorsSettingsPersistenceTest {
         assertEquals(original.kidsLockPinHash, restored.kidsLockPinHash)
         assertEquals(60, restored.screenTimeLimitMinutes)
         assertTrue(restored.drivingMode)
-        assertTrue(KidsLockPolicy.matches("123456", restored.kidsLockPinHash))
+        assertTrue(KidsLockPolicy.matches("1234", restored.kidsLockPinHash))
     }
 
     @Test
@@ -83,7 +83,7 @@ class HumanFactorsSettingsPersistenceTest {
         val store = InMemoryPreferencesDataStore()
         val repository = DataStoreAppSettingsRepository(store, EmptyLegacySource())
         val settings = AppSettings(
-            kidsLockPinHash = KidsLockPolicy.hashPin("246810"),
+            kidsLockPinHash = KidsLockPolicy.hashPin("2468"),
             screenTimeLimitMinutes = 90,
             drivingMode = true,
         )
@@ -94,8 +94,8 @@ class HumanFactorsSettingsPersistenceTest {
         assertEquals(settings.kidsLockPinHash, loaded.kidsLockPinHash)
         assertEquals(90, loaded.screenTimeLimitMinutes)
         assertTrue(loaded.drivingMode)
-        assertTrue(KidsLockPolicy.matches("246810", loaded.kidsLockPinHash))
-        assertFalse(KidsLockPolicy.matches("246811", loaded.kidsLockPinHash))
+        assertTrue(KidsLockPolicy.matches("2468", loaded.kidsLockPinHash))
+        assertFalse(KidsLockPolicy.matches("2469", loaded.kidsLockPinHash))
     }
 
     @Test

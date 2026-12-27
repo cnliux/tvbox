@@ -20,11 +20,11 @@ class KidsLockPolicyTest {
     }
 
     @Test
-    fun `pin format accepts only four to six digits`() {
+    fun `pin format accepts only four digits`() {
         assertTrue(KidsLockPolicy.isValidPin("1234"))
-        assertTrue(KidsLockPolicy.isValidPin("123456"))
+        assertFalse(KidsLockPolicy.isValidPin("12345"))
+        assertFalse(KidsLockPolicy.isValidPin("123456"))
         assertFalse(KidsLockPolicy.isValidPin("123"))
-        assertFalse(KidsLockPolicy.isValidPin("1234567"))
         assertFalse(KidsLockPolicy.isValidPin("12ab"))
         assertFalse(KidsLockPolicy.isValidPin("12 4"))
         assertFalse(KidsLockPolicy.isValidPin(""))
@@ -32,10 +32,10 @@ class KidsLockPolicyTest {
 
     @Test
     fun `matches accepts case insensitive correct hash only`() {
-        val hash = KidsLockPolicy.hashPin("246810")
-        assertTrue(KidsLockPolicy.matches("246810", hash))
-        assertTrue(KidsLockPolicy.matches("246810", hash.uppercase()))
-        assertFalse(KidsLockPolicy.matches("246811", hash))
+        val hash = KidsLockPolicy.hashPin("2468")
+        assertTrue(KidsLockPolicy.matches("2468", hash))
+        assertTrue(KidsLockPolicy.matches("2468", hash.uppercase()))
+        assertFalse(KidsLockPolicy.matches("2469", hash))
         assertFalse(KidsLockPolicy.matches("123", hash))
         assertFalse(KidsLockPolicy.isValidStoredHash("oops"))
         assertFalse(KidsLockPolicy.isValidStoredHash(hash.dropLast(1)))
@@ -43,10 +43,10 @@ class KidsLockPolicyTest {
 
     @Test
     fun `blank or malformed stored hash never unlocks`() {
-        assertFalse(KidsLockPolicy.matches("123456", ""))
+        assertFalse(KidsLockPolicy.matches("1234", ""))
         // 合法格式但不是该 PIN 的摘要，同样不能解锁。
-        assertFalse(KidsLockPolicy.matches("123456", "0000000000000000"))
-        assertFalse(KidsLockPolicy.matches("123456", "not-a-hash"))
+        assertFalse(KidsLockPolicy.matches("1234", "0000000000000000"))
+        assertFalse(KidsLockPolicy.matches("1234", "not-a-hash"))
         // 摘要损坏时锁仍视为开启，避免改坏偏好即可绕过。
         assertTrue(KidsLockPolicy.isEnabled("not-a-hash"))
     }
@@ -87,7 +87,7 @@ class KidsLockPolicyTest {
 
     @Test
     fun `migration keeps existing kids hash and is idempotent`() {
-        val kidsHash = KidsLockPolicy.hashPin("246810")
+        val kidsHash = KidsLockPolicy.hashPin("2468")
         val both = AppSettings(kidsLockPinHash = kidsHash, parentalLockPin = ParentalLock.hashPin("1234"))
         val migrated = migrateLegacyParentalLockPin(both)
         // 新字段已有值时以新字段为准，旧摘要不覆盖、也不被误清。
@@ -101,7 +101,7 @@ class KidsLockPolicyTest {
     @Test
     fun `effective hash prefers kids field and falls back to legacy`() {
         assertEquals("", AppSettings().effectiveKidsLockPinHash())
-        val kidsHash = KidsLockPolicy.hashPin("123456")
+        val kidsHash = KidsLockPolicy.hashPin("1234")
         assertEquals(
             kidsHash,
             AppSettings(kidsLockPinHash = kidsHash, parentalLockPin = ParentalLock.hashPin("1234"))

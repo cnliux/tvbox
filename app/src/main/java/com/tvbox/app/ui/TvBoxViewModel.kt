@@ -2590,6 +2590,7 @@ class TvBoxViewModel(
                 searchResultsBySource = emptyMap(),
                 searchCompletedSources = 0,
                 searchTotalSources = 0,
+                searchSourceFilter = "",
             )
         }
         searchRequests.tryEmit(SearchRequest(query = query, immediate = true))
@@ -4063,7 +4064,6 @@ class TvBoxViewModel(
                 playerSpeed = d.playerSpeed,
                 playerBrightness = d.playerBrightness,
                 autoNextEpisodeEnabled = d.autoNextEpisodeEnabled,
-                playerGesturesEnabled = d.playerGesturesEnabled,
                 decoderStrategy = d.decoderStrategy,
                 fastSeekStepSeconds = d.fastSeekStepSeconds,
                 playbackAgentAutoSwitchEnabled = d.playbackAgentAutoSwitchEnabled,
@@ -4130,26 +4130,23 @@ class TvBoxViewModel(
                 uaForPlayback = d.uaForPlayback,
                 uaForWebView = d.uaForWebView,
                 uaExportRedacted = d.uaExportRedacted,
-                dohMode = d.dohMode,
             )
-            // 直播：EPG / 平台直播清晰度 / 局域网解析。
+            // 直播：EPG / DoH / 选台 / 少儿锁。
             "Live" -> current.copy(
                 epgCardRows = d.epgCardRows,
-                lanResolverEnabled = d.lanResolverEnabled,
-                lanResolverConfirmed = d.lanResolverConfirmed,
                 epgCacheHours = d.epgCacheHours,
                 epgTimezone = d.epgTimezone,
                 epgUrl = d.epgUrl,
                 epgOutOfRangePolicy = d.epgOutOfRangePolicy,
-                platformDefaultQuality = d.platformDefaultQuality,
-                flvProxyMode = d.flvProxyMode,
+                dohMode = d.dohMode,
                 liveInfoBannerDurationMs = d.liveInfoBannerDurationMs,
                 liveNumberMatchRows = d.liveNumberMatchRows,
                 liveNumberSearchLimit = d.liveNumberSearchLimit,
                 liveNumberAutoCommitMs = d.liveNumberAutoCommitMs,
-                relatedChannelCount = d.relatedChannelCount,
+                kidsLockPinHash = d.kidsLockPinHash,
+                parentalLockEnabled = d.parentalLockEnabled,
             )
-            // 历史与数据：更新策略 / 历史 / 少儿锁 / 就寝锁 / 车载（手机端 DataDetail 展示的标量字段）。
+            // 历史与数据：更新策略 / 历史 / 访客。
             "Data" -> current.copy(
                 updateExportBeforeInstall = d.updateExportBeforeInstall,
                 updateRollbackHours = d.updateRollbackHours,
@@ -4163,10 +4160,6 @@ class TvBoxViewModel(
                 historyLayout = d.historyLayout,
                 historyCoverBadgeEnabled = d.historyCoverBadgeEnabled,
                 guestModeActive = d.guestModeActive,
-                kidsLockPinHash = d.kidsLockPinHash,
-                parentalLockEnabled = d.parentalLockEnabled,
-                screenTimeLimitMinutes = d.screenTimeLimitMinutes,
-                drivingMode = d.drivingMode,
             )
             else -> return
         }

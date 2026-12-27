@@ -230,15 +230,15 @@ class PlayerChromeStateTest {
         assertTrue(portrait.favorite)
         assertTrue(portrait.lock)
         assertFalse(portrait.seek)
-        assertFalse(portrait.resize)
-        assertFalse(portrait.mute)
-        assertFalse(portrait.settings)
-        assertFalse(portrait.channel)
-        assertFalse(portrait.info)
-        assertFalse(portrait.url)
+        assertTrue(portrait.resize)
+        assertTrue(portrait.mute)
+        assertTrue(portrait.settings)
+        assertTrue(portrait.channel)
+        assertTrue(portrait.info)
+        assertTrue(portrait.url)
     }
 
-    /** 点播竖屏保留基础传输控件：进度/播放/±10s 与投屏入口可用，面板类入口仍精简。 */
+    /** 点播竖屏保留基础传输控件与全部功能入口，底部功能行可横向滚动。 */
     @Test
     fun portraitVodKeepsBasicControls() {
         val vod = PlayerChromeCapabilities(
@@ -253,9 +253,9 @@ class PlayerChromeStateTest {
         assertTrue(portrait.portraitMinimal)
         assertTrue(portrait.seek)
         assertTrue(portrait.cast)
-        assertFalse(portrait.episodes)
-        assertFalse(portrait.sources)
-        assertFalse(portrait.speed)
+        assertTrue(portrait.episodes)
+        assertTrue(portrait.sources)
+        assertTrue(portrait.speed)
     }
 
     @Test
@@ -265,7 +265,7 @@ class PlayerChromeStateTest {
         assertFalse(caps.forHiddenControls(setOf("quality")).qualities)
         assertTrue(caps.forSurface(com.tvbox.app.domain.PlayerSurface.Vod).qualities)
         assertFalse(caps.forSurface(com.tvbox.app.domain.PlayerSurface.LiveTv).qualities)
-        assertFalse(caps.forOrientation(portrait = true, surface = com.tvbox.app.domain.PlayerSurface.Vod).qualities)
+        assertTrue(caps.forOrientation(portrait = true, surface = com.tvbox.app.domain.PlayerSurface.Vod).qualities)
         assertTrue(caps.forOrientation(portrait = false).qualities)
     }
 
@@ -276,7 +276,11 @@ class PlayerChromeStateTest {
 
         // 竖版但本页没有全屏入口（如手机点播）不裁剪，避免只剩返回按钮。
         val vod = PlayerChromeCapabilities(seek = true, episodes = true, speed = true)
-        assertEquals(vod, vod.forOrientation(portrait = true))
+        val portrait = vod.forOrientation(portrait = true)
+        assertFalse(portrait.portraitMinimal)
+        assertTrue(portrait.seek)
+        assertTrue(portrait.episodes)
+        assertTrue(portrait.speed)
     }
 
     // ── 触摸端功能行：字幕 / 跳过改为点击循环 ──

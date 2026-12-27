@@ -142,7 +142,6 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.uaForPlayback != d.uaForPlayback,
             settings.uaForWebView != d.uaForWebView,
             settings.uaExportRedacted != d.uaExportRedacted,
-            settings.dohMode != d.dohMode,
         ).count { it }
 
         SettingsCategory.Live -> listOf(
@@ -151,15 +150,13 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.epgTimezone != d.epgTimezone,
             settings.epgUrl != d.epgUrl,
             settings.epgOutOfRangePolicy != d.epgOutOfRangePolicy,
-            settings.platformDefaultQuality != d.platformDefaultQuality,
-            settings.flvProxyMode != d.flvProxyMode,
+            settings.dohMode != d.dohMode,
             settings.liveInfoBannerDurationMs != d.liveInfoBannerDurationMs,
             settings.liveNumberMatchRows != d.liveNumberMatchRows,
             settings.liveNumberSearchLimit != d.liveNumberSearchLimit,
             settings.liveNumberAutoCommitMs != d.liveNumberAutoCommitMs,
-            settings.relatedChannelCount != d.relatedChannelCount,
-            settings.lanResolverEnabled != d.lanResolverEnabled,
-            settings.lanResolverConfirmed != d.lanResolverConfirmed,
+            settings.kidsLockPinHash != d.kidsLockPinHash,
+            settings.parentalLockEnabled != d.parentalLockEnabled,
         ).count { it }
 
         SettingsCategory.Data -> listOf(
@@ -175,10 +172,6 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.historyLayout != d.historyLayout,
             settings.historyCoverBadgeEnabled != d.historyCoverBadgeEnabled,
             settings.guestModeActive != d.guestModeActive,
-            settings.kidsLockPinHash != d.kidsLockPinHash,
-            settings.parentalLockEnabled != d.parentalLockEnabled,
-            settings.screenTimeLimitMinutes != d.screenTimeLimitMinutes,
-            settings.drivingMode != d.drivingMode,
         ).count { it }
 
         SettingsCategory.About -> 0
@@ -200,7 +193,6 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     // 快捷入口：映射到实际承载这些操作的分类，避免手机端打开「概览」空白页。
     add(SettingsCategory.Sources, "哔哩哔哩登录", "bilibili 扫码 cookie 账号 会员")
     add(SettingsCategory.Sources, "网盘登录", "阿里云盘 夸克 aliyun quark 扫码")
-    add(SettingsCategory.Data, "清理存储", "缓存 临时文件 旧版 jar 日志")
     add(SettingsCategory.About, "检查更新", "升级 版本 更新 ota")
     add(SettingsCategory.About, "导出崩溃日志", "诊断 日志 crash log")
 
@@ -236,7 +228,7 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Playback, "定时熄屏授权", "熄屏 设备管理员 sleep")
 
     // 手势与控制
-    add(SettingsCategory.Controls, "播放手势", "手势 滑动 亮度 音量 进度")
+    add(SettingsCategory.Controls, "手机播放手势", "手势 滑动 亮度 音量 进度")
     add(SettingsCategory.Controls, "手势灵敏度", "灵敏度 手势")
     add(SettingsCategory.Controls, "误触保护", "误触 边缘 手势")
     add(SettingsCategory.Controls, "手势锁", "锁定 手势")
@@ -275,7 +267,6 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Sources, "自动刷新订阅源", "启动 刷新 订阅 auto refresh")
     add(SettingsCategory.Sources, "UA 作用域", "ua 统一 分工 scope")
     add(SettingsCategory.Sources, "导出 UA 脱敏", "ua 脱敏 导出")
-    add(SettingsCategory.Live, "局域网解析服务", "局域网 解析 服务 lan 代理")
     add(SettingsCategory.Sources, "网络诊断", "诊断 doh hosts proxy 代理 网络 生效")
 
     // 直播
@@ -285,19 +276,15 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Live, "EPG 地址", "节目单 地址 url epg")
     add(SettingsCategory.Live, "节目单越界处理", "节目单 越界 epg")
     add(SettingsCategory.Live, "EPG 节目条数", "节目单 行数 epg")
-    add(SettingsCategory.Live, "平台直播默认清晰度", "清晰度 画质 原画 直播 quality")
-    add(SettingsCategory.Live, "FLV 连续播放代理", "代理 flv 直播 proxy")
+    add(SettingsCategory.Live, "DNS over HTTPS", "doh dns 解析 网络")
     add(SettingsCategory.Live, "直播切台横幅时长", "横幅 切台 频道名 banner")
-    add(SettingsCategory.Live, "数字选台候选行数", "数字选台 频道 行数")
-    add(SettingsCategory.Live, "数字选台匹配上限", "数字选台 频道 上限")
-    add(SettingsCategory.Live, "数字选台超时", "数字选台 自动提交 超时")
-    add(SettingsCategory.Live, "相关频道数量", "相关频道 数量")
     add(SettingsCategory.Live, "少儿锁", "家长锁 儿童锁 pin")
 
     // 历史与数据
     add(SettingsCategory.Data, "观看历史", "清空 历史记录 history")
-    add(SettingsCategory.Data, "存储清理", "缓存 临时文件 清理 storage")
+    add(SettingsCategory.Data, "存储清理", "缓存 临时文件 清理 storage 清理存储")
     add(SettingsCategory.Data, "历史记录策略", "历史 完整 仅片名 关闭")
+    add(SettingsCategory.Data, "观看历史保留", "观看记录 保留 天数 清理")
     add(SettingsCategory.Data, "历史隐私模式", "隐私 历史 不记录")
     add(SettingsCategory.Data, "历史保留条数", "历史 数量 上限")
     add(SettingsCategory.Data, "继续观看条数", "继续观看 首页 数量")
@@ -305,8 +292,6 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Data, "历史布局", "历史 卡片 紧凑 网格 布局")
     add(SettingsCategory.Data, "封面更新角标", "历史 更新 角标 封面")
     add(SettingsCategory.Data, "访客模式", "游客模式 隐身 不记录 重启失效")
-    add(SettingsCategory.Data, "使用时长就寝锁", "就寝 使用时长 限制 家庭")
-    add(SettingsCategory.Data, "车载模式", "车载 驾驶 简化 家庭")
     add(SettingsCategory.Data, "节目提醒", "预约 提醒 开播 epg")
     add(SettingsCategory.Data, "更新前自动导出设置", "备份 设置 导出 更新")
     add(SettingsCategory.Data, "回滚包保留", "回滚 旧版本 保留")

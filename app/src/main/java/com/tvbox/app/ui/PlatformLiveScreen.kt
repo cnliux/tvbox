@@ -922,6 +922,9 @@ private fun PlatformLivePlayerScreen(
     val stream = state.platformLiveStream?.takeIf {
         it.channelId == room.id && it.activeCandidateOrNull?.url?.isNotBlank() == true
     }
+    val isFavorite = remember(state.platformLiveFavorites, room.id) {
+        state.platformLiveFavorites.any { it.id == room.id }
+    }
     val proxyStarting = false
     val lifecycleOwner = LocalLifecycleOwner.current
     val playbackUrl = stream?.activeCandidateOrNull?.url
@@ -1661,7 +1664,7 @@ private fun PlatformLivePlayerScreen(
                 actions.reconnectPlatformLiveChannel()
             }, Modifier.align(Alignment.Center))
         }
-        if ((chrome.visible || state.platformLiveResolving || state.platformLiveError != null) && !isMobile) {
+        if ((chrome.visible || state.platformLiveResolving || state.platformLiveError != null || playbackError != null) && !isMobile) {
             PlatformLivePlayerBadge(
                 room = room,
                 stream = stream,
@@ -1672,7 +1675,7 @@ private fun PlatformLivePlayerScreen(
                     .padding(28.dp),
             )
         }
-        if (isMobile) {
+        run {
             PlayerChrome(
                 state = chrome,
                 data = PlayerChromeData(
@@ -1713,13 +1716,16 @@ private fun PlatformLivePlayerScreen(
                 capabilities = PlayerChromeCapabilities(
                     seek = false,
                     resize = true,
+                    favorite = true,
+                    favoriteLabel = "★",
+                    favoriteSelected = isFavorite,
                     orientation = true,
                     room = true,
                     // 线路不再用内置按钮，与弹幕/监控一起由 actions 统一注入，保证同排同样式。
                     lines = false,
                     // 设置键 / 设置按钮 → 功能面板；面板内的「线路」项打开页面自己的线路浮层。
                     settings = true,
-                    settingsLine = true,
+                    settingsLine = stream?.hasCandidates == true,
                     info = true,
                     url = true,
                     cast = true,
@@ -1755,6 +1761,10 @@ private fun PlatformLivePlayerScreen(
                             chrome.bump()
                         }
                     },
+                    onFavorite = {
+                        actions.togglePlatformLiveFavorite(room)
+                        chrome.bump()
+                    },
                     onSettings = { chrome.openPanel(PlayerPanel.Settings) },
                     onOrientation = {
                         activity?.requestedOrientation = if (isPortraitNow) {
@@ -1768,7 +1778,7 @@ private fun PlatformLivePlayerScreen(
                     onCast = castController::onCastClick,
                     onInteraction = { chrome.bump() },
                 ),
-                touch = true,
+                touch = isMobile,
                 fade = true,
             )
             // 平台直播投屏必须用原始源地址，不能用本机续流代理地址。
@@ -1967,29 +1977,6 @@ private fun PlatformLivePlayerScreen(
                             TextButton(onClick = { showLineControl = false; showUrlInPanel = false }) { Text("关闭") }
                         }
                     }
-                }
-            }
-        }
-
-        // 电视端没有 PlayerChrome 的按钮行，这里补一条与共享层完全相同的 ControlButton 排，
-        // 让弹幕/监控和播放器其它控制按钮同处底部、同样式、同样可被遥控器聚焦。
-        // 手机端已由 PlayerChrome 统一渲染，避免重复出现两组按钮。
-        // 只在控制条可见时出现：横屏全屏看直播时顶栏已收起，常驻会一直压在画面上。
-        if (!isMobile && chrome.visible) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(end = 28.dp, bottom = 28.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                liveActions.forEach { action ->
-                    ControlButton(
-                        text = action.label,
-                        onClick = action.onClick,
-                        primary = action.primary,
-                    )
                 }
             }
         }

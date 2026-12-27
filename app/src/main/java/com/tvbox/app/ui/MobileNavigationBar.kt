@@ -55,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import com.tvbox.app.domain.DeviceMode
+import com.tvbox.app.domain.ParentalLock
+import com.tvbox.app.domain.effectiveKidsLockPinHash
 import com.tvbox.app.ui.components.TvA11y
 import com.tvbox.app.ui.theme.TvColors
 
@@ -87,6 +89,7 @@ fun MobileNavWrapper(
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager,
         -> MobileNavScreen.Home
     }
+    var pinGate by remember { mutableStateOf<MobilePinGate?>(null) }
     // 直播沉浸：仅播放页全屏（隐藏顶部栏与底部导航）；手机模式电视直播列表页保持
     // 状态栏 + Tab 导航可见（播放层状态由 MobileLiveScreen 写入 mobileLivePlayerImmersed，
     // 其播放层内部再调 FullscreenWhilePlayingPageVisible 隐藏系统栏）。
@@ -159,7 +162,18 @@ fun MobileNavWrapper(
                             },
                             selected = isSelected,
                             onClick = {
-                                if (!isSelected) actions.navigateToMobileScreen(screen)
+                                if (!isSelected) {
+                                    val gate = when (screen) {
+                                        MobileNavScreen.Live -> MobilePinGate.Live
+                                        MobileNavScreen.PlatformLive -> MobilePinGate.PlatformLive
+                                        else -> null
+                                    }
+                                    if (gate != null && state.appSettings.parentalLockEnabled) {
+                                        pinGate = gate
+                                    } else {
+                                        actions.navigateToMobileScreen(screen)
+                                    }
+                                }
                             },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = selectedColor,
@@ -176,7 +190,33 @@ fun MobileNavWrapper(
                 }
             }
     }
+    pinGate?.let { gate ->
+        PinPadDialog(
+            mode = if (ParentalLock.isConfigured(state.appSettings.effectiveKidsLockPinHash())) {
+                PinPadMode.Verify
+            } else {
+                PinPadMode.Setup
+            },
+            storedHash = state.appSettings.effectiveKidsLockPinHash(),
+            onVerified = {
+                pinGate = null
+                when (gate) {
+                    MobilePinGate.Live -> actions.openLive()
+                    MobilePinGate.PlatformLive -> actions.openPlatformLive()
+                }
+            },
+            onPinHashSaved = { hash ->
+                actions.updateAppSettings { s ->
+                    s.copy(kidsLockPinHash = hash, parentalLockPin = "", parentalLockEnabled = true)
+                }
+                pinGate = null
+            },
+            onDismiss = { pinGate = null },
+        )
+    }
 }
+
+private enum class MobilePinGate { Live, PlatformLive }
 
 @Composable
 private fun NavIcon(screen: MobileNavScreen, selected: Boolean) {
@@ -230,10 +270,14 @@ private fun TvBoxViewModel.navigateToMobileScreen(screen: MobileNavScreen) {
 internal fun MobileTopBar(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
+    includeStatusBarInset: Boolean = true,
 ) {
     Surface(
-        // 手机模式为 edge-to-edge 布局，顶部栏自己吸收状态栏高度，避免被状态栏遮挡。
-        modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars),
+        // 手机模式为 edge-to-edge 布局，顶部栏自己吸收状态栏高度，避免被状态栏遮挡；
+        // 首页把顶栏作为滚动 header 时由网格统一避让状态栏，避免滚动后内容穿透。
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (includeStatusBarInset) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier),
         color = TvColors.Surface,
         shadowElevation = 2.dp,
     ) {

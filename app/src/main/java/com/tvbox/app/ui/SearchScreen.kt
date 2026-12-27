@@ -100,6 +100,7 @@ import com.tvbox.app.domain.SearchSourceGroup
 import com.tvbox.app.domain.activeSearchProgressText
 import com.tvbox.app.domain.buildSearchSourceGroups
 import com.tvbox.app.domain.completedSearchProgressText
+import com.tvbox.app.ui.components.EmptyState
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.MoviePosterCard
@@ -190,6 +191,7 @@ fun SearchScreen(
         }
     }
     var savedQuery by rememberSaveable { mutableStateOf(state.searchQuery) }
+    var keyboardFocused by remember { mutableStateOf(false) }
     var fieldValue by remember { mutableStateOf(queryFieldValue(state.searchQuery)) }
     val hotWords = state.searchHotWords.ifEmpty { FallbackSearchHotWords }
     // 
@@ -212,11 +214,12 @@ fun SearchScreen(
     }
     // #8 空列表焦点兜底：搜索无结果（非错误/加载中）时把焦点拉回搜索框，避免焦点悬空
     // 无法用方向键继续操作；错误态由 ErrorState 的重试按钮承接焦点，不抢焦点。
-    LaunchedEffect(state.searchQuery, state.searchResults.isEmpty(), state.searchError, state.searchLoading) {
+    LaunchedEffect(state.searchQuery, state.searchResults.isEmpty(), state.searchError, state.searchLoading, keyboardFocused) {
         if (state.searchQuery.isNotBlank() &&
             state.searchResults.isEmpty() &&
             state.searchError == null &&
-            !state.searchLoading
+            !state.searchLoading &&
+            !keyboardFocused
         ) {
             searchFieldFocus.request()
         }
@@ -272,14 +275,19 @@ fun SearchScreen(
             val wideLayout = maxWidth >= 860.dp
             // 窄屏一体化网格的焦点索引表；宽屏分组网格的索引在 SearchResultsPanel 内按
             // 「分组头 + 卡片」的真实网格下标计算，避免返回详情后滚到错误位置。
-            val focusItems = remember(state.searchResults, state.searchSourceFilter, wideLayout) {
+            val narrowSourceGroups = remember(state.searchResultsBySource, state.apiLines) {
+                buildSearchSourceGroups(state.searchResultsBySource, state.apiLines)
+            }
+            val narrowLeadingItems = SEARCH_RESULT_LEADING_ITEMS +
+                if (state.searchResults.isNotEmpty() && narrowSourceGroups.isNotEmpty()) 1 else 0
+            val focusItems = remember(state.searchResults, state.searchSourceFilter, wideLayout, narrowLeadingItems) {
                 if (wideLayout) {
                     emptyList()
                 } else {
                     state.searchResults
                         .filter { state.searchSourceFilter.isEmpty() || it.apiLineId == state.searchSourceFilter }
                         .mapIndexed { index, item ->
-                            "${item.apiLineId}:${item.id}" to (index + SEARCH_RESULT_LEADING_ITEMS)
+                            "${item.apiLineId}:${item.id}" to (index + narrowLeadingItems)
                         }
                 }
             }
@@ -302,6 +310,7 @@ fun SearchScreen(
                         onMoveToResults = moveToResults,
                         onToggleRemoteSearch = actions::toggleRemoteSearch,
                         tvMode = state.effectiveDeviceMode != com.tvbox.app.domain.DeviceMode.Mobile,
+                        onKeyboardFocusChanged = { keyboardFocused = it },
                         modifier = Modifier
                             .width(356.dp)
                             .fillMaxHeight(),
@@ -399,6 +408,7 @@ fun SearchScreen(
                         returnFocus = returnFocus,
                         resultsFocus = resultsFocus,
                         candidatesFocus = candidatesFocus.requester,
+                        sourceGroups = narrowSourceGroups,
                     )
                 }
             }
@@ -427,6 +437,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
     returnFocus: ReturnFocus,
     resultsFocus: TvFocusRequest,
     candidatesFocus: FocusRequester,
+    sourceGroups: List<SearchSourceGroup> = emptyList(),
 ) {
     item(key = "search-header", span = { GridItemSpan(maxLineSpan) }) {
         SearchCompactBar(
@@ -475,6 +486,21 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
     item(key = "search-status", span = { GridItemSpan(maxLineSpan) }) {
         SearchResultsHeader(state = state)
     }
+    if (state.searchResults.isNotEmpty() && sourceGroups.isNotEmpty()) {
+        item(key = "search-source-filter", span = { GridItemSpan(maxLineSpan) }) {
+            SourceFilterBar(
+                groups = sourceGroups,
+                selectedId = state.searchSourceFilter,
+                totalCount = state.searchResultsBySource.values.sumOf { it.size },
+                onSelect = actions::setSearchSourceFilter,
+            )
+        }
+    }
+    val visibleResults = if (state.searchSourceFilter.isEmpty()) {
+        state.searchResults
+    } else {
+        state.searchResults.filter { it.apiLineId == state.searchSourceFilter }
+    }
     when {
         state.searchLoading && state.searchResults.isEmpty() -> {
             item(key = "search-loading", span = { GridItemSpan(maxLineSpan) }) {
@@ -510,9 +536,20 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.NarrowSearchGrid
             }
         }
 
+        visibleResults.isEmpty() -> {
+            item(key = "search-source-empty", span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState(
+                    title = "该来源没有匹配结果",
+                    subtitle = "可以切换到其他来源或查看全部结果",
+                    actionLabel = "查看全部来源",
+                    onAction = { actions.setSearchSourceFilter("") },
+                )
+            }
+        }
+
         else -> {
             itemsIndexed(
-                items = state.searchResults,
+                items = visibleResults,
                 key = { _, movie -> "result-${movie.apiLineId}-${movie.id}" },
             ) { index, movie ->
                 SearchResultCard(
@@ -550,6 +587,7 @@ private fun SearchControlPanel(
     onMoveToResults: () -> Unit,
     onToggleRemoteSearch: () -> Unit,
     tvMode: Boolean,
+    onKeyboardFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val softwareKeyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -643,6 +681,7 @@ private fun SearchControlPanel(
             onKey = onKey,
             onDelete = onDelete,
             onClear = onClear,
+            onKeyboardFocusChanged = onKeyboardFocusChanged,
         )
         Spacer(modifier = Modifier.weight(1f))
         Text(
@@ -1196,10 +1235,14 @@ fun SearchKeyboard(
     onKey: (String) -> Unit,
     onDelete: () -> Unit,
     onClear: () -> Unit,
+    onKeyboardFocusChanged: (Boolean) -> Unit = {},
 ) {
     val keys = remember { (('A'..'Z') + ('0'..'9')).map { it.toString() } }
     val keyRows = remember(keys) { keys.chunked(6) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        modifier = Modifier.onFocusChanged { onKeyboardFocusChanged(it.hasFocus) },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1641,6 +1684,7 @@ internal fun MobileSearchScreen(
     // onDispose 时清空——电视版 Search 是独立页面，离开即离开，二者语义不同。
     // 需要清空时由搜索框的 ✕ 显式调用 clearSearch()。
     var fieldValue by remember { mutableStateOf(queryFieldValue(state.searchQuery)) }
+    var savedQuery by rememberSaveable { mutableStateOf(state.searchQuery) }
     val hotWords = state.searchHotWords.ifEmpty { FallbackSearchHotWords }
     val gridState = rememberLazyGridState()
     // 分组折叠状态：默认全部展开；用源 id 作 key，搜索结果刷新不影响展开状态。
@@ -1660,8 +1704,11 @@ internal fun MobileSearchScreen(
         if (fieldValue.text != state.searchQuery) {
             fieldValue = queryFieldValue(state.searchQuery)
         }
-        // 换关键词后回到结果顶部，避免沿用上一批结果的滚动位置。
-        gridState.scrollToItem(0)
+        // 仅换关键词时回到结果顶部；从详情返回保留原滚动位置。
+        if (savedQuery != state.searchQuery) {
+            gridState.scrollToItem(0)
+            savedQuery = state.searchQuery
+        }
     }
 
     // 切换源筛选后分组内容变化大，滚回顶部避免停留在旧滚动位置的错位处。
@@ -2385,7 +2432,7 @@ private fun SourceFilterChip(
     ) {
         Row(
             modifier = Modifier
-                .heightIn(min = 40.dp)
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2429,7 +2476,7 @@ private fun SearchGroupHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),

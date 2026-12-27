@@ -13,12 +13,12 @@ import com.tvbox.app.ui.theme.TvColors
  * 所有颜色、尺寸常量集中于此，组件侧不得出现魔法值；更换视觉风格只需改本文件。
  */
 object HistoryTokens {
-    val Canvas      = Color(0xFF121212)
-    val Divider     = Color(0xFF222222)
-    val Title       = Color(0xFFEEEEEE)
-    val Meta        = Color(0xFFB0B0B0)
-    val MetaDim     = Color(0xFF8A8A8A)
-    val IconIdle    = Color(0xFF8A8A8A)
+    val Canvas      @Composable get() = TvColors.Background
+    val Divider     @Composable get() = TvColors.Border
+    val Title       @Composable get() = TvColors.TextPrimary
+    val Meta        @Composable get() = TvColors.TextSecondary
+    val MetaDim     @Composable get() = TvColors.TextTertiary
+    val IconIdle    @Composable get() = TvColors.TextTertiary
 
     /** "有更新"主色：红→橙渐变起点/终点 + 角标点 / 文字区。 */
     val NewFrom     = Color(0xFFD81B3C)
@@ -43,7 +43,7 @@ object HistoryTokens {
     val ScrimTop    = Color(0x73000000)
 
     /** "已修改/有更新"统一琥珀，与设置页同源，用于左竖条和琥珀 Chip。 */
-    val DirtyAmber  = Color(0xFFFFB020)
+    val DirtyAmber  @Composable get() = TvColors.Warning
 
     /** 搜索框 focus 光环 accent（复用主题 accent）。 */
     @Composable
@@ -88,7 +88,5 @@ object HistoryTokens {
         /** 底部通栏标签高度：随海报缩到 22dp，容下"更新至 NN 集"不裁切。 */
         val TagH    = 22.dp
         val PremiereDot = 4.dp
-        /** 琥珀 "有更新" chip 描边 accent 亮度（不随 theme 变）。 */
-        val AmberChipBorder = DirtyAmber.copy(alpha = 0.7f)
     }
 }

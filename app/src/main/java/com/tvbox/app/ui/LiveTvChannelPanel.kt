@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tvbox.app.domain.EpgProgram
 import com.tvbox.app.domain.LiveChannel
+import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.util.formatClock
 import androidx.compose.ui.input.key.Key as ComposeKey
@@ -349,6 +351,7 @@ internal fun LiveChannelOverlayPanel(
                 channel = epgChannel,
                 programs = epgPrograms,
                 nowMs = nowMs,
+                maxRows = state.appSettings.epgCardRows,
                 stale = epgStale,
                 epgLoaded = state.liveEpgLoaded,
                 // 仅当整份节目单为空时才把失败原因带到右栏：节目单成功但该频道没命中仍显示「暂无节目单」。
@@ -423,6 +426,7 @@ private fun LiveEpgSidePanel(
     programs: List<EpgProgram>,
     nowMs: Long,
     stale: Boolean,
+    maxRows: Int = QuantitySettings.EpgCardRows.default,
     /** 节目单是否已完成一次拉取；配合 [epgError] 区分「无节目单」与「加载失败」。 */
     epgLoaded: Boolean = false,
     /** 最近一次拉取失败的原因摘要；非空且无数据时替代「暂无节目单」展示失败原因。 */
@@ -456,7 +460,7 @@ private fun LiveEpgSidePanel(
         Spacer(Modifier.height(8.dp))
 
         val current = programs.firstOrNull { nowMs >= it.startMs && nowMs < it.stopMs }
-        val upcoming = programs.filter { it.startMs > nowMs }.take(8)
+        val upcoming = programs.filter { it.startMs > nowMs }.take(maxRows.coerceAtLeast(1))
         if (channel == null || programs.isEmpty()) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -786,28 +790,7 @@ internal fun LiveLineOverlay(
                         onClose()
                         return@onPreviewKeyEvent true
                     }
-                    // 问题 17：上下方向键 KeyDown/KeyUp 两段都消费——KeyDown 放行会触发 LazyColumn 内
-                    // 默认焦点移动，与 pickedIndex 虚拟高亮脱节；高亮移动仍执行在 KeyUp（与频道列表浮层一致）。
-                    when (event.key) {
-                        ComposeKey.DirectionUp, ComposeKey.DirectionDown -> {
-                            if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent true
-                            if (event.key == ComposeKey.DirectionUp) {
-                                pickedIndex = (pickedIndex - 1).coerceAtLeast(0)
-                            } else {
-                                pickedIndex = (pickedIndex + 1).coerceAtMost(channel.lines.lastIndex)
-                            }
-                            true
-                        }
-                        ComposeKey.DirectionCenter, ComposeKey.Enter ->
-                            if (event.type == KeyEventType.KeyUp) {
-                                actions.selectLiveLine(pickedIndex)
-                                onClose()
-                                true
-                            } else {
-                                false
-                            }
-                        else -> false
-                    }
+                    false
                 }
                 .focusable()
                 .clickable(
@@ -856,6 +839,7 @@ internal fun LiveLineOverlay(
                                 color = if (isPicked) LiveTvAccent else Color.Transparent,
                                 shape = RoundedCornerShape(6.dp),
                             )
+                            .onFocusChanged { if (it.isFocused) pickedIndex = index }
                             .clickable {
                                 actions.selectLiveLine(index)
                                 onClose()

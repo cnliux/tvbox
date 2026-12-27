@@ -511,46 +511,9 @@ internal fun PlayerChromeCapabilities.forOrientation(
     surface: PlayerSurface = PlayerSurface.Vod,
 ): PlayerChromeCapabilities =
     if (portrait && orientation) {
-        // 点播竖屏保留 seek 能力：底部基础栏（播放/快进退/进度）随之渲染；
-        // 其余竖屏场景保持 seek=false，走原有的「只留顶栏」精简路径。
-        val keepBasicControls = surface == PlayerSurface.Vod
-        copy(
-            seek = if (keepBasicControls) this.seek else false,
-            episodes = false,
-            sources = false,
-            speed = false,
-            resize = false,
-            skip = false,
-            // 投屏是手机端核心能力：竖屏同样保留入口（与调试入口一致），
-            // 否则手机竖屏（直播页默认方向）下投屏按钮会被裁剪掉。
-            cast = this.cast,
-            castLabel = this.castLabel,
-            castActive = this.castActive,
-            // 锁定与收藏是触摸端高频入口：竖屏精简时仍保留在顶栏，避免用户无法锁定/收藏。
-            lock = this.lock,
-            favorite = this.favorite,
-            favoriteLabel = this.favoriteLabel,
-            favoriteSelected = this.favoriteSelected,
-            mute = false,
-            settings = false,
-            channel = false,
-            room = false,
-            // 换线路是手机直播的核心高频操作：竖屏同样保留「线路」按钮，
-            // 否则竖屏控制栏没有任何换线路入口（用户必须另找线路胶囊）。
-            lines = this.lines,
-            info = false,
-            url = false,
-            audioTracks = false,
-            subtitleTracks = false,
-            qualities = false,
-            portraitMinimal = true,
-            actions = emptyList(),
-            // 竖屏只保留调试入口与重连档位（斗鱼/虎牙）：手机端靠它们现场调参，缓冲档位按钮不再下发。
-            debugActive = this.debugActive,
-            onToggleDebug = this.onToggleDebug,
-            tuningLabel = this.tuningLabel,
-            onCycleTuning = this.onCycleTuning,
-        )
+        // 竖屏不再裁剪功能入口：底部功能行本身可横向滚动，保留选集/线路/字幕/音轨/
+        // 倍速/画面/跳过/信息/地址/设置等入口，避免用户只能先全屏才能操作。
+        copy(portraitMinimal = true)
     } else {
         this
     }
@@ -660,7 +623,7 @@ internal fun PlayerChrome(
             }
             // 弹出层打开时在画面顶部居中显示当前时间：面板/控制栏展开会遮住播放进度条，
             // 用户失去时间参照，电视端习惯把时钟放在画面上方中央。
-            if (state.panel != PlayerPanel.None) {
+            if (!touch && state.panel != PlayerPanel.None) {
                 PlayerClockOverlay(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -742,7 +705,6 @@ private fun PlayerChromeTv(
     )
     var preview by remember { mutableStateOf<Float?>(null) }
     var lastSeekTime by remember { mutableStateOf(Long.MIN_VALUE) }
-    val compact = LocalConfiguration.current.screenWidthDp < 800
     // 关闭面板后回焦到「触发面板打开的那个按钮」（问题 8）：
     // 只在存在触发控件时接管；带重试——关闭瞬间控制栏刚重新组合，
     // 首帧 requestFocus 可能早于按钮节点挂载而失败。
@@ -786,6 +748,14 @@ private fun PlayerChromeTv(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         content = statusContent,
+                    )
+                }
+                if (data.buffering) {
+                    Text(
+                        text = "缓冲中…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.75f),
+                        modifier = Modifier.padding(vertical = 2.dp),
                     )
                 }
                 if (capabilities.seek) {
@@ -852,7 +822,7 @@ private fun PlayerChromeTv(
                     }
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth().then(if (compact) Modifier.horizontalScroll(buttonScroll) else Modifier),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(buttonScroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ControlButton(if (data.playing) "暂停" else "播放", {
@@ -870,7 +840,6 @@ private fun PlayerChromeTv(
                         ControlButton("上一个", { actions.onPrevious(); state.interaction++ })
                         ControlButton("下一个", { actions.onNext(); state.interaction++ })
                     }
-                    if (!compact) Spacer(Modifier.weight(1f))
                     if (capabilities.cast) ControlButton(capabilities.castLabel ?: "投屏", { actions.onCast(); state.interaction++ },
                         primary = capabilities.castActive)
                     if (capabilities.episodes) ControlButton("选集", { state.openPanel(PlayerPanel.Episodes, episodesBtnFocus) },
@@ -993,12 +962,6 @@ private fun PlayerChromeTouch(
             portrait = portrait,
             modifier = Modifier.align(Alignment.TopCenter),
         )
-        if (capabilities.portraitMinimal && !capabilities.seek) {
-            // 竖版精简且无基础传输能力（直播/平台直播竖屏）：只保留顶部返回/全屏，
-            // 底部进度、播放与面板入口全部隐藏，避免小画面里挤占全屏按钮。
-            // 点播竖屏 seek=true，继续往下渲染基础底栏（播放/±10s/进度/投屏）。
-            return@Box
-        }
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1062,12 +1025,14 @@ private fun PlayerChromeTouch(
                         val transferPadding = 6.dp
                         ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ },
                             primary = true, modifier = Modifier.weight(1.2f), horizontalPadding = transferPadding)
-                        ControlButton("上一集", { actions.onPrevious(); state.interaction++ },
-                            enabled = staticData.episodeIndex > 0, modifier = Modifier.weight(1.15f),
-                            horizontalPadding = transferPadding)
-                        ControlButton("下一集", { actions.onNext(); state.interaction++ },
-                            enabled = staticData.episodeIndex < staticData.episodes.lastIndex, modifier = Modifier.weight(1.15f),
-                            horizontalPadding = transferPadding)
+                        if (capabilities.episodes) {
+                            ControlButton("上一集", { actions.onPrevious(); state.interaction++ },
+                                enabled = staticData.episodeIndex > 0, modifier = Modifier.weight(1.15f),
+                                horizontalPadding = transferPadding)
+                            ControlButton("下一集", { actions.onNext(); state.interaction++ },
+                                enabled = staticData.episodeIndex < staticData.episodes.lastIndex, modifier = Modifier.weight(1.15f),
+                                horizontalPadding = transferPadding)
+                        }
                         // 快进退用固定 10 秒：按钮文案写了秒数，就必须是确定值，
                         // 不能跟随设置里给双击手势用的 fastSeekStepSeconds 漂移。
                         // onSeekBy 内部已做边界钳制、进度保存与「快进 10 秒」提示。
@@ -1269,7 +1234,10 @@ private fun TouchTopBar(
             MobileChip(
                 text = "返回",
                 modifier = Modifier.widthIn(min = 64.dp),
-                onClick = { actions.onBack(); state.interaction++ },
+                onClick = {
+                    if (state.panel != PlayerPanel.None) state.closePanel() else actions.onBack()
+                    state.interaction++
+                },
             )
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1533,6 +1501,7 @@ private fun PlayerChromePanel(
                 )
             } else {
                 LazyVerticalGrid(GridCells.Adaptive(130.dp), state = grid,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(labels, key = { index, label -> "$index-$label" }) { index, label ->
                         // 线路面板已按延迟重排：必须按「原下标」回传，否则会切到另一条线路。
@@ -1869,7 +1838,7 @@ private fun SettingsRowItem(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
+            .clickable(role = Role.Button, onClick = onSelect)
             .border(
                 width = if (focused) focusTokens.ringWidth else 0.dp,
                 color = if (focused) focusTokens.ringColor else Color.Transparent,
@@ -1913,6 +1882,7 @@ private fun PlayerUrlPanel(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val firstFocus = rememberTvFocusRequest(key = Unit)
     var expandedIndex by remember { mutableIntStateOf(-1) }
     var feedback by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(feedback) {
@@ -1930,7 +1900,11 @@ private fun PlayerUrlPanel(
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("播放地址", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                ControlButton("关闭", onClose)
+                ControlButton(
+                    "关闭",
+                    onClose,
+                    Modifier.then(if (urls.isEmpty()) firstFocus.anchor else Modifier),
+                )
             }
             Text(
                 "地址包含请求参数，仅在本机查看；日志仍按既定规则脱敏",
@@ -1983,6 +1957,7 @@ private fun PlayerUrlPanel(
                                         .fillMaxWidth()
                                         // 聚焦即展开完整地址：方向键逐行移动即可查看，不依赖触摸。
                                         .onFocusChanged { if (it.isFocused) expandedIndex = index }
+                                        .then(if (index == 0) firstFocus.anchor else Modifier)
                                         .focusable()
                                         .padding(top = 6.dp),
                                     style = MaterialTheme.typography.bodySmall,
@@ -2026,7 +2001,10 @@ private fun PlayerChromeMobilePanel(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.5f).dp)
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2447,7 +2425,10 @@ private fun SubtitleStyleTvControls(onChanged: () -> Unit) {
         color = Color.White.copy(alpha = 0.7f),
         modifier = Modifier.padding(top = 8.dp),
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         SubtitleViewStyle.FONT_SCALE_STEPS.forEach { step ->
             ControlButton(
                 text = subtitleScaleLabel(step),
@@ -2456,7 +2437,10 @@ private fun SubtitleStyleTvControls(onChanged: () -> Unit) {
             )
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         SubtitleBackground.entries.forEach { background ->
             ControlButton(
                 text = subtitleBackgroundLabel(background),

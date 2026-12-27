@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -645,6 +646,12 @@ private fun HomeScreen(
         // T6-42 少儿锁门禁：parentalLockEnabled 时按遥控 4/5 先过 PIN 校验才放行对应入口。
         // 门禁目标只在本页组合内存活：成功/取消后清空，导航离页后组合销毁，再次按 4/5 需重新校验。
         var pinGate by remember { mutableStateOf<ParentalLockGate?>(null) }
+        val openLiveGuarded: () -> Unit = {
+            if (state.appSettings.parentalLockEnabled) pinGate = ParentalLockGate.Live else actions.openLive()
+        }
+        val openPlatformLiveGuarded: () -> Unit = {
+            if (state.appSettings.parentalLockEnabled) pinGate = ParentalLockGate.PlatformLive else actions.openPlatformLive()
+        }
         val movieGridState = rememberLazyGridState()
         val homeFocus = rememberReturnFocus()
         val homeTopContentVisible by remember {
@@ -699,22 +706,10 @@ private fun HomeScreen(
                         AndroidKeyEvent.KEYCODE_3       to { actions.openHistory() },
                         AndroidKeyEvent.KEYCODE_NUMPAD_3 to { actions.openHistory() },
                         // T6-42：数字 4/5 是少儿锁门禁入口（开关未开时行为与改动前完全一致）。
-                        AndroidKeyEvent.KEYCODE_4       to {
-                            if (state.appSettings.parentalLockEnabled) pinGate = ParentalLockGate.Live
-                            else actions.openLive()
-                        },
-                        AndroidKeyEvent.KEYCODE_NUMPAD_4 to {
-                            if (state.appSettings.parentalLockEnabled) pinGate = ParentalLockGate.Live
-                            else actions.openLive()
-                        },
-                        AndroidKeyEvent.KEYCODE_5       to {
-                            if (state.appSettings.parentalLockEnabled) pinGate = ParentalLockGate.PlatformLive
-                            else actions.openPlatformLive()
-                        },
-                        AndroidKeyEvent.KEYCODE_NUMPAD_5 to {
-                            if (state.appSettings.parentalLockEnabled) pinGate = ParentalLockGate.PlatformLive
-                            else actions.openPlatformLive()
-                        },
+                        AndroidKeyEvent.KEYCODE_4       to openLiveGuarded,
+                        AndroidKeyEvent.KEYCODE_NUMPAD_4 to openLiveGuarded,
+                        AndroidKeyEvent.KEYCODE_5       to openPlatformLiveGuarded,
+                        AndroidKeyEvent.KEYCODE_NUMPAD_5 to openPlatformLiveGuarded,
                         AndroidKeyEvent.KEYCODE_6       to { actions.openSettings() },
                         AndroidKeyEvent.KEYCODE_NUMPAD_6 to { actions.openSettings() },
                         AndroidKeyEvent.KEYCODE_7       to { actions.selectDoubanHot() },
@@ -738,8 +733,8 @@ private fun HomeScreen(
                         onHistory = actions::openHistory,
                         onFavorites = actions::openFavorites,
                         onSearch = actions::openSearch,
-                        onLive = actions::openLive,
-                        onPlatformLive = actions::openPlatformLive,
+                        onLive = openLiveGuarded,
+                        onPlatformLive = openPlatformLiveGuarded,
                         onSettings = actions::openSettings,
                         onScanManage = actions::openRemoteManageDialog,
                         firstActionModifier = Modifier.focusRequester(navigationFocusRequester),
@@ -777,6 +772,7 @@ private fun HomeScreen(
                     onMovieClick = actions::openDetail,
                     onDoubanHotClick = actions::openDoubanHotDetail,
                     onLoadMore = actions::loadNextPage,
+                    onRefresh = { actions.refreshHome(forceRefresh = true) },
                     focus = homeFocus,
                     onContinue = { actions.resumeHistory(it, TvScreen.Home) },
                     onMoveToNavigation = {
@@ -863,6 +859,7 @@ private fun HistoryScreen(
 ) {
     PageSurface { padding ->
         var confirmClearHistory by remember { mutableStateOf(false) }
+        var confirmDeleteSelected by remember { mutableStateOf(false) }
         // TV 端遥控器没有长按手势，用顶部「多选」按钮进入批量删除模式，
         // 每张卡片点击切换选中，确认键复用 onClick 语义即天然支持遥控器。
         var multiSelectMode by remember { mutableStateOf(false) }
@@ -890,6 +887,33 @@ private fun HistoryScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { confirmClearHistory = false }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+        if (confirmDeleteSelected) {
+            AlertDialog(
+                onDismissRequest = { confirmDeleteSelected = false },
+                title = { Text("删除所选历史") },
+                text = { Text("将删除选中的 ${selectedHistoryKeys.size} 条观看记录，删除后无法恢复。确认继续？") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            confirmDeleteSelected = false
+                            val selected = state.historyItems.filter {
+                                "${it.apiLineId}:${it.movieId}" in selectedHistoryKeys
+                            }
+                            actions.removeHistoryItems(selected)
+                            selectedHistoryKeys = emptySet()
+                            multiSelectMode = false
+                        },
+                    ) {
+                        Text("删除")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDeleteSelected = false }) {
                         Text("取消")
                     }
                 },
@@ -934,16 +958,24 @@ private fun HistoryScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (multiSelectMode) {
+                            val allSelected = state.historyItems.isNotEmpty() &&
+                                state.historyItems.all { "${it.apiLineId}:${it.movieId}" in selectedHistoryKeys }
+                            Button(
+                                onClick = {
+                                    selectedHistoryKeys = if (allSelected) {
+                                        emptySet()
+                                    } else {
+                                        state.historyItems.map { "${it.apiLineId}:${it.movieId}" }.toSet()
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier,
+                            ) {
+                                Text(if (allSelected) "取消全选" else "全选")
+                            }
                             Button(
                                 enabled = selectedHistoryKeys.isNotEmpty(),
-                                onClick = {
-                                    val selected = state.historyItems.filter {
-                                        "${it.apiLineId}:${it.movieId}" in selectedHistoryKeys
-                                    }
-                                    actions.removeHistoryItems(selected)
-                                    selectedHistoryKeys = emptySet()
-                                    multiSelectMode = false
-                                },
+                                onClick = { confirmDeleteSelected = true },
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier,
                             ) {
@@ -1518,6 +1550,7 @@ private fun MovieGrid(
     onMovieClick: (Int) -> Unit,
     onDoubanHotClick: (com.tvbox.app.domain.DoubanHotItem) -> Unit,
     onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
     focus: ReturnFocus,
     onContinue: (com.tvbox.app.domain.WatchHistoryItem) -> Unit,
     onMoveToNavigation: () -> Unit,
@@ -1567,6 +1600,17 @@ private fun MovieGrid(
             withFrameNanos { }
             if (focus.request(focusItems.first().first)) pendingFirstFocus = false
         }
+    }
+    val hasContent = if (state.isShowingDoubanHot) hotItems.isNotEmpty() else state.movies.isNotEmpty()
+    if (!hasContent && recent.isEmpty() && state.homeNotice == null) {
+        EmptyState(
+            title = "当前分类没有可显示的内容",
+            subtitle = "换一个分类或刷新试试",
+            actionLabel = "刷新",
+            onAction = onRefresh,
+            modifier = modifier,
+        )
+        return
     }
     Column(modifier = modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -1770,11 +1814,11 @@ private fun MobileHomeFeed(
             contentPadding = PaddingValues(start = gridPadding, top = 0.dp, end = gridPadding, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(gridSpacing),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars),
         ) {
             // 顶栏：视频源切换 / 搜索 / 设置，作为可滚动 header 的第一块，滑下去就滚走。
             item(span = { GridItemSpan(maxLineSpan) }) {
-                MobileTopBar(state = state, actions = actions)
+                MobileTopBar(state = state, actions = actions, includeStatusBarInset = false)
             }
             // 引导横幅（未永久关闭时才显示）
             item(span = { GridItemSpan(maxLineSpan) }) {

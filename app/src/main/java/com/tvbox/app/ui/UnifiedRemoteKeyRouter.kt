@@ -98,13 +98,14 @@ internal class UnifiedRemoteKeyRouter(
 
     override fun handle(event: KeyEvent, chrome: PlayerChromeState): Boolean {
         val native = event.nativeKeyEvent
-        if (chrome.visible) chrome.interaction++
         val isKeyDown = event.type == KeyEventType.KeyDown
         val isKeyUp = event.type == KeyEventType.KeyUp
         val keyCode = native.keyCode
 
         // BACK 不在此消费（统一由 PlayerChromeBackHandler 处理）。
         if (keyCode == AndroidKeyEvent.KEYCODE_BACK) return false
+        // 任意遥控按键都唤回控制条/角标，避免自动隐藏后无法再用遥控恢复。
+        chrome.bump()
 
         // 方向键：点播模式下控制栏可见时交给焦点系统（旧 PlayerSeekKeyMap 行为）。
         if (mode == PlayerMode.Seek && chrome.visible && keyCode in setOf(

@@ -37,11 +37,6 @@ object SpiderRuntime {
     /** 按需加载声明 jar 的最近时间戳：失败后冷却重试，避免每个代理请求反复下载超时。 */
     private val declaredJarsAttemptAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
-    /** jar 异步预热单线程：apiFor 不做网络 I/O，下载/解析在后台串行执行。 */
-    private val jarWarmupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "spider-jar-warmup").apply { isDaemon = true }
-    }
-
     /**
      * 订阅 `flags` 段（vipFlags）：对齐 FongMi `spider.playerContent(flag, id, VodConfig.get().getFlags())`。
      * XC 订阅没有 flags 段，这里是空列表；带 flags 的订阅需要透传，否则依赖它的 jar 解析会失败。
@@ -80,12 +75,11 @@ object SpiderRuntime {
             synchronized(this) {
                 if (loader == null) {
                     loader = JarLoader(app, HttpClients.content, { url, type, hash, file ->
-                        // 1) 配置声明的 url+hash 完全匹配，且实际文件哈希通过校验才信任；
+                        // 1) 配置声明的 url+hash 完全匹配才信任；生态订阅常出现 jar 更新但 hash 未改，
+                        //    因此实际文件哈希只作一致性告警，不作为加载门槛（与 FongMi 行为一致）；
                         // 2) UI 注入的回调可追加信任。
                         val declared = trustedJars[url]
-                        val declaredMatches = declared != null && declared.equals("$type:$hash", ignoreCase = true)
-                        val actualMatches = hash.isBlank() || JarLoader.verifyFile(file, type, hash)
-                        val anchored = declaredMatches && actualMatches
+                        val anchored = declared != null && declared.equals("$type:$hash", ignoreCase = true)
                         anchored || trustDecider?.confirm(url, type, hash, file) == true
                     }, MAX_JAR_BYTES)
                 }
@@ -109,7 +103,8 @@ object SpiderRuntime {
         // spaces 订阅列表里子源声明的 jar。两路都加载，否则 getSpider 找不到聚合类、播放时
         // ExoPlayer 报"容器/编码不支持"。都失败则保持现状降级。
         if (source.type == 3 && source.jar.isBlank() && source.api.startsWith("csp_")) {
-            scheduleJarWarmup(source)
+            ensureDeclaredJarsLoaded()
+            ensureSourceJars(source)
         }
         // spider 可能返回 http://127.0.0.1:<port>/proxy?... 本地代理地址：进入站点前启动服务并注册端口。
         SpiderProxyServer.ensureStarted()
@@ -398,13 +393,6 @@ object SpiderRuntime {
      *
      * 抓取/解析都在 IO 线程；任何失败只记日志、不阻断播放（降级=现状）。
      */
-    private fun scheduleJarWarmup(source: SpiderSource) {
-        jarWarmupExecutor.execute {
-            ensureDeclaredJarsLoaded()
-            ensureSourceJars(source)
-        }
-    }
-
     private fun ensureSourceJars(source: SpiderSource) {
         val current = loader ?: return
         val ext = source.ext.trim()

@@ -128,7 +128,7 @@ fun LiveScreen(
     PageSurface { padding ->
         when {
             // 加载态用红色进度环（与直播页强调色一致），文案按"正在加载 <频道/直播源>"。
-            state.liveLoading -> LiveLoadingState(
+            state.liveLoading && state.liveChannels.isEmpty() -> LiveLoadingState(
                 text = "正在加载直播源...",
                 modifier = Modifier.padding(padding),
             )
@@ -141,8 +141,10 @@ fun LiveScreen(
             state.liveChannels.isEmpty() -> EmptyState(
                 title = "没有可用直播频道",
                 subtitle = "可在设置中添加或恢复直播源，然后刷新频道列表",
-                actionLabel = "刷新频道",
-                onAction = actions::refreshLive,
+                actionLabel = "去设置",
+                onAction = actions::openSettings,
+                secondaryActionLabel = "刷新频道",
+                onSecondaryAction = actions::refreshLive,
                 modifier = Modifier.padding(padding),
             )
             else -> LivePlayerScreen(state = state, actions = actions, session = session)
@@ -217,6 +219,7 @@ private fun LivePlayerScreen(
     )
     val playerFocusRequester = remember { FocusRequester() }
     val blockedRetryFocus = remember { FocusRequester() }
+    val urlCloseFocus = remember { FocusRequester() }
     BindPlaybackSession(session, player)
     HardwareDecoderFallbackToast()
     val bufferMonitor = remember {
@@ -309,7 +312,10 @@ private fun LivePlayerScreen(
     }
     val visibleNumberMatches = numberMatches.take(state.appSettings.liveNumberMatchRows)
     var numberMatchFocus by remember { mutableIntStateOf(0) }
-    LaunchedEffect(channelNumberInput, visibleNumberMatches.size) { numberMatchFocus = 0 }
+    LaunchedEffect(channelNumberInput, visibleNumberMatches.size) {
+        val exact = visibleNumberMatches.indexOfFirst { it.number.toString() == channelNumberInput }
+        numberMatchFocus = exact.coerceAtLeast(0)
+    }
 
     fun commitNumberInput(useFocusedMatch: Boolean) {
         val input = channelNumberInput
@@ -967,6 +973,10 @@ private fun LivePlayerScreen(
         }
 
         if (showUrlOverlay) {
+            BackHandler { showUrlOverlay = false }
+            LaunchedEffect(showUrlOverlay) {
+                if (showUrlOverlay) runCatching { urlCloseFocus.requestFocus() }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -994,7 +1004,12 @@ private fun LivePlayerScreen(
                         color = Color.White.copy(alpha = 0.7f),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("点击屏幕关闭", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall)
+                    Text("点击屏幕或按返回关闭", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall)
+                    ControlButton(
+                        text = "关闭",
+                        onClick = { showUrlOverlay = false },
+                        modifier = Modifier.focusRequester(urlCloseFocus),
+                    )
                 }
             }
         }

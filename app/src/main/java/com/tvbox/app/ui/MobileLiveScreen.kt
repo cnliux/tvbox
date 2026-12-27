@@ -98,8 +98,13 @@ import com.tvbox.app.data.isLiveFavorite as containsLiveFavorite
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.domain.LiveChannelLine
+import com.tvbox.app.domain.resolveEpgSourceLabel
 import com.tvbox.app.domain.PlaybackWatchdog
+import com.tvbox.app.domain.LiveInfoBannerDuration
+import com.tvbox.app.domain.ParentalLock
 import com.tvbox.app.domain.PlaybackFailureKind
+import com.tvbox.app.domain.effectiveKidsLockPinHash
+import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.domain.PlayerSurface
 import com.tvbox.app.domain.LiveLineFallbackReason
 import com.tvbox.app.domain.partitionUserAgent
@@ -138,7 +143,6 @@ private val LiveEpgCurrentBg = Color(0x0AE50914)
 private const val MOBILE_LIVE_LOG_TAG = "TVBoxMobileLive"
 private const val MOBILE_LIVE_CONNECT_TIMEOUT_MS = 8_000
 private const val MOBILE_LIVE_READ_TIMEOUT_MS = 12_000
-private const val MOBILE_LIVE_BADGE_HIDE_MS = 2_000L
 private const val MOBILE_LIVE_CONTROLS_HIDE_MS = 4_000L
 private const val MOBILE_LIVE_EPG_TICK_MS = 30_000L
 
@@ -313,6 +317,7 @@ private fun MobileLiveListScreen(
     var selectedGroup by filters.selectedGroup // null = 全部
     var favoritesOnly by filters.favoritesOnly
     var collapsedGroups by filters.collapsedGroups
+    var showPlatformLivePin by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // #280：搜索停顿后记录关键词；再次搜索可直接点选历史词回填。
     LiveChannelSearchHistory.attach(context)
@@ -379,7 +384,7 @@ private fun MobileLiveListScreen(
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "搜索频道/节目",
+                                text = "搜索频道",
                                 color = Color.White.copy(alpha = 0.6f),
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
@@ -491,7 +496,13 @@ private fun MobileLiveListScreen(
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             MobileLiveTabItem(label = "电视直播", selected = true, onClick = {})
-            MobileLiveTabItem(label = "平台直播", selected = false, onClick = onOpenPlatformLive)
+            MobileLiveTabItem(
+                label = "平台直播",
+                selected = false,
+                onClick = {
+                    if (state.appSettings.parentalLockEnabled) showPlatformLivePin = true else onOpenPlatformLive()
+                },
+            )
         }
 
         // 3. 分组横滑（48dp 触摸热区，视觉胶囊仍保持原尺寸）。
@@ -597,13 +608,23 @@ private fun MobileLiveListScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     // #281：折叠态给出明确提示，避免误认为分组没有频道。
                     Text(
-                        if (groupCollapsed) "该分组已折叠" else "该分组暂无频道",
+                        when {
+                            groupCollapsed -> "该分组已折叠"
+                            query.isNotBlank() -> "没有匹配的频道"
+                            favoritesOnly -> "还没有收藏频道"
+                            else -> "该分组暂无频道"
+                        },
                         color = Color.White.copy(alpha = 0.6f),
                         style = MaterialTheme.typography.labelMedium,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        if (groupCollapsed) "再次点击分组可展开" else "切换其他分组看看",
+                        when {
+                            groupCollapsed -> "再次点击分组可展开"
+                            query.isNotBlank() -> "换个关键词试试"
+                            favoritesOnly -> "点击频道星标收藏"
+                            else -> "切换其他分组看看"
+                        },
                         color = Color.White.copy(alpha = 0.6f),
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -641,6 +662,27 @@ private fun MobileLiveListScreen(
                 }
             }
         }
+    }
+    if (showPlatformLivePin) {
+        PinPadDialog(
+            mode = if (ParentalLock.isConfigured(state.appSettings.effectiveKidsLockPinHash())) {
+                PinPadMode.Verify
+            } else {
+                PinPadMode.Setup
+            },
+            storedHash = state.appSettings.effectiveKidsLockPinHash(),
+            onVerified = {
+                showPlatformLivePin = false
+                onOpenPlatformLive()
+            },
+            onPinHashSaved = { hash ->
+                actions.updateAppSettings { s ->
+                    s.copy(kidsLockPinHash = hash, parentalLockPin = "", parentalLockEnabled = true)
+                }
+                showPlatformLivePin = false
+            },
+            onDismiss = { showPlatformLivePin = false },
+        )
     }
 }
 
@@ -888,6 +930,18 @@ private fun MobileLivePlayerScreen(
     // 系统媒体键/耳机线控在应用未获焦时也能控制直播播放。
     rememberPlayerMediaSession(player = player)
     BindPlaybackSession(session, player)
+    rememberRemotePlaybackRegistration(
+        host = playbackHost,
+        control = object : RemotePlaybackRegistry.RemoteControl {
+            override fun seekTo(positionMs: Long) = Unit
+            override fun setSpeed(speed: Float) = actions.updatePlaybackSpeed(PlayerSpeedSetting.clamp(speed))
+            override fun setRepeat(enabled: Boolean) = Unit
+        },
+        title = channel.name,
+        subtitle = "${channel.groupName} · 线路${state.liveLineIndex + 1}/${channel.lines.size}",
+        posterUrl = channel.logo.takeIf { it.isNotBlank() },
+        speed = state.playerSpeed,
+    )
     HardwareDecoderFallbackToast()
     // 解码策略变化会重建播放器：重连当前频道/线路时提示一次。
     var playerBuilt by remember { mutableStateOf(false) }
@@ -933,7 +987,7 @@ private fun MobileLivePlayerScreen(
     // 分层返回：信息/地址面板 → 控件 → 退出播放页。原先只有列表层一个
     // BackHandler(enabled=playerOpen) 直接置 -1，横屏下打开「信息/地址」面板按返回
     // 会整个退出播放层，丢失播放现场；这里与 PlayerScreen / PlatformLive 统一。
-    PlayerChromeBackHandler(state = chrome, onExit = onBack)
+    PlayerChromeBackHandler(state = chrome, onExit = onBack, dismissControls = false)
     // 离开播放页（换台/切 Tab/退出）即停线路测速，避免后台继续占用网络并把旧频道的
     // 测速结果写回当前频道（电视端 LiveTvChannelPanel 已做同样处理）。
     DisposableEffect(Unit) {
@@ -1099,7 +1153,7 @@ private fun MobileLivePlayerScreen(
         player.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem))
         player.prepare()
         session.preparePlayback(player)
-        delay(MOBILE_LIVE_BADGE_HIDE_MS)
+        delay(LiveInfoBannerDuration.resolve(state.appSettings.liveInfoBannerDurationMs, isTelevision = false))
         channelBadgeVisible = false
     }
 
@@ -1134,10 +1188,24 @@ private fun MobileLivePlayerScreen(
     // 横屏时控件 4s 自动隐藏（竖屏常驻）；单击画面唤出。
     PlayerChromeAutoHide(
         chrome,
-        playing = true,
+        playing = playbackHost.wantsToPlay && !session.interrupted,
         autoHideMs = MOBILE_LIVE_CONTROLS_HIDE_MS,
         holdVisible = isPortrait,
     )
+
+    val epgNowProgram = actions.liveEpgNow(channel)
+    val epgNextProgram = actions.liveEpgNext(channel)
+    val epgStale = actions.liveEpgStale()
+    val hasEpg = state.live.epgByChannel.isNotEmpty()
+    val epgUrl = state.live.epgUsedUrl ?: state.appSettings.epgUrl.takeIf { it.isNotBlank() }
+    val epgSourceLabel = epgUrl?.let {
+        resolveEpgSourceLabel(
+            userConfiguredUrl = state.appSettings.epgUrl,
+            bundledUrl = state.live.epgBundledUrl,
+            effectiveUrl = it,
+            usedUrl = state.live.epgUsedUrl.orEmpty(),
+        )
+    }
 
     // 播放器画面 + 遮罩控件：竖屏置于 16:9 区、横屏铺满，两处复用。
     val playerSurface: @Composable () -> Unit = {
@@ -1181,6 +1249,12 @@ private fun MobileLivePlayerScreen(
                         playbackInfo = diagnostics?.info,
                         decoderStrategy = state.appSettings.decoderStrategy,
                         decoderFallbackKinds = HardwareDecoderFallbackNotice.kinds,
+                        epgNow = epgNowProgram?.title,
+                        epgNext = epgNextProgram?.title,
+                        epgStale = epgStale,
+                        hasEpg = hasEpg,
+                        epgUrl = epgUrl,
+                        epgSourceLabel = epgSourceLabel,
                         playbackUrls = listOf(
                             PlayerChromeUrl(
                                 label = "实际播放地址（播放列表线路）",
@@ -1253,7 +1327,7 @@ private fun MobileLivePlayerScreen(
                             }
                             chrome.bump()
                         },
-                        onSettings = actions::openSettings,
+                        onSettings = { chrome.openPanel(PlayerPanel.Settings) },
                         onCast = castController::onCastClick,
                         onBack = onBack,
                         onInteraction = { chrome.bump() },
@@ -1323,7 +1397,7 @@ private fun MobileLivePlayerScreen(
     val epgListState = rememberLazyListState()
     // 当前节目随 30 秒时钟变化：高亮换了，节目单也要跟着滚到新的节目行。
     LaunchedEffect(epgPrograms, currentEpgIndex) {
-        if (epgPrograms.isNotEmpty() && currentEpgIndex > 0) epgListState.scrollToItem(currentEpgIndex)
+        if (epgPrograms.isNotEmpty()) epgListState.scrollToItem(currentEpgIndex.coerceAtLeast(0))
     }
 
     // 相关频道：展示当前频道所属分组的全部频道。
@@ -1825,6 +1899,22 @@ private fun MobileLivePlayerSurface(
                     text = "继续播放",
                     color = Color.White,
                     style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        gesturePrompt?.let { prompt ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xAA000000))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = prompt,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
