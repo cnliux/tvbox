@@ -149,8 +149,8 @@ internal fun MobileSubscriptionHeroCard(
                 ),
             )
             .border(1.dp, TvColors.Accent.copy(alpha = 0.24f), shape)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -179,7 +179,7 @@ internal fun MobileSubscriptionHeroCard(
                 Text(
                     text = active?.name?.takeIf { it.isNotBlank() } ?: "未选择订阅",
                     color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -266,7 +266,7 @@ private fun MobileHeroStat(label: String, value: String, modifier: Modifier = Mo
         Text(
             text = value,
             color = TvColors.TextPrimary,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -295,7 +295,7 @@ private fun MobileHeroButton(
         Text(
             text = text,
             color = if (primary) Color(0xFF101418) else TvColors.TextPrimary,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )

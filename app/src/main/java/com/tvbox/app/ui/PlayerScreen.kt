@@ -208,6 +208,9 @@ fun PlayerScreen(
     // 音轨/字幕随播放器实例读取；重建后由新的 player 重新挂监听。
     val playerTracks = rememberPlayerTracks(player)
     val session = rememberPlaybackSession()
+    // 首次进入播放页强制起播：openPlayer 已把播放意图置为 true，但播放器初始化时的
+    // onPlayWhenReadyChanged(false) 可能先把 state.playerPlayWhenReady 覆盖成 false。
+    var initialPlayHandled by remember(player) { mutableStateOf(false) }
     // 画面比例按"影片 + 集"记忆；未记忆时回退设置里的全局默认值。
     val videoScaleContentKey = vodVideoScaleKey(
         apiLineId = movie.apiLineId,
@@ -1147,7 +1150,9 @@ fun PlayerScreen(
         }
         player.prepare()
         player.setPlaybackSpeed(PlayerSpeedSetting.clamp(state.playerSpeed))
-        if (!state.playerPlayWhenReady) session.pause(player) else session.preparePlayback(player)
+        val forceAutoPlay = !initialPlayHandled
+        initialPlayHandled = true
+        if (!forceAutoPlay && !state.playerPlayWhenReady) session.pause(player) else session.play(player)
         saveCurrentProgress(
             positionMs = startPositionMs,
             durationMs = 0L,

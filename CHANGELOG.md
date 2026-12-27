@@ -1,3 +1,27 @@
+## v1.0.141
+
+**你会感觉到**：
+
+- 进入播放页直接自动播放，不用再点一次播放；退后台再回来会恢复播放，手动暂停或音频焦点被打断后不会自动恢复。
+- 详情页选集标题再长也不会把右侧「正序/倒序」按钮挤出屏幕；手机版「导演」「地区」收进简介折叠区，首屏更清爽。
+- 手机设置页分类详情顶部的分类横幅随页面滚动，主页/详情字号与行高整体收紧，一屏能看到更多设置项。
+- TV 设置概览卡直接显示当前订阅名称与健康状态，新增「管理订阅」直达「数据源与网络」；删除订阅前会先确认，同步/切换订阅有即时状态提示。
+- B 站系列站点分类内容与 JSON 对应，点播在 jar 返回空地址/不可播地址时自动回退兼容解析与官方 durl。
+
+### 修复
+
+- `PlaybackInterruptionPolicy` / `PlaybackSession` / `PlayerScreen`：记录退后台前播放意图，回前台自动恢复；重复退后台保持恢复意图；首次进入播放页强制起播，避免初始化回调覆盖播放意图。
+- `DetailScreen`：选集标题行左侧 `weight(1f)` + 单行省略，右侧排序按钮固定保留；手机版导演/地区并入 `CollapsibleDescription` 折叠区。
+- `SettingsMobileScreen` / `MobileSettingsComponents` / `SettingsComponents`：分类横幅移入 `LazyColumn` 首项并支持紧凑样式；手机设置标题、订阅卡、分类卡、`ARow` 字号/行高/内边距收紧。
+- `SettingsTvSplitScreen` / `SettingsComponents` / `TvBoxViewModel`：概览订阅名称+健康状态与「管理订阅」入口；订阅删除确认；同步/切换即时提示、按钮禁用与行内 `managerMessage`。
+- `SpiderApi`：`rememberTypeIds` 改用 `firstJsonValue` 容错并提取 `parseTypeIdEntries`；`resolvePlayback` 在 `playerContent` 为空、解析失败或 `url` 为空时统一调用 `BilibiliPlayback.resolve`，本地代理不可达回退官方 `playurl` durl。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过。
+- 真机 192.168.1.37：TV 设置概览/管理订阅/删除确认/同步反馈、详情正倒序按钮、播放器自动起播、B 站「哔哩影视」与「相声小品」分类及点播验证通过；logcat 无 `com.tvbox.app` 崩溃。
+- 手机版设置/详情折叠已通过编译与代码检查；TV 盒子强制手机模式存在窗口/触控异常，未完成手机版触控视觉验收。
+
 ## v1.0.140
 
 **你会感觉到**：

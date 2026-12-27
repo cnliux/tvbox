@@ -6693,15 +6693,29 @@ class TvBoxViewModel(
      * 更新该订阅的源清单与计数。粘贴导入的记录没有地址，提示不可同步。
      */
     fun syncSubscriptionSource(id: String) {
+        val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
+        if (entry == null) {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
+            return
+        }
+        if (entry.url.isBlank()) {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "该订阅来自粘贴导入，没有地址可供同步。")) }
+            return
+        }
+        if (_state.value.source.importing) {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "正在同步/导入上一份配置，请稍候再试。")) }
+            return
+        }
+        _state.update { it.copy(source = it.source.copy(managerMessage = "正在同步订阅“${entry.name}”…")) }
         viewModelScope.launch {
-            val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
-            val message = when {
-                entry == null -> "订阅记录不存在，请刷新后重试。"
-                entry.url.isBlank() -> "该订阅来自粘贴导入，没有地址可供同步。"
-                else -> importSourceConfigInternal(entry.url)
+            val current = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
+            val message = if (current == null) {
+                "订阅记录不存在，请刷新后重试。"
+            } else {
+                importSourceConfigInternal(current.url)
             }
             // 写回健康态：导入失败消息以「导入失败：」开头，否则视为同步成功。
-            if (entry != null && entry.url.isNotBlank()) {
+            if (current != null && current.url.isNotBlank()) {
                 val ok = !message.startsWith("导入失败：")
                 val health = if (ok) SubscriptionHealth.Healthy else SubscriptionHealth.Down
                 val updated = SubscriptionSourceStore.markFetched(
@@ -6726,9 +6740,19 @@ class TvBoxViewModel(
      * 切换动作本身先落盘，拉取失败也不会把用户留在旧订阅上。
      */
     fun switchSubscriptionSource(id: String) {
+        val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
+        if (entry == null) {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
+            return
+        }
+        if (_state.value.source.importing) {
+            _state.update { it.copy(source = it.source.copy(managerMessage = "正在同步/导入上一份配置，请稍候再试。")) }
+            return
+        }
+        _state.update { it.copy(source = it.source.copy(managerMessage = "正在切换到订阅“${entry.name}”…")) }
         viewModelScope.launch {
-            val entry = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
-            if (entry == null) {
+            val current = _state.value.appSettings.subscriptionSources.firstOrNull { it.id == id }
+            if (current == null) {
                 _state.update { it.copy(source = it.source.copy(managerMessage = "订阅记录不存在，请刷新后重试。")) }
                 return@launch
             }
@@ -6745,10 +6769,10 @@ class TvBoxViewModel(
                 // 切订阅先恢复该订阅的 webtv 辅助配置（解析组/规则/DoH）；有地址的订阅随后重新拉取时再刷新。
                 runCatching { activateStoredWebTvConfig(id) }
             }
-            val message = if (entry.url.isNotBlank()) {
-                importSourceConfigInternal(entry.url)
+            val message = if (current.url.isNotBlank()) {
+                importSourceConfigInternal(current.url)
             } else {
-                "已切换到订阅“${entry.name}”（粘贴导入，没有可重新拉取的地址）"
+                "已切换到订阅“${current.name}”（粘贴导入，没有可重新拉取的地址）"
             }
             val mergeNote = if (mergeWasOn) "（已关闭多订阅合并，首页/搜索固定只加载该订阅）" else ""
             _state.update {

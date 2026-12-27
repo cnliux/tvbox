@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -135,10 +136,14 @@ fun epgPresenceText(state: com.tvbox.app.ui.TvBoxUiState): String =
  * 只依赖 [state]，不含点击行为，两端调用方无需额外参数。
  */
 @Composable
-fun SettingsHeroCard(state: com.tvbox.app.ui.TvBoxUiState) {
+fun SettingsHeroCard(
+    state: com.tvbox.app.ui.TvBoxUiState,
+    onManageSubscription: (() -> Unit)? = null,
+) {
     val s = state.appSettings
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
     val subs = s.subscriptionSources
+    val activeSub = subs.firstOrNull { it.id == s.activeSubscriptionId } ?: subs.firstOrNull()
     val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
     val netdiskCount = s.netdiskAccounts.values.count { it.isNotBlank() }
     val liveCount = s.liveSourceUrls.count { it.isNotBlank() }
@@ -147,9 +152,13 @@ fun SettingsHeroCard(state: com.tvbox.app.ui.TvBoxUiState) {
         if (netdiskCount > 0) append(" · 网盘 $netdiskCount")
     }
     val subscriptionText = when {
-        subs.isEmpty() -> "未登记"
-        s.mergeMultiSourceEnabled -> "${subs.size} 个 · 合并"
-        else -> "${subs.size} 个"
+        activeSub == null -> "未登记"
+        else -> buildString {
+            append(activeSub.name.ifBlank { "未命名订阅" })
+            append(" · ")
+            append(subscriptionHealthLabel(activeSub.healthState))
+            if (s.mergeMultiSourceEnabled) append(" · 合并")
+        }
     }
     Box(
         modifier = Modifier
@@ -205,6 +214,33 @@ fun SettingsHeroCard(state: com.tvbox.app.ui.TvBoxUiState) {
             ) {
                 HeroTile("设备", s.deviceMode.summaryLabel(detectedMode), Modifier.weight(1f))
                 HeroTile("EPG 节目单", epgPresenceText(state), Modifier.weight(1f))
+            }
+            if (onManageSubscription != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    val shape = RoundedCornerShape(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .clip(shape)
+                            .background(TvColors.Accent.copy(alpha = 0.16f))
+                            .tvFocusScale(shape = shape)
+                            .clickable(role = Role.Button, onClick = onManageSubscription)
+                            .focusable()
+                            .semantics { contentDescription = "管理订阅" }
+                            .heightIn(min = 44.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "管理订阅",
+                            color = TvColors.Accent,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
     }
@@ -277,8 +313,9 @@ internal fun SettingsCategoryBanner(
     category: SettingsCategory,
     deviation: Int,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(if (compact) 18.dp else 22.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -293,18 +330,26 @@ internal fun SettingsCategoryBanner(
                 )
             )
             .border(1.dp, category.gradientStart.copy(alpha = 0.26f), shape)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .padding(
+                horizontal = if (compact) 14.dp else 18.dp,
+                vertical = if (compact) 12.dp else 16.dp,
+            ),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 14.dp),
         ) {
-            SettingsCategoryIcon(category = category, size = 48.dp, iconSize = 26.dp, corner = 15.dp)
+            SettingsCategoryIcon(
+                category = category,
+                size = if (compact) 42.dp else 48.dp,
+                iconSize = if (compact) 22.dp else 26.dp,
+                corner = if (compact) 13.dp else 15.dp,
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = category.title,
                     color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )

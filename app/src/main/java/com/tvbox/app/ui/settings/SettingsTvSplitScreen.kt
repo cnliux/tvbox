@@ -177,6 +177,7 @@ fun SettingsTvSplitScreen(
                 onClearHistory = { confirmClearHistory = true },
                 onClearPlaybackStats = { confirmClearPlaybackStats = true },
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
+                onOpenSources = { selectedCategory = SettingsCategory.Sources },
             )
         }
     }
@@ -274,6 +275,7 @@ private fun TvSettingsDetailBody(
     onClearHistory: () -> Unit,
     onClearPlaybackStats: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
+    onOpenSources: () -> Unit,
 ) {
     val deviation = settingsCategoryDeviationCount(category, state.appSettings)
     Column(modifier = Modifier.fillMaxSize()) {
@@ -291,6 +293,7 @@ private fun TvSettingsDetailBody(
                         state = state,
                         actions = actions,
                         onOpenBilibiliLogin = onOpenBilibiliLogin,
+                        onOpenSources = onOpenSources,
                     )
                     SettingsCategory.General -> TvGeneralDetail(state, actions)
                     SettingsCategory.Playback -> TvPlaybackDetail(state, actions)
@@ -312,12 +315,13 @@ private fun TvOverviewDetail(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onOpenBilibiliLogin: () -> Unit,
+    onOpenSources: () -> Unit,
 ) {
     val context = LocalContext.current
     var showStorageCleanup by remember { mutableStateOf(false) }
     val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
     val deviation = settingsDeviationCount(state.appSettings)
-    SettingsHeroCard(state = state)
+    SettingsHeroCard(state = state, onManageSubscription = onOpenSources)
     Spacer(Modifier.height(6.dp))
     TvASection("快捷入口") {
         TvARow(
@@ -1129,6 +1133,10 @@ private fun TvSourcesDetail(
                 TvSubscriptionRepoRow(sub = sub, state = state, actions = actions)
             }
         }
+        state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            SettingsGroupDivider()
+            TvARow(title = "最近操作", subtitle = message)
+        }
     }
     TvSettingsGroupGap()
     ParseLinesSectionTv(state = state, actions = actions)
@@ -1693,7 +1701,9 @@ private fun TvAButtonRow(
 @Composable
 private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, actions: TvBoxViewModel) {
     val isActive = state.appSettings.activeSubscriptionId == sub.id
+    val busy = state.source.importing
     var renameOpen by remember(sub.id) { mutableStateOf(false) }
+    var deleteConfirm by remember(sub.id) { mutableStateOf(false) }
     val healthText = when (sub.healthState) {
         SubscriptionHealth.Healthy -> "正常"
         SubscriptionHealth.Partial -> "部分异常"
@@ -1752,25 +1762,27 @@ private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, 
             )
         }
         TvFocusButton(
-            text = if (isActive) "当前" else "固定",
-            enabled = !isActive,
+            text = if (isActive) "当前" else if (busy) "切换中…" else "固定",
+            enabled = !isActive && !busy,
             onClick = { actions.switchSubscriptionSource(sub.id) },
         )
         Spacer(Modifier.width(8.dp))
         TvFocusButton(
             text = "改名",
+            enabled = !busy,
             onClick = { renameOpen = true },
         )
         Spacer(Modifier.width(8.dp))
         TvFocusButton(
-            text = "同步",
-            enabled = sub.url.isNotBlank(),
+            text = if (busy) "同步中…" else "同步",
+            enabled = sub.url.isNotBlank() && !busy,
             onClick = { actions.syncSubscriptionSource(sub.id) },
         )
         Spacer(Modifier.width(8.dp))
         TvFocusButton(
             text = "删除",
-            onClick = { actions.deleteSubscriptionSource(sub.id) },
+            enabled = !busy,
+            onClick = { deleteConfirm = true },
         )
     }
     if (renameOpen) {
@@ -1781,6 +1793,18 @@ private fun TvSubscriptionRepoRow(sub: SubscriptionSource, state: TvBoxUiState, 
                 renameOpen = false
                 actions.renameSubscriptionSource(sub.id, it)
             },
+        )
+    }
+    if (deleteConfirm) {
+        DangerConfirmDialog(
+            title = "删除订阅",
+            text = "删除订阅“${sub.name}”会同时撤下其关联的视频源，确认继续？",
+            confirmLabel = "删除",
+            onConfirm = {
+                deleteConfirm = false
+                actions.deleteSubscriptionSource(sub.id)
+            },
+            onDismiss = { deleteConfirm = false },
         )
     }
 }

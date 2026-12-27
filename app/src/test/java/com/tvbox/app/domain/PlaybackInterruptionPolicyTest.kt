@@ -45,6 +45,45 @@ class PlaybackInterruptionPolicyTest {
     }
 
     @Test
+    fun returningToForegroundRestoresPlayIntent() {
+        val policy = PlaybackInterruptionPolicy()
+        policy.leaveForeground()
+        assertFalse(policy.playbackAllowed)
+        policy.enterForeground()
+        assertTrue(policy.playbackAllowed)
+        assertFalse(policy.interrupted)
+    }
+
+    @Test
+    fun repeatedBackgroundKeepsResumeIntent() {
+        val policy = PlaybackInterruptionPolicy()
+        policy.leaveForeground()
+        policy.leaveForeground()
+        policy.enterForeground()
+        assertTrue(policy.playbackAllowed)
+        assertFalse(policy.interrupted)
+    }
+
+    @Test
+    fun pauseBeforeBackgroundDoesNotAutoResume() {
+        val policy = PlaybackInterruptionPolicy()
+        policy.pause()
+        policy.leaveForeground()
+        policy.enterForeground()
+        assertFalse(policy.playbackAllowed)
+    }
+
+    @Test
+    fun audioFocusInterruptBeforeBackgroundDoesNotAutoResume() {
+        val policy = PlaybackInterruptionPolicy()
+        policy.interrupt()
+        policy.leaveForeground()
+        policy.enterForeground()
+        assertFalse(policy.playbackAllowed)
+        assertTrue(policy.interrupted)
+    }
+
+    @Test
     fun pauseKeepsForegroundButBlocksPlaybackWithoutInterrupt() {
         val policy = PlaybackInterruptionPolicy()
         policy.pause()

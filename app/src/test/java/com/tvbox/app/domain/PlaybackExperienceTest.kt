@@ -4,19 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackExperienceTest {
-    @Test fun backgroundAndFocusRequireExplicitResume() {
+    @Test fun backgroundRestoresPlayIntentWhileFocusInterruptRequiresExplicitResume() {
         val policy = PlaybackInterruptionPolicy()
         assertTrue(policy.playbackAllowed)
         policy.leaveForeground()
         assertFalse(policy.requestPlay())
         policy.enterForeground()
-        assertFalse(policy.playbackAllowed)
-        assertTrue(policy.interrupted)
-        assertTrue(policy.requestPlay())
+        assertTrue(policy.playbackAllowed)
+        assertFalse(policy.interrupted)
         policy.interrupt()
         policy.enterForeground()
         assertFalse(policy.playbackAllowed)
-        policy.requestPlay()
+        assertTrue(policy.interrupted)
+        assertTrue(policy.requestPlay())
         assertTrue(policy.playbackAllowed)
     }
     @Test fun manualPauseSurvivesMediaChangeAndForegroundReturn() {

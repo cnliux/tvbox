@@ -378,14 +378,24 @@ private fun MobileDetailContent(
                 Spacer(modifier = Modifier.height(sectionGap))
                 // 影片信息全宽展示，不再挤在海报右侧的窄列里被省略号截断。
                 if (movie.actor.isNotBlank()) InfoLine(label = "主演", value = movie.actor)
-                if (movie.director.isNotBlank()) InfoLine(label = "导演", value = movie.director)
-                if (movie.area.isNotBlank()) InfoLine(label = "地区", value = movie.area)
                 if (movie.language.isNotBlank()) InfoLine(label = "语言", value = movie.language)
                 Spacer(modifier = Modifier.height(8.dp))
                 // 简介默认折叠：长简介会把选集挤出首屏，展开后跟随整页滚动。
+                // 手机版把导演/地区一并收进这个折叠区，减少首屏占用；主演/语言保持常显。
+                val foldedMeta = buildList {
+                    if (movie.director.isNotBlank()) add("导演" to movie.director)
+                    if (movie.area.isNotBlank()) add("地区" to movie.area)
+                }
                 CollapsibleDescription(
                     text = movie.description.ifBlank { "暂无简介" },
                     collapsedLines = 3,
+                    extra = if (foldedMeta.isEmpty()) null else {
+                        {
+                            foldedMeta.forEach { (label, value) ->
+                                InfoLine(label = label, value = value)
+                            }
+                        }
+                    },
                 )
             }
         },
@@ -568,10 +578,17 @@ private fun EpisodeGrid(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("选集（共 ${episodes.size} 集）", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "选集（共 ${episodes.size} 集）",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     // 新剧集醒目提示与 TV/手机历史卡片同文案、同颜色，一眼看出「更到第几集」。
                     newEpisodeHint?.let {
                         NewEpisodeBadge(
@@ -585,9 +602,12 @@ private fun EpisodeGrid(
                             text = it,
                             style = MaterialTheme.typography.labelMedium,
                             color = TvColors.Accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+                Spacer(Modifier.width(8.dp))
                 CategoryPill(label = if (episodeSortReverse) "正序" else "倒序", selected = false, onClick = onToggleSort)
             }
         }
@@ -687,9 +707,14 @@ private fun EpisodeButton(
 private fun CollapsibleDescription(
     text: String,
     collapsedLines: Int,
+    extra: (@Composable () -> Unit)? = null,
 ) {
     var expanded by remember(text) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (expanded && extra != null) {
+            extra()
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         Text(
             text = text,
             color = TvColors.TextSecondary,
@@ -701,7 +726,7 @@ private fun CollapsibleDescription(
             onClick = { expanded = !expanded },
             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
         ) {
-            Text(if (expanded) "收起介绍" else "展开介绍")
+            Text(if (expanded) "收起详情" else "展开详情")
         }
     }
 }

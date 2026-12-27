@@ -432,7 +432,7 @@ private fun MobileSettingsHeader(deviation: Int) {
             Text(
                 text = "设置",
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
@@ -738,24 +738,13 @@ private fun MobileSettingsDetailPage(
                 )
             }
         }
-        // 分类渐变横幅：图标 + 标题/副标题 + 自定义项数量。
-        SettingsCategoryBanner(
-            category = category,
-            deviation = deviation,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-        if (highlightTitle != null) {
-            MobileSearchHighlightBanner(
-                title = highlightTitle,
-                onClear = onClearHighlight,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-
         MobileSettingsDetailBody(
             category = category,
             state = state,
             actions = actions,
+            deviation = deviation,
+            highlightTitle = highlightTitle,
+            onClearHighlight = onClearHighlight,
             onResetCategory = onResetCategory,
             onOpenSubscriptionSwitcher = onOpenSubscriptionSwitcher,
             onOpenBilibiliLogin = onOpenBilibiliLogin,
@@ -773,11 +762,11 @@ private fun MobileCategoryCard(
     onClick: () -> Unit,
 ) {
     // 列表型分类卡：分类渐变图标块 + 标题/摘要 + 自定义项胶囊 + 右侧箭头，信息更清爽。
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = 64.dp)
             .clip(shape)
             .background(TvColors.Surface)
             .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
@@ -786,16 +775,16 @@ private fun MobileCategoryCard(
                 contentDescription = "${category.title}，${category.subtitle}" +
                     if (deviation > 0) "，$deviation 项已自定义" else ""
             }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SettingsCategoryIcon(category = category, size = 50.dp, iconSize = 26.dp, corner = 15.dp)
+        SettingsCategoryIcon(category = category, size = 44.dp, iconSize = 23.dp, corner = 13.dp)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = category.title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -839,6 +828,9 @@ private fun MobileSettingsDetailBody(
     category: MobileSettingCategory,
     state: TvBoxUiState,
     actions: TvBoxViewModel,
+    deviation: Int,
+    highlightTitle: String?,
+    onClearHighlight: () -> Unit,
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
@@ -849,11 +841,29 @@ private fun MobileSettingsDetailBody(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp, top = 12.dp,
+            start = 16.dp, end = 16.dp, top = 8.dp,
             bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // 分类渐变横幅随内容滚动，不再固定在顶部占用首屏高度。
+        item(key = "settings-category-banner") {
+            SettingsCategoryBanner(
+                category = category,
+                deviation = deviation,
+                compact = true,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
+        if (highlightTitle != null) {
+            item(key = "settings-highlight-banner") {
+                MobileSearchHighlightBanner(
+                    title = highlightTitle,
+                    onClear = onClearHighlight,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        }
         item {
             when (category) {
                 SettingsCategory.Overview -> Unit
@@ -2247,8 +2257,8 @@ private fun ARow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -2256,7 +2266,7 @@ private fun ARow(
             Text(
                 text = title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )
             if (subtitle.isNotBlank()) {

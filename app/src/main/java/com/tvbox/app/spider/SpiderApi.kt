@@ -168,20 +168,9 @@ internal class SpiderApi(
 
     /** 从 homeContent 原始 JSON 里记住 class[].type_id 的原文，供 categoryContent 还原参数。 */
     private fun rememberTypeIds(raw: String?) {
-        if (raw.isNullOrBlank()) return
-        runCatching {
-            val root = json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject ?: return
-            val classes = root["class"] as? kotlinx.serialization.json.JsonArray ?: return
-            classes.forEach { element ->
-                val obj = element as? kotlinx.serialization.json.JsonObject ?: return@forEach
-                val primitive = obj["type_id"] as? kotlinx.serialization.json.JsonPrimitive ?: return@forEach
-                val rawId = primitive.content
-                val id = com.tvbox.app.data.FlexibleTypeId.toInt(rawId)
-                if (id > 0) {
-                    rawTypeIds[id] = rawId
-                    rawTypeIdIndex["${source.siteKey}#$id"] = rawId
-                }
-            }
+        parseTypeIdEntries(raw).forEach { (id, rawId) ->
+            rawTypeIds[id] = rawId
+            rawTypeIdIndex["${source.siteKey}#$id"] = rawId
         }
     }
 
@@ -317,27 +306,31 @@ internal class SpiderApi(
         var raw = runCatching { spider.playerContent(flag, id, SpiderRuntime.currentVipFlags()) }
             .onFailure { TLog.w("SpiderApi") { "playerContent $flag/$id 抛异常: ${it.message}" } }
             .getOrNull()?.trim().orEmpty()
-        if (raw.isEmpty()) {
-            // 生态兼容：闭源 jar 的 Bili.playerContent 内置宿主授权校验，在非白名单宿主恒返回空。
-            // 宿主按同一协议补全（cookie 文件 + Server.x + DASH 格式），对任意订阅的 csp_Bili 生效。
+        var content = parsePlayerContentJson(raw)
+        if (content == null) {
+            // 生态兼容：闭源 jar 的 Bili.playerContent 内置宿主授权校验，在非白名单宿主恒返回空；
+            // 部分版本还会返回 `{"url":""}` 这类非空但不可播的 JSON。统一在解析失败/无地址时补全
+            // （cookie 文件 + Server.x + DASH 格式，本地代理不可达则回退官方 playurl durl）。
             val compat = BilibiliPlayback.resolve(spider, flag, id)
-            if (!compat.isNullOrBlank()) {
-                TLog.w("SpiderApi") { "playerContent $flag/$id 宿主兼容补全 （Bili 协议）" }
-                raw = compat
-            } else {
+            val compatContent = parsePlayerContentJson(compat)
+            if (compatContent != null) {
+                TLog.w("SpiderApi") { "playerContent $flag/$id 宿主兼容补全（Bili 协议）" }
+                raw = compat.orEmpty()
+                content = compatContent
+            } else if (raw.isEmpty()) {
                 TLog.w("SpiderApi") { "playerContent $flag/$id 返回空（无可用播放地址）" }
                 SpiderRuntime.setLastPlaybackMessage(null)
                 return@withContext null
+            } else {
+                TLog.w("SpiderApi") { "playerContent $flag/$id 解析失败: ${raw.take(300)}" }
+                return@withContext null
             }
         }
-        val content = parsePlayerContentJson(raw) ?: run {
-            TLog.w("SpiderApi") { "playerContent $flag/$id 解析失败: ${raw.take(300)}" }
-            return@withContext null
-        }
         // FongMi 把 Result.msg 直接展示给用户；这里记录下来，供播放失败浮层解释原因。
-        SpiderRuntime.setLastPlaybackMessage(content.msg)
+        val resolved = content
+        SpiderRuntime.setLastPlaybackMessage(resolved.msg)
         val siteHeaders = parseSiteHeaderForPlayback(source.header)
-        val merged = if (siteHeaders.isEmpty()) content else content.copy(headers = siteHeaders + content.headers)
+        val merged = if (siteHeaders.isEmpty()) resolved else resolved.copy(headers = siteHeaders + resolved.headers)
         // FongMi Site.playUrl：站点级解析 URL 前缀，playerContent 未指定 playUrl 时作为默认指令。
         val withSitePlayUrl = if (merged.playUrl.isBlank() && source.playUrl.isNotBlank()) {
             merged.copy(playUrl = source.playUrl.trim())
@@ -385,6 +378,29 @@ internal fun fillMissingVodIds(list: List<VodDto>, ids: List<String>): List<VodD
  * `*Amns` 壳 jar 的 `detailContent` 常直接返回 vod 数组或单个 vod 对象（FongMi 的 `Result` 两种都吃），
  * 只认 `{list:[...]}` 会把它们当成空详情，用户看到的是「主线路获取失败，请稍后重试或切换线路」。
  */
+/**
+ * 解析 homeContent 里的 `class[].type_id` 原文映射（Int 映射 → 原始 type_id）。
+ * 与 [parse] 同口径：合法 JSON 后带尾部杂讯时先截取首个完整 JSON，避免整站分类映射为空。
+ */
+internal fun parseTypeIdEntries(raw: String?): List<Pair<Int, String>> {
+    if (raw.isNullOrBlank()) return emptyList()
+    val payload = normalizeSpiderPayload(raw)
+    val root = runCatching { Json.parseToJsonElement(payload) }
+        .recoverCatching { error ->
+            val first = firstJsonValue(payload) ?: throw error
+            Json.parseToJsonElement(first)
+        }
+        .getOrNull() as? kotlinx.serialization.json.JsonObject ?: return emptyList()
+    val classes = root["class"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+    return classes.mapNotNull { element ->
+        val obj = element as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+        val primitive = obj["type_id"] as? kotlinx.serialization.json.JsonPrimitive ?: return@mapNotNull null
+        val rawId = primitive.content
+        val id = com.tvbox.app.data.FlexibleTypeId.toInt(rawId)
+        if (id > 0) id to rawId else null
+    }
+}
+
 internal fun firstJsonValue(text: String): String? {
     val start = text.indexOfFirst { it == '{' || it == '[' }
     if (start < 0) return null
