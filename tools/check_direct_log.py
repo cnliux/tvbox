@@ -23,12 +23,14 @@ from _common import run
 
 LOG_RE = re.compile(r"\b(?:android\.util\.)?Log\.[diewv]\s*\(")
 SKIP_FILES = {"TLog.kt"}  # 门面自身必然直接调用 Log
-BASELINE = Path(".direct-log-baseline.txt")
+BASELINE_NAME = ".direct-log-baseline.txt"
 
 
 def collect(root: Path) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for path in sorted((root / "app/src/main/java").rglob("*.kt")):
+    base = root / "app/src/main/java"
+    paths = list(base.rglob("*.kt")) + list(base.rglob("*.java"))
+    for path in sorted(paths):
         if path.name in SKIP_FILES:
             continue
         n = len(LOG_RE.findall(path.read_text(encoding="utf-8", errors="ignore")))
@@ -37,11 +39,12 @@ def collect(root: Path) -> dict[str, int]:
     return counts
 
 
-def _write_baseline(current: dict[str, int]) -> tuple[int, dict]:
-    BASELINE.write_text(
+def _write_baseline(root: Path, current: dict[str, int]) -> tuple[int, dict]:
+    baseline = root / BASELINE_NAME
+    baseline.write_text(
         "".join(f"{path}\t{n}\n" for path, n in sorted(current.items())), encoding="utf-8"
     )
-    print(f"基线已写入 {BASELINE}（{len(current)} 个文件 / {sum(current.values())} 处）")
+    print(f"基线已写入 {baseline}（{len(current)} 个文件 / {sum(current.values())} 处）")
     return 0, {
         "baseline_written": True,
         "files": len(current),
@@ -59,14 +62,16 @@ def _build(args: argparse.Namespace) -> tuple[int, dict]:
     current = collect(root)
 
     if args.write_baseline:
-        return _write_baseline(current)
+        return _write_baseline(root, current)
 
-    if not BASELINE.exists():
-        print(f"::warning::缺少 {BASELINE}，本次作为基线自动生成；请提交该文件")
-        return _write_baseline(current)
+    baseline_path = root / BASELINE_NAME
+    if not baseline_path.exists():
+        msg = f"缺少基线文件 {baseline_path}；请先运行 --write-baseline 并提交"
+        print(f"::error::{msg}")
+        return 1, {"errors": [msg], "warnings": [], "baseline_calls": 0, "current_calls": sum(current.values())}
 
     baseline: dict[str, int] = {}
-    for line in BASELINE.read_text(encoding="utf-8").splitlines():
+    for line in baseline_path.read_text(encoding="utf-8").splitlines():
         if "\t" in line:
             path, n = line.rsplit("\t", 1)
             baseline[path] = int(n)

@@ -100,13 +100,14 @@ internal fun MobileHistoryScreen(
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
-    // #311：apiLineId 不在当前 apiLines 中的历史条目即「失效源记录」；线路未加载时不做判断，
-    // 避免刚进页面 apiLines 还为空时把全部历史误判成失效。
-    val staleItems = remember(state.historyItems, state.apiLines) {
-        if (state.apiLines.isEmpty()) {
+    // #311：apiLineId 不在全部已导入源（allSourceLines）中的历史条目即「失效源记录」；
+    // 不能用当前订阅/未屏蔽的 apiLines，否则切订阅或临时屏蔽源会误删仍存在源的历史。
+    val staleItems = remember(state.historyItems, state.allSourceLines, state.apiLines) {
+        val validLines = state.allSourceLines.ifEmpty { state.apiLines }
+        if (validLines.isEmpty()) {
             emptyList()
         } else {
-            val validIds = state.apiLines.map { it.id }.toSet()
+            val validIds = validLines.map { it.id }.toSet()
             state.historyItems.filter { it.apiLineId !in validIds }
         }
     }
@@ -145,9 +146,18 @@ internal fun MobileHistoryScreen(
         } else {
             val needle = normalizedHistoryQuery
             state.historyItems.filter { item ->
-                item.movieName.contains(needle, ignoreCase = true) ||
-                    item.sourceName.contains(needle, ignoreCase = true) ||
-                    item.typeName.contains(needle, ignoreCase = true)
+                val finished = item.durationMs > 0L && item.positionMs.toDouble() / item.durationMs >= 0.95
+                val hasUpdate = item.newEpisodeHint != null
+                val isLive = item.typeName.contains("直播", ignoreCase = true) ||
+                    item.sourceName.contains("直播", ignoreCase = true)
+                when {
+                    needle == "已看完" -> finished
+                    needle == "有更新" -> hasUpdate
+                    needle == "直播" -> isLive
+                    else -> item.movieName.contains(needle, ignoreCase = true) ||
+                        item.sourceName.contains(needle, ignoreCase = true) ||
+                        item.typeName.contains(needle, ignoreCase = true)
+                }
             }
         }
         if (onlyUpdates) queried.filter { it.newEpisodeHint != null } else queried

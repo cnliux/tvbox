@@ -1,5 +1,6 @@
 package com.tvbox.app.ui
 
+import com.tvbox.app.domain.effectiveDecoderStrategy
 import com.tvbox.app.ui.theme.TvColors
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -282,7 +283,7 @@ private val MobileLiveFiltersSaver = listSaver<MobileLiveListFilters, String>(
             it.query.value,
             it.selectedGroup.value ?: "",
             it.favoritesOnly.value.toString(),
-            it.collapsedGroups.value.joinToString(","),
+            it.collapsedGroups.value.joinToString("\u001F"),
         )
     },
     restore = {
@@ -291,7 +292,7 @@ private val MobileLiveFiltersSaver = listSaver<MobileLiveListFilters, String>(
             selectedGroup.value = it.getOrNull(1)?.ifBlank { null }
             favoritesOnly.value = it.getOrNull(2).toBoolean()
             collapsedGroups.value = it.getOrNull(3).orEmpty()
-                .split(',')
+                .split('\u001F')
                 .filter { name -> name.isNotBlank() }
                 .toSet()
         }
@@ -324,7 +325,7 @@ private fun MobileLiveListScreen(
     val channels = state.liveChannels
     val currentPlayingIndex = state.liveChannelIndex
     val groups = remember(channels) {
-        listOf("全部") + channels.map { it.groupName }.distinct()
+        listOf("全部") + channels.map { it.groupName }.filter { it != "全部" }.distinct()
     }
     // #281：分组折叠只在 UI 层过滤展示，频道数据源保持不变。
     val groupCollapsed = selectedGroup != null && selectedGroup in collapsedGroups
@@ -878,8 +879,12 @@ private fun MobileLivePlayerScreen(
     }
 
     val session = rememberPlaybackSession()
-    val playbackHost = rememberPlaybackHost(state.appSettings.decoderStrategy)
+    val playbackHost = rememberPlaybackHost(
+        decoderStrategy = state.appSettings.effectiveDecoderStrategy(),
+        audioOutputMode = state.appSettings.audioOutputMode,
+    )
     val player = playbackHost.player
+    val mediaSourceFactory = remember(context) { DefaultMediaSourceFactory(context) }
     // 系统媒体键/耳机线控在应用未获焦时也能控制直播播放。
     rememberPlayerMediaSession(player = player)
     BindPlaybackSession(session, player)
@@ -934,16 +939,7 @@ private fun MobileLivePlayerScreen(
     DisposableEffect(Unit) {
         onDispose { actions.cancelLiveChannelLineTest() }
     }
-    // 动态延迟：播放页常驻期间每 10s 静默重测一轮当前频道各线路延迟，
-    // 让线路胶囊上的延迟数字持续反映当前网络。startLiveLineTestRound 不改 lineTesting，
-    // 所以这里不会把「重新测速」按钮锁死，也不会与手动测速互相抢占。
-    LaunchedEffect(state.liveChannelIndex) {
-        actions.startLiveLineTestRound()
-        while (true) {
-            kotlinx.coroutines.delay(10_000L)
-            actions.startLiveLineTestRound()
-        }
-    }
+    // 线路测速只在用户点击「重新测速」时执行，不在播放页后台轮询。
     // 播放信息只在面板打开时采样，关闭即停。
     val diagnostics = rememberPlayerDiagnostics(player, chrome.panel == PlayerPanel.Info)
     var channelBadgeVisible by remember { mutableStateOf(true) }
@@ -1060,7 +1056,14 @@ private fun MobileLivePlayerScreen(
         }
     }
 
-    LaunchedEffect(player, state.live.channelIndex, state.liveLineIndex, currentLine.url, state.liveReconnectNonce) {
+    LaunchedEffect(
+        player,
+        state.live.channelIndex,
+        state.liveLineIndex,
+        currentLine.url,
+        currentLine.headers.hashCode(),
+        state.liveReconnectNonce,
+    ) {
         // 不同频道/线路可能共用同一 URL（同地址不同 Referer），只按 URL 比较会漏掉重新取流。
         android.util.Log.d(
             MOBILE_LIVE_LOG_TAG,
@@ -1086,7 +1089,7 @@ private fun MobileLivePlayerScreen(
         if (otherHeaders.isNotEmpty()) {
             httpFactory.setDefaultRequestProperties(otherHeaders)
         }
-        val mediaSourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(httpFactory)
+        mediaSourceFactory.setDataSourceFactory(httpFactory)
         // 无扩展名地址先探测真实 MIME，避免被当 progressive 流而必然黑屏。
         val mime = probeLiveLineMimeType(currentLine.url, safeHeaders)
         val mediaItem = MediaItem.Builder()
@@ -1696,7 +1699,6 @@ private fun MobileLivePlayerSurface(
                 seekDrag = false,
                 doubleTapSeek = false,
                 longPressSpeed = false,
-                lock = false,
                 verticalSwipeEnabled = isPortrait,
                 verticalSwipeLoose = true,
             ),
@@ -1721,7 +1723,6 @@ private fun MobileLivePlayerSurface(
         seekDrag = false,
         doubleTapSeek = false,
         longPressSpeed = false,
-        lock = false,
         verticalSwipeEnabled = isPortrait,
         verticalSwipeLoose = true,
     )

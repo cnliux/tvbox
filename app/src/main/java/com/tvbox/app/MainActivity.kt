@@ -71,10 +71,7 @@ class MainActivity : ComponentActivity() {
     // 安装前设置导出 / OTA 门禁用同一份持久化设置源，和 ViewModel 的 DataStore 实例共享底层文件。
     private val appSettingsRepository by lazy { DataStoreAppSettingsRepository.create(applicationContext) }
     private val appUpdateRepository by lazy {
-        DefaultAppUpdateRepository(
-            context = applicationContext,
-            settingsProvider = { appSettingsRepository.getSettings() },
-        )
+        DefaultAppUpdateRepository.get(applicationContext) { appSettingsRepository.getSettings() }
     }
     private var pendingInstallPermissionAction: InstallPermissionAction? = null
     private var permissionSettingsOpen = false
@@ -141,38 +138,19 @@ class MainActivity : ComponentActivity() {
             )
             incoming.data = null
             incoming.action = Intent.ACTION_MAIN
-        }
-    }
-
-    /**
-     * 自动化巡检入口（排障用，正常使用走「设置 → 数据源与网络 → 分类巡检」）：
-     * `adb shell am start -n com.tvbox.app/.MainActivity --es audit category`
-     * 启动后等订阅解析完成再跑一次分类巡检，报告写到 App 外部目录 `files/category-audit.md`。
-     */
-    private fun maybeRunCategoryAudit(intent: android.content.Intent?) {
-        if (intent?.getStringExtra("audit") != "category") return
-        lifecycleScope.launch {
-            // 订阅拉取 + jar 信任锚点恢复在启动 IO 协程里。固定 8 秒在大订阅/慢设备上会抢跑
-            // （apiLines 仍为空，runCategoryAudit 直接返回、一个文件都不写）。改为轮询到源就绪。
-            kotlinx.coroutines.withTimeoutOrNull(120_000) {
-                while (viewModel.state.value.apiLines.isEmpty()) {
-                    kotlinx.coroutines.delay(1_000)
-                }
-            }
-            kotlinx.coroutines.delay(1_500)
-            viewModel.runCategoryAudit()
+            incoming.replaceExtras(android.os.Bundle())
         }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        maybeRunCategoryAudit(intent)
+        setIntent(intent)
+        sanitizeExternalIntent()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sanitizeExternalIntent()
-        maybeRunCategoryAudit(intent)
         notifyPendingCrashLogs()
         // debug 包开启 StrictMode：主线程 IO 只写 logcat，不 crash，release 编译期即剔除。
         enableStrictModeInDebug()
@@ -375,12 +353,10 @@ class MainActivity : ComponentActivity() {
     private fun startBackgroundUpdateDownload() {
         // Android 13+（API 33+）后台应用展示通知需要运行时权限，低版本无需申请。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            when {
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED -> viewModel.startUpdateDownload()
-                shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS) ->
-                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                else ->
-                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                viewModel.startUpdateDownload()
+            } else {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             return
         }
@@ -392,17 +368,18 @@ class MainActivity : ComponentActivity() {
      * 上报入口：本地落盘 + 启动提示；后续接后端时替换为上传即可。
      */
     private fun notifyPendingCrashLogs() {
-        val logs = CrashHandler.getPendingCrashLogs()
-        if (logs.isEmpty()) return
-        val prefs = getSharedPreferences("crash_notify", MODE_PRIVATE)
-        val sig = "${logs.first().name}|${logs.size}"
-        if (sig == prefs.getString("last_sig", null)) return
-        prefs.edit().putString("last_sig", sig).apply()
-        Toast.makeText(
-            this,
-            "检测到 ${logs.size} 份崩溃日志（${logs.first().name.take(26)}），请及时排查",
-            Toast.LENGTH_LONG,
-        ).show()
+        lifecycleScope.launch {
+            val message = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val logs = CrashHandler.getPendingCrashLogs()
+                if (logs.isEmpty()) return@withContext null
+                val prefs = getSharedPreferences("crash_notify", MODE_PRIVATE)
+                val sig = "${logs.first().name}|${logs.size}"
+                if (sig == prefs.getString("last_sig", null)) return@withContext null
+                prefs.edit().putString("last_sig", sig).apply()
+                "检测到 ${logs.size} 份崩溃日志（${logs.first().name.take(26)}），请及时排查"
+            }
+            if (message != null) Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun installUpdateApk(apkPath: String) {
@@ -426,6 +403,10 @@ class MainActivity : ComponentActivity() {
         // 安装前不做任何阻断校验（SHA-256 已于 v1.0.63 移除，签名比对一并去除）：
         // 直接拉起系统安装器，签名不兼容由系统自行拒绝。
         lifecycleScope.launch {
+            if (!appUpdateRepository.verifyDownloadedApk(apkPath)) {
+                viewModel.reportUpdateInstallFailure(apkPath, "安装包校验失败，请重新下载", fileMissing = true)
+                return@launch
+            }
             // 安装前导出设置（updateExportBeforeInstall=true）：导出失败也继续安装，仅记录明确状态。
             val exportStatus = appUpdateRepository.exportSettingsBeforeInstall()
             CrashHandler.recordOperation("ota.preinstall_export", exportStatus.take(120))
@@ -552,10 +533,6 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshEffectiveDeviceMode()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-    }
-
     /** T3-24：菜单键连按 5 次触发健康面板。 */
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_MENU) {
@@ -591,7 +568,7 @@ private class TvBoxViewModelFactory(
                 },
             ),
             platformLiveRepository = EmbeddedPlatformLiveRepository(activity.applicationContext),
-            appUpdateRepository = DefaultAppUpdateRepository(activity.applicationContext) {
+            appUpdateRepository = DefaultAppUpdateRepository.get(activity.applicationContext) {
                 appSettingsRepository.getSettings()
             },
             appSettingsRepository = appSettingsRepository,

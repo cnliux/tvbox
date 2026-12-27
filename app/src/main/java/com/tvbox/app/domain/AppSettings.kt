@@ -109,6 +109,10 @@ data class AppSettings(
      */
     val searchHistoryTtlDays: Int = 30,
     /**
+     * 观看历史记录存活天数；0 = 永不清理，与搜索历史 TTL 相互独立。
+     */
+    val watchHistoryTtlDays: Int = 30,
+    /**
      * 访客模式：启用后所有历史（观看 + 搜索）均不写盘，UI 功能保持正常。
      * 重启 App 后自动失效（不持久化到跨会话存储）。
      */

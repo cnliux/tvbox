@@ -19,6 +19,9 @@ import java.net.MulticastSocket
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -65,6 +68,8 @@ class DlnaRendererServer(
     private var multicastLockHandle: PowerResourceRegistry.Releasable? = null
 
     private val requestCounter = AtomicInteger(0)
+    @Volatile
+    private var clientExecutor: ExecutorService? = null
 
     /** 当前由手机投屏设置的播放地址与标题；Play 指令发出时回调。 */
     @Volatile
@@ -90,6 +95,9 @@ class DlnaRendererServer(
             releaseMulticastLock()
             return
         }
+        clientExecutor = Executors.newFixedThreadPool(MAX_CLIENT_THREADS) { runnable ->
+            Thread(runnable, "tvbox-dlna-renderer-conn").apply { isDaemon = true }
+        }
         multicastThread = Thread({ multicastLoop() }, "tvbox-dlna-renderer-ssdp").also { it.isDaemon = true }
         multicastThread?.start()
         httpThread = Thread({ acceptLoop() }, "tvbox-dlna-renderer-http").also { it.isDaemon = true }
@@ -104,6 +112,8 @@ class DlnaRendererServer(
         runCatching { serverSocket?.close() }
         runCatching { (multicastThread ?: return@runCatching).interrupt() }
         runCatching { (httpThread ?: return@runCatching).interrupt() }
+        runCatching { clientExecutor?.shutdownNow() }
+        clientExecutor = null
         multicastSocket = null
         serverSocket = null
         releaseMulticastLock()
@@ -241,10 +251,16 @@ class DlnaRendererServer(
             } catch (_: Exception) {
                 break
             }
-            // 每个连接独立线程处理，避免慢速手机阻塞其它 SOAP 请求。
-            Thread({ handleClient(client) }, "tvbox-dlna-renderer-conn").also {
-                it.isDaemon = true
-                it.start()
+            // 固定线程池处理连接，避免慢速/恶意客户端无限创建线程。
+            val executor = clientExecutor
+            if (executor == null) {
+                runCatching { client.close() }
+                break
+            }
+            try {
+                executor.execute { handleClient(client) }
+            } catch (_: RejectedExecutionException) {
+                runCatching { client.close() }
             }
         }
     }
@@ -268,7 +284,11 @@ class DlnaRendererServer(
                     headers[line!!.substring(0, idx).trim()] = line!!.substring(idx + 1).trim()
                 }
             }
-            headers["Content-Length"]?.let { contentLength = runCatching { it.toInt() }.getOrDefault(0) }
+            headers["Content-Length"]?.let { contentLength = runCatching { it.toInt() }.getOrDefault(-1) }
+            if (contentLength < 0 || contentLength > MAX_CONTENT_LENGTH) {
+                writeSimple(client, 413, "Payload Too Large")
+                return
+            }
             val body = if (contentLength > 0) {
                 val buf = CharArray(contentLength)
                 var read = 0
@@ -324,7 +344,9 @@ class DlnaRendererServer(
                 soapSuccess("SetAVTransportURIResponse", AV_TRANSPORT_SERVICE)
             }
             "Play" -> {
-                val uri = pendingUri
+                val uri = pendingUri?.let {
+                    com.tvbox.app.util.UntrustedInput.requireHttpUrl(it, allowPrivateHost = true)
+                }
                 if (uri != null) {
                     // 异步投递到播放器，避免阻塞 SOAP 回包。
                     scope.launch { onPlayRequested(uri) }
@@ -442,8 +464,15 @@ class DlnaRendererServer(
         val contentStart = start + startMarker.length
         val end = body.indexOf(endMarker, contentStart)
         if (end < 0) return ""
-        return body.substring(contentStart, end)
+        return xmlUnescape(body.substring(contentStart, end))
     }
+
+    private fun xmlUnescape(value: String): String = value
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
 
     private fun extractTitle(metadataXml: String): String {
         val titleMarker = "<dc:title>"
@@ -452,7 +481,7 @@ class DlnaRendererServer(
         val contentStart = start + titleMarker.length
         val end = metadataXml.indexOf("</dc:title>", contentStart)
         if (end < 0) return ""
-        return metadataXml.substring(contentStart, end)
+        return xmlUnescape(metadataXml.substring(contentStart, end))
     }
 
     private fun writeBody(client: Socket, status: Int, contentType: String, body: String) {
@@ -488,6 +517,8 @@ class DlnaRendererServer(
 
     private companion object {
         const val TAG = "DlnaRendererServer"
+        const val MAX_CLIENT_THREADS = 8
+        const val MAX_CONTENT_LENGTH = 64 * 1024
         const val SSDP_ADDRESS = "239.255.255.250"
         const val SSDP_PORT = 1900
         const val SSDP_ALL = "ssdp:all"

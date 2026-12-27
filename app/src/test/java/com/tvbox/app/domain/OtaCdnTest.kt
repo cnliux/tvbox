@@ -235,7 +235,7 @@ class OtaCdnTest {
             classifyOtaDownloadFailure(IOException("设备存储空间不足，请清理后重试")),
         )
         assertEquals(
-            OtaCdnFailureKind.Fatal,
+            OtaCdnFailureKind.RetryOnAnotherCdn,
             classifyOtaDownloadFailure(IOException("下载已中断，请重试")),
         )
         assertEquals(

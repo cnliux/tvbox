@@ -191,6 +191,10 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     // S1-06 历史记录策略与 TTL。
     putString(SettingsStorageKeys.HISTORY_POLICY, settings.historyPolicy.storageKey)
     putInt(SettingsStorageKeys.SEARCH_HISTORY_TTL_DAYS, settings.searchHistoryTtlDays)
+    putInt(SettingsStorageKeys.WATCH_HISTORY_TTL_DAYS, settings.watchHistoryTtlDays)
+    putBoolean(SettingsStorageKeys.GUEST_MODE_ACTIVE, settings.guestModeActive)
+    putBoolean(SettingsStorageKeys.TV_DLNA_RENDERER_ENABLED, settings.tvDlnaRendererEnabled)
+    putBoolean(SettingsStorageKeys.MERGE_MULTI_SOURCE_ENABLED, settings.mergeMultiSourceEnabled)
     // 网盘登录账号（对标 FongMi）：key=网盘标识，value=凭据 JSON。
     putString(SettingsStorageKeys.NETDISK_ACCOUNTS, json.encodeToString(settings.netdiskAccounts))
 }

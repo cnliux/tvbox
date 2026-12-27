@@ -80,14 +80,14 @@ class AndroidFactoryResetDepsTest {
     }
 
     @Test
-    fun `preferences only includes datastore and shared prefs`() {
+    fun `preferences only includes shared prefs and leaves datastore to repository API`() {
         val base = tempDir()
         val cache = File(base, "cache").apply { mkdirs() }
         try {
             val paths = ResetPathPolicy.resolveTier(ResetTier.PreferencesOnly, base, cache)
             val abs = paths.map { it.absolutePath }.toSet()
-            assertTrue(
-                "应包含 DataStore 偏好文件",
+            assertFalse(
+                "DataStore 应由仓库 API 清空，不能直接删除活跃文件",
                 abs.contains(File(base, ResetPathPolicy.DATASTORE_PREFS_RELATIVE).absolutePath),
             )
             ResetPathPolicy.SHARED_PREFS_NAMES.forEach { name ->

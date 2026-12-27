@@ -27,7 +27,7 @@ class ReleaseCutTest {
     fun `release-cut prints the two manual steps instead of pretending to automate them`() {
         val body = justfile.substringAfter("release-cut V:")
         assertTrue(body, "还剩 2 步" in body)
-        assertTrue(body, "tools/fixtures/" in body)
+        assertTrue(body, "迁移夹具" in body)
         assertTrue(body, "签名指纹" in body)
         assertTrue(body, "已知问题" in body)
     }

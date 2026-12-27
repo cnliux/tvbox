@@ -211,12 +211,13 @@ class PlayerChromeStateTest {
     }
 
     @Test
-    fun portraitLiveKeepsOnlyFullscreen() {
+    fun portraitLiveKeepsFullscreenFavoriteAndLock() {
         val live = PlayerChromeCapabilities(
             seek = false,
             resize = true,
             favorite = true,
             orientation = true,
+            lock = true,
             mute = true,
             settings = true,
             channel = true,
@@ -226,9 +227,10 @@ class PlayerChromeStateTest {
         val portrait = live.forOrientation(portrait = true, surface = com.tvbox.app.domain.PlayerSurface.LiveTv)
         assertTrue(portrait.orientation)
         assertTrue(portrait.portraitMinimal)
+        assertTrue(portrait.favorite)
+        assertTrue(portrait.lock)
         assertFalse(portrait.seek)
         assertFalse(portrait.resize)
-        assertFalse(portrait.favorite)
         assertFalse(portrait.mute)
         assertFalse(portrait.settings)
         assertFalse(portrait.channel)

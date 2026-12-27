@@ -259,7 +259,6 @@ private val FATAL_OTA_MESSAGE_TOKENS = listOf(
     "无法创建更新下载目录",
     "无法创建下载目录",
     "下载目录不可用",
-    "下载已中断",
     "无法保存已下载的安装包",
     "安装包记录已失效",
     "无法启动应用下载服务",
@@ -381,9 +380,10 @@ fun otaFailureReason(message: String?): String? {
  */
 fun summarizeOtaCdnFailures(attempts: List<OtaCdnAttempt>): String {
     if (attempts.isEmpty()) return "更新下载失败，请检查网络后重试"
-    val messages = attempts.mapNotNull { it.message }
+    val reasons = attempts.mapNotNull { it.message }.mapNotNull(::otaFailureReason)
     // #321：签名冲突 / 空间不足优先于「校验失败 / 超时」等泛化原因，保证提示具体可行动。
-    val reason = messages.firstNotNullOfOrNull(::otaFailureReason)
+    val priority = listOf("签名", "空间", "校验", "无进展", "超时")
+    val reason = priority.firstNotNullOfOrNull { token -> reasons.firstOrNull { it.contains(token) } }
     val prefix = "更新下载失败，已尝试 ${attempts.size} 个下载线路"
     return if (reason == null) "$prefix，请检查网络后重试" else "$prefix：$reason"
 }

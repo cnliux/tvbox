@@ -190,6 +190,20 @@ class SharedHistoryRepository internal constructor(
         }
     }
 
+    override suspend fun removeHistoryItems(items: List<Pair<String, Int>>): List<WatchHistoryItem> =
+        withContext(Dispatchers.IO) {
+            if (items.isEmpty()) return@withContext getHistory()
+            mutex.withLock {
+                val history = readRawHistory() ?: return@withLock emptyList()
+                val keys = items.toSet()
+                val updated = history.filterNot { (it.apiLineId to it.movieId) in keys }
+                check(prefs.edit().putString(KEY_ITEMS, json.encodeToString(updated)).commit()) {
+                    "Unable to remove watch history items"
+                }
+                displayHistory(updated)
+            }
+        }
+
     override suspend fun reassignSource(
         oldApiLineId: String,
         oldMovieId: Int,
@@ -256,7 +270,7 @@ class SharedHistoryRepository internal constructor(
      * ttlDays <= 0 表示永不清理；> 0 时以 addedAtEpochMs 为基准计算过期。
      */
     private fun appliesTtl(item: WatchHistoryItem): Boolean {
-        val ttlDays = currentAppSettings().searchHistoryTtlDays
+        val ttlDays = currentAppSettings().watchHistoryTtlDays
         if (ttlDays <= 0) return true
         val ageMs = System.currentTimeMillis() - item.addedAtEpochMs
         val thresholdMs = ttlDays * 86_400_000L

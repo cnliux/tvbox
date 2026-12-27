@@ -1,6 +1,6 @@
 # TVBox 改进清单 — 待定项（Pending Items）
 
-> 生成日期：2026-12-01 ｜ 最后核对基线：`v1.0.132`（`versionCode=20132`） ｜ 用途：供人工检查与后续排期
+> 生成日期：2026-12-01 ｜ 最后核对基线：`v1.0.143`（`versionCode=20143`） ｜ 用途：供人工检查与后续排期
 > 说明：本文件列出本轮 400 条改进清单中**未实现或仅部分实现**的条目。已实现条目移入「已闭环」存档区（见 §七），不删除（保留决策痕迹）。
 
 ## 一、播放器进阶（域L，需深度开发）
@@ -31,7 +31,7 @@
 | #296 | 失效源清理 | 部分 | v1.0.36 源健康管理 + v1.0.39 播放管家线路质量统计已做；设置页可清空统计 |
 | #297 | 跨设备同步 | 未实现 | 收藏/历史仅本地 |
 | #298 | 增量更新 | 未实现 | OTA 仅全量 APK，无增量补丁 |
-| #302 | 通道切换 | 未实现 | 无更新通道切换 UI |
+| #302 | 通道切换 | 已实现 | `UpdateChannelPolicy` + 设置页更新通道切换 |
 
 ## 四、稳定性与监控（域L）
 
@@ -39,7 +39,7 @@
 |---|---|---|---|
 | #306 | ANR 堆栈监控 | 部分 | 有主线程耗时记录，无独立 ANR 采集 |
 | #310 | 主线程监控 | 部分 | 部分路径有耗时记录，未全覆盖 |
-| #311 | 泄漏检测 | 未实现 | 未接入 LeakCanary（仅 Debug 配置） |
+| #311 | 泄漏检测 | 不适用 | 仅 Debug 构建接入内存检测工具，Release 侧载包不引入检测开销（wontfix） |
 | #312 | 存储检查 | 部分 | 有下载目录处理，无统一空间检查 |
 | #313 | 电池优化 | 未实现 | 无电池优化引导 |
 
@@ -47,8 +47,8 @@
 
 | 编号 | 条目 | 现状 | 原因 / 备注 |
 |---|---|---|---|
-| #185 | 明文 HTTP 限制 | 部分 | `usesCleartextTraffic=true`（直播 http 源需要），无域白名单 |
-| #196 | 网络安全配置 | 部分 | 无 network_security_config.xml 文件 |
+| #185 | 明文 HTTP 限制 | 已实现 | 使用 `network_security_config.xml` 域白名单，不再全局 `usesCleartextTraffic` |
+| #196 | 网络安全配置 | 已实现 | `app/src/main/res/xml/network_security_config.xml` 已存在并由 manifest 引用 |
 | #226 | 反馈日志（TV 端） | 部分 | 手机端已落地导出入口；TV 端无系统分享 UI 故简化 |
 
 ## 六、不适用（明确排除，非待定）
@@ -101,11 +101,11 @@
 
 <!-- 补充清单安全/工程项（详见 待执行/TVBox_v1.0.42_补充问题清单_安全合规与工程化盲区.md） -->
 <!-- id:S1-01 state:open owner:@cnliux since:1.0.43 -->
-<!-- id:S1-02 state:open owner:@cnliux since:1.0.43 -->
+<!-- id:S1-02 state:done verify:grep:gen_nsc.py -->
 <!-- id:S1-03 state:open owner:@cnliux since:1.0.43 -->
-<!-- id:S1-04 state:open owner:@cnliux since:1.0.43 -->
-<!-- id:S2-08 state:open owner:@cnliux since:1.0.43 -->
-<!-- id:S4-20 state:open owner:@cnliux since:1.0.43 -->
+<!-- id:S1-04 state:done verify:grep:check_no_secret_in_dex.py -->
+<!-- id:S2-08 state:done verify:grep:gen_oss_notices.py -->
+<!-- id:S4-20 state:done verify:grep:check_action_pins.py -->
 <!-- id:S7-36 state:open owner:@cnliux since:1.0.43 -->
 
 ## 九、2026-12-17 代码审查轮遗留（未执行项）

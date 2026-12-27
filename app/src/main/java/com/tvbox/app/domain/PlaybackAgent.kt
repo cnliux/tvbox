@@ -274,6 +274,7 @@ data class PlaybackAgentSourceSelection(
     val sourceName: String? = null,
     val requestedSourceIndex: Int,
     val skippedRecentlyUnhealthyCount: Int = 0,
+    val episodeIndex: Int = 0,
 ) {
     val switchedFromRequested: Boolean
         get() = sourceIndex != requestedSourceIndex
@@ -293,13 +294,22 @@ class PlaybackAgent(
         if (sources.isEmpty()) return null
 
         val safeRequestedSourceIndex = requestedSourceIndex.coerceIn(0, sources.lastIndex)
-        val candidates = sources.indices.filter { sourceIndex ->
-            sources[sourceIndex].episodes.getOrNull(episodeIndex)?.url?.isNotBlank() == true
-        }
-        if (candidates.isEmpty()) return null
+        val requestedTitle = sources[safeRequestedSourceIndex].episodes.getOrNull(episodeIndex)?.title.orEmpty()
+        val candidateEpisodes = sources.indices.mapNotNull { sourceIndex ->
+            val targetEpisodeIndex = if (sourceIndex == safeRequestedSourceIndex) {
+                episodeIndex.takeIf { sources[sourceIndex].episodes.getOrNull(it)?.url?.isNotBlank() == true }
+            } else {
+                correspondingEpisodeIndex(sources[sourceIndex], requestedTitle, episodeIndex)
+                    ?.takeIf { sources[sourceIndex].episodes.getOrNull(it)?.url?.isNotBlank() == true }
+            }
+            targetEpisodeIndex?.let { sourceIndex to it }
+        }.toMap()
+        if (candidateEpisodes.isEmpty()) return null
+        val candidates = candidateEpisodes.keys.toList()
 
         val skippedRecentlyUnhealthyCount = candidates.count { sourceIndex ->
-            val key = playbackHealthKey(movie.id, episodeIndex, sources[sourceIndex])
+            val targetEpisodeIndex = candidateEpisodes.getValue(sourceIndex)
+            val key = playbackHealthKey(movie.id, targetEpisodeIndex, sources[sourceIndex])
             healthSnapshot.entryFor(key)?.isRecentlyUnhealthy(nowMs, unhealthyCooldownMs) == true
         }
         val selectedIndex = candidates
@@ -308,7 +318,7 @@ class PlaybackAgent(
                     sourceHealthScore(
                         movie = movie,
                         sourceIndex = sourceIndex,
-                        episodeIndex = episodeIndex,
+                        episodeIndex = candidateEpisodes.getValue(sourceIndex),
                         requestedSourceIndex = safeRequestedSourceIndex,
                         healthSnapshot = healthSnapshot,
                         nowMs = nowMs,
@@ -327,6 +337,7 @@ class PlaybackAgent(
             sourceName = sources[selectedIndex].name,
             requestedSourceIndex = safeRequestedSourceIndex,
             skippedRecentlyUnhealthyCount = skippedRecentlyUnhealthyCount,
+            episodeIndex = candidateEpisodes.getValue(selectedIndex),
         )
     }
 

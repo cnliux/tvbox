@@ -255,6 +255,14 @@ internal class DataStoreAppSettingsRepository(
         }
     }
 
+    /** 恢复出厂/清空偏好：通过 DataStore 受支持 API 清空，不直接删除活跃文件。 */
+    suspend fun clearAll() = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            dataStore.updateData { emptyPreferences() }
+            degradedRead = false
+        }
+    }
+
     override suspend fun getSpeedLatencies(): Map<String, Long?> = withContext(Dispatchers.IO) {
         if (migrationMarker.isMigrated()) {
             runCatching { decodeLegacySpeedLatencies(dataStore.data.first().rawSpeedLatencies(), json) { _, _ -> } }
@@ -440,11 +448,16 @@ internal class DataStoreAppSettingsRepository(
     companion object {
         private const val TAG = "DataStoreAppSettings"
 
+        @Volatile
+        private var sharedInstance: DataStoreAppSettingsRepository? = null
+
         fun create(context: Context): DataStoreAppSettingsRepository =
-            DataStoreAppSettingsRepository(
-                dataStore = context.appSettingsDataStore,
-                legacySource = DeferredLegacySettingsSource(context.applicationContext),
-                migrationMarker = SharedPreferencesLegacySettingsMigrationMarker(context.applicationContext),
-            )
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: DataStoreAppSettingsRepository(
+                    dataStore = context.appSettingsDataStore,
+                    legacySource = DeferredLegacySettingsSource(context.applicationContext),
+                    migrationMarker = SharedPreferencesLegacySettingsMigrationMarker(context.applicationContext),
+                ).also { sharedInstance = it }
+            }
     }
 }

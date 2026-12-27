@@ -12,6 +12,7 @@ import com.tvbox.app.spider.SpiderProxyServer
 import com.tvbox.app.spider.WebRuleRegistry
 import com.tvbox.app.spider.WebRuleSet
 import com.tvbox.app.util.TLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
@@ -179,26 +180,43 @@ private const val MAX_STRM_BYTES = 64 * 1024
  * 支持 `content://`（文件选择器）、`file://`、本地绝对路径与 http(s) 远程 strm。
  * 返回 null 表示不是 strm 或解析失败，调用方继续按普通地址处理。
  */
+private fun readBoundedText(input: java.io.InputStream, maxBytes: Int): String {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(4096)
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        val allowed = minOf(read, maxBytes - total)
+        if (allowed > 0) out.write(buffer, 0, allowed)
+        total += read
+        if (total >= maxBytes) break
+    }
+    return String(out.toByteArray(), Charsets.UTF_8)
+}
+
 private suspend fun resolveStrmTarget(context: Context, rawUrl: String): String? = withContext(Dispatchers.IO) {
-    val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)?.url ?: rawUrl
+    val decodedPlay = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
+    val decoded = decodedPlay?.url ?: rawUrl
     val path = decoded.substringBefore('?').substringBefore('#')
     if (!path.endsWith(".strm", ignoreCase = true)) return@withContext null
     runCatching {
         val text = when {
             decoded.startsWith("content://", ignoreCase = true) -> context.contentResolver
                 .openInputStream(android.net.Uri.parse(decoded))
-                ?.use { input -> input.reader(Charsets.UTF_8).readText() }
+                ?.use { input -> readBoundedText(input, MAX_STRM_BYTES) }
                 .orEmpty()
 
             decoded.startsWith("file://", ignoreCase = true) -> {
                 val file = android.net.Uri.parse(decoded).path?.let { java.io.File(it) } ?: return@runCatching null
                 if (!file.isFile) return@runCatching null
-                file.reader(Charsets.UTF_8).readText()
+                file.inputStream().use { input -> readBoundedText(input, MAX_STRM_BYTES) }
             }
 
             decoded.startsWith("http", ignoreCase = true) -> {
-                val request = okhttp3.Request.Builder().url(decoded).get().build()
-                com.tvbox.app.data.network.HttpClients.content.newCall(request).execute().use { response ->
+                val builder = okhttp3.Request.Builder().url(decoded).get()
+                decodedPlay?.headers?.forEach { (key, value) -> builder.header(key, value) }
+                com.tvbox.app.data.network.HttpClients.content.newCall(builder.build()).execute().use { response ->
                     if (!response.isSuccessful) return@runCatching null
                     response.peekBody(MAX_STRM_BYTES.toLong()).string()
                 }
@@ -207,10 +225,10 @@ private suspend fun resolveStrmTarget(context: Context, rawUrl: String): String?
             else -> {
                 val file = java.io.File(decoded)
                 if (!file.isFile) return@runCatching null
-                file.reader(Charsets.UTF_8).readText()
+                file.inputStream().use { input -> readBoundedText(input, MAX_STRM_BYTES) }
             }
         }
-        text.take(MAX_STRM_BYTES).lineSequence().map(String::trim)
+        text.lineSequence().map(String::trim)
             .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
     }.onFailure { TLog.w("PlaybackSniffer") { "strm 解析失败(${it.javaClass.simpleName})" } }.getOrNull()
 }
@@ -295,6 +313,7 @@ internal suspend fun resolvePlaybackTarget(
     if (rawUrl.isBlank()) return null
     // 每次解析前清掉上一轮的失败线索，避免把上一条线路的 HTTP 状态贴到这次失败上。
     com.tvbox.app.spider.SpiderRuntime.setLastFailureHint(null)
+    com.tvbox.app.spider.SpiderRuntime.setLastPlaybackMessage(null)
     // 磁力/电骡/迅雷链接不是 HTTP 资源，探测与嗅探都无意义（由播放页转外部客户端）。
     if (P2pLink.of(rawUrl) != null) return null
     // YouTube / TVBus 需要专门的解析与播放引擎（FongMi 分别用 newpipe 与 tvbus core），
@@ -437,12 +456,16 @@ private suspend fun resolvePageTarget(
         }
     }
     var pageMedia: String? = null
+    var pageMediaHeaders: Map<String, String> = baseHeaders
     for ((candidateUrl, candidateHeaders) in extractionTargets) {
         pageMedia = extractPageMediaUrl(candidateUrl, candidateHeaders)
-        if (pageMedia != null) break
+        if (pageMedia != null) {
+            pageMediaHeaders = candidateHeaders
+            break
+        }
     }
     if (pageMedia != null) {
-        val pageHeaders = normalizePlaybackHeaders(baseHeaders)
+        val pageHeaders = normalizePlaybackHeaders(baseHeaders + pageMediaHeaders)
         val pageMediaUrl = SpiderProxyServer.normalizePlaybackUrl(pageMedia)
         return PlaybackTarget(
             url = pageMediaUrl,
@@ -491,7 +514,7 @@ private suspend fun resolvePageTarget(
                 key.equals("User-Agent", ignoreCase = true)
         }
         val sniffedUrl = SpiderProxyServer.normalizePlaybackUrl(sniffed.url)
-        val mergedHeaders = normalizePlaybackHeaders(baseHeaders + sniffHeaders)
+        val mergedHeaders = normalizePlaybackHeaders(baseHeaders + targetHeaders + sniffHeaders)
         return PlaybackTarget(
             url = sniffedUrl,
             headers = mergedHeaders,
@@ -517,7 +540,7 @@ private suspend fun probeVodContainerMime(
 ): String {
     if (!url.startsWith("http", ignoreCase = true)) return ""
     // 带明确扩展名交由 media3 自行判断（probeLiveLineMimeType 内部对已知扩展名也直接返回未知）。
-    if (url.substringBefore('?').substringBefore('#').contains('.')) return ""
+    if (com.tvbox.app.domain.hasKnownMediaExtension(url)) return ""
     return com.tvbox.app.domain.probeLiveLineMimeType(url, headers)
 }
 
@@ -640,6 +663,7 @@ internal object PlaybackSniffer {
             webView.loadUrl(pageUrl, headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
             withTimeoutOrNull(timeoutMs) { result.await() }
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             TLog.w(TAG) { "嗅探异常：${t.message}" }
             null
         } finally {

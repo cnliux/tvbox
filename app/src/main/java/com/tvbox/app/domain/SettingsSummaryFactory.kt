@@ -150,6 +150,12 @@ fun settingsEntriesFrom(settings: AppSettings): List<SettingEntry> = listOf(
         valueSummary = if (settings.searchHistoryTtlDays <= 0) "永久" else "${settings.searchHistoryTtlDays} 天",
     ),
     SettingEntry(
+        id = "watch_history_ttl",
+        group = SettingGroup.Advanced,
+        label = "观看历史保留天数",
+        valueSummary = if (settings.watchHistoryTtlDays <= 0) "永久" else "${settings.watchHistoryTtlDays} 天",
+    ),
+    SettingEntry(
         id = "auto_next_countdown",
         group = SettingGroup.Playback,
         label = "续播倒计时",

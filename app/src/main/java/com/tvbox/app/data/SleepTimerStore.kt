@@ -4,8 +4,8 @@ import android.content.Context
 
 /** 定时关闭的到期时间持久化：仅保存分钟档位与 deadline，重启后可继续倒计时。 */
 class SleepTimerStore(context: Context) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs by lazy { appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE) }
 
     fun load(): Pair<Int, Long>? {
         val deadline = prefs.getLong(KEY_DEADLINE, 0L)

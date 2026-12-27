@@ -43,7 +43,10 @@ jobs:
         run: python3 tools/diagnose_compile_errors.py --log build/compile-debug.log
 
       - name: Unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee build/test-debug.log
+        run: |
+          mkdir -p build
+          set -o pipefail
+          ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee build/test-debug.log
 
       # Linux 单测失败时，Windows 本地往往全绿（平台/时序相关 flaky）。
       # 这里把失败测试的类名+方法+断言摘要用 ::error:: annotation 输出，
@@ -63,6 +66,18 @@ jobs:
 
       - name: Action pin gate (S4-20)
         run: python3 tools/check_action_pins.py --root .
+
+      - name: Guardrails
+        run: bash tools/verify_guardrails.sh
+
+      - name: Static audit (P1 fail)
+        run: python3 tools/audit_all.py --fail-on P1
+
+      - name: Golden schema gate
+        run: bash tools/check_schema.sh
+
+      - name: Timeout gate
+        run: python3 tools/check_timeouts.py --root .
 
       - name: Pending items / TODO lint (S8-44)
         run: python3 tools/pending_todo_lint.py --root .

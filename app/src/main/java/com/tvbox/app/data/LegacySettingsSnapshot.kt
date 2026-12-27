@@ -115,7 +115,10 @@ internal object SettingsStorageKeys {
     // S1-06：历史记录策略、TTL 与访客模式。
     const val HISTORY_POLICY = "history_policy"
     const val SEARCH_HISTORY_TTL_DAYS = "search_history_ttl_days"
+    const val WATCH_HISTORY_TTL_DAYS = "watch_history_ttl_days"
     const val GUEST_MODE_ACTIVE = "guest_mode_active"
+    const val TV_DLNA_RENDERER_ENABLED = "tv_dlna_renderer_enabled"
+    const val MERGE_MULTI_SOURCE_ENABLED = "merge_multi_source_enabled"
     // 源失败熔断（连续超时自动休眠，对照设置页方案）。
     const val SOURCE_CIRCUIT_BREAKER = "source_circuit_breaker"
     // 手机端设置中心 v2 新增键。
@@ -359,7 +362,10 @@ internal fun readLegacySettings(
         crashLogLocalOnly = boolean(SettingsStorageKeys.CRASH_LOG_LOCAL_ONLY, true),
         historyPolicy = HistoryPolicy.fromStorageKey(string(SettingsStorageKeys.HISTORY_POLICY, HistoryPolicy.FULL.storageKey)),
         searchHistoryTtlDays = int(SettingsStorageKeys.SEARCH_HISTORY_TTL_DAYS, 30).coerceIn(0, 365),
+        watchHistoryTtlDays = int(SettingsStorageKeys.WATCH_HISTORY_TTL_DAYS, 30).coerceIn(0, 365),
         guestModeActive = boolean(SettingsStorageKeys.GUEST_MODE_ACTIVE, false),
+        tvDlnaRendererEnabled = boolean(SettingsStorageKeys.TV_DLNA_RENDERER_ENABLED, true),
+        mergeMultiSourceEnabled = boolean(SettingsStorageKeys.MERGE_MULTI_SOURCE_ENABLED, false),
     )
 }
 

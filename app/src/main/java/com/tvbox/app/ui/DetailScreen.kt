@@ -438,7 +438,11 @@ private fun detailNewEpisodeHint(
     if (total <= 0) return null
     val newCount = total - (item.episodeIndex + 1)
     if (newCount <= 0) return null
-    return NewEpisodeHint("更新至 $total 集", confirmed = true)
+    val confirmed = item.hasConfirmedNewerTotal
+    return NewEpisodeHint(
+        label = if (confirmed) "更新至 $total 集" else "+$newCount 集",
+        confirmed = confirmed,
+    )
 }
 
 /** 点击新剧集 badge 后的跳转动作：跳到下一条未看的新集；无有效历史记录时返回 null。 */
@@ -703,30 +707,4 @@ private fun EpisodeButton(
  * 长简介会把下方的选集挤出首屏，所以默认折叠；展开按钮用 TextButton 而不是让整段文字
  * 可点击——电视端只有可聚焦控件才能用遥控选中，纯文字点击在遥控上完全做不到。
  */
-@Composable
-private fun CollapsibleDescription(
-    text: String,
-    collapsedLines: Int,
-    extra: (@Composable () -> Unit)? = null,
-) {
-    var expanded by remember(text) { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (expanded && extra != null) {
-            extra()
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-        Text(
-            text = text,
-            color = TvColors.TextSecondary,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
-            overflow = TextOverflow.Ellipsis,
-        )
-        TextButton(
-            onClick = { expanded = !expanded },
-            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-        ) {
-            Text(if (expanded) "收起详情" else "展开详情")
-        }
-    }
-}
+

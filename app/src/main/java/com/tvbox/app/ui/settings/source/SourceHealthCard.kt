@@ -219,8 +219,7 @@ fun SourceHealthCardDialog(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .clickable(role = Role.Button, onClick = onDismiss),
+            .clip(cardShape),
         shape = cardShape,
         color = TvColors.SurfaceRaised,
     ) {

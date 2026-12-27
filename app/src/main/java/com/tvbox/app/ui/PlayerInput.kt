@@ -92,7 +92,6 @@ internal data class PlayerTouchCapabilities(
     val longPressSpeed: Boolean = true,
     val brightness: Boolean = true,
     val volume: Boolean = true,
-    val lock: Boolean = true,
     val verticalSwipeEnabled: Boolean = true,
     /** 上下滑不再要求「垂直方向占优」；关闭上下滑时仍把这类拖动视为误触，不触发单击。 */
     val verticalSwipeLoose: Boolean = false,
@@ -117,7 +116,7 @@ internal data class PlayerTouchCapabilities(
     val sensitivity: Int = 1,
     /** 横屏握持时底部边缘不响应进度手势。 */
     val edgeGuardEnabled: Boolean = true,
-    /** 手势锁开关：关闭时控制栏不提供锁定入口。 */
+    /** 手势锁开关：开启时只保留单击唤出控制栏，其余手势全部禁用。 */
     val gestureLockEnabled: Boolean = false,
 ) {
     // 旧字段与新开关取交集，保证只设置旧字段的直播页行为完全不变。
@@ -167,6 +166,10 @@ internal class PlayerTouchGestureHandler(
     var doubleTapSeekMs: Long = DOUBLE_TAP_SEEK_MS
 
     override fun onTouch(view: View, event: MotionEvent): Boolean {
+        if (capabilities.gestureLockEnabled) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) callbacks.onToggleControls()
+            return true
+        }
         val width = view.width
         val height = view.height
         val density = view.context.resources.displayMetrics.density
@@ -179,6 +182,7 @@ internal class PlayerTouchGestureHandler(
         val gestureSlop = (touchSlop(view) / factor).toInt().coerceAtLeast(1)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelPendingSingleTap()
                 state.pinching = false
                 state.pinchDistance = 0f
                 state.topSwipeBackTriggered = false
@@ -333,10 +337,12 @@ internal class PlayerTouchGestureHandler(
                 val canDoubleTapCenter = capabilities.doubleTapSeek && capabilities.doubleTapCenterEnabled
                 val doubleTapPossible = canDoubleTapSide || canDoubleTapCenter
                 val isDoubleTap = doubleTapPossible &&
+                    state.lastTapUpTimeMs >= 0L &&
                     event.eventTime - state.lastTapUpTimeMs <= ViewConfiguration.getDoubleTapTimeout().toLong() &&
                     distance <= gestureSlop * gestureSlop
                 if (isDoubleTap) {
-                    state.lastTapUpTimeMs = 0L
+                    cancelPendingSingleTap()
+                    state.lastTapUpTimeMs = -1L
                     val stepSeconds = (doubleTapSeekMs / 1_000L).coerceAtLeast(1L)
                     when {
                         canDoubleTapSide && event.x < width / 3f ->
@@ -428,7 +434,7 @@ private class PlayerTouchGestureState {
     var longPressActive: Boolean = false
     var longPressRunnable: Runnable? = null
     var singleTapRunnable: Runnable? = null
-    var lastTapUpTimeMs: Long = 0L
+    var lastTapUpTimeMs: Long = -1L
     var lastTapX: Float = 0f
     var lastTapY: Float = 0f
     var originalSpeed: Float = 1f

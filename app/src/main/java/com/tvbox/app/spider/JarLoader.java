@@ -266,6 +266,11 @@ public class JarLoader {
                 SpiderJarLog.INSTANCE.failure("jar 下载失败 key=" + loaderKey + " err=" + e.getMessage());
                 return;
             }
+            if (!hash.isEmpty() && !verifyFile(file, hashType, hash)) {
+                SpiderDebug.log("jar", "hash mismatch before load key=%s type=%s", loaderKey, hashType);
+                SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，拒绝加载 key=" + loaderKey + " type=" + hashType);
+                return;
+            }
             String trustType = hash.isEmpty() ? "none" : hashType;
             if (trustDecider == null || !trustDecider.confirm(url, trustType, hash, file)) {
                 SpiderDebug.log("jar", "remote jar not trusted key=%s", loaderKey);
@@ -281,7 +286,7 @@ public class JarLoader {
                 return;
             }
             File file = new File(url.substring("file://".length()));
-            if (!verify(file, hashType, hash)) {
+            if (!verifyFile(file, hashType, hash)) {
                 SpiderDebug.log("jar", "file jar hash mismatch key=%s", loaderKey);
                 SpiderJarLog.INSTANCE.failure("jar 本地文件 hash 校验失败 key=" + loaderKey);
                 return;
@@ -299,50 +304,44 @@ public class JarLoader {
 
     /**
      * 确保缓存 jar 可用：
-     * - 缓存存在且声明 hash 未变化（或本身无 hash）：直接复用，不再重下；
-     * - 声明 hash 变化：先下载到临时文件，校验通过才原子替换，避免删除正在被类加载器使用的 jar；
-     * - 新下载仍与声明不一致（生态常见）：保留已有缓存并按声明继续加载，仅记录一次声明避免反复重下。
+     * - 声明了 hash：缓存与下载结果都必须通过校验；校验失败删除临时文件并拒绝加载；
+     * - 未声明 hash：允许复用已有缓存；下载失败时保留已有缓存（兼容无 hash 的生态 jar）；
+     * - 只有校验通过（或无 hash）才写 stamp，避免把错误声明记成“已校验”。
      */
     private void ensureJar(File file, String url, String hashType, String hash, String loaderKey) throws IOException {
         String declared = hash == null ? "" : hash.trim();
+        boolean hasDeclared = !declared.isEmpty();
         boolean cached = file.isFile() && file.length() > 0;
         File parent = file.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
         File stamp = new File(parent, file.getName() + ".declared");
         String storedDeclared = stamp.isFile() ? readText(stamp).trim() : "";
         if (cached) {
-            if (declared.isEmpty() || declared.equalsIgnoreCase(storedDeclared)) return;
-            if (verify(file, hashType, declared)) {
-                writeStamp(stamp, declared);
+            if (!hasDeclared) return;
+            if (verifyFile(file, hashType, declared)) {
+                if (!declared.equalsIgnoreCase(storedDeclared)) writeStamp(stamp, declared);
                 return;
             }
+            // 缓存与声明不一致：必须重新下载并通过校验，不能继续使用旧缓存。
         }
         File tmp = new File(parent, file.getName() + ".tmp");
         try {
             download(url, tmp);
-            boolean verified = declared.isEmpty() || verify(tmp, hashType, declared);
-            if (!cached) {
-                replaceFile(tmp, file);
-                writeStamp(stamp, declared);
-                if (!declared.isEmpty() && !verified) {
-                    // 与 FongMi 对齐：hash 只作缓存命中判断，不作为加载门槛；jar 仍必须通过信任白名单。
-                    SpiderDebug.log("jar", "hash mismatch (continue) key=%s type=%s", loaderKey, hashType);
-                    SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，按配置声明继续加载 key=" + loaderKey + " type=" + hashType);
-                }
-            } else if (verified) {
-                replaceFile(tmp, file);
-                writeStamp(stamp, declared);
-            } else {
+            if (hasDeclared && !verifyFile(tmp, hashType, declared)) {
                 deleteQuietly(tmp);
-                writeStamp(stamp, declared);
-                SpiderDebug.log("jar", "hash mismatch (keep cached) key=%s type=%s", loaderKey, hashType);
-                SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，沿用缓存 key=" + loaderKey + " type=" + hashType);
+                SpiderDebug.log("jar", "hash mismatch (reject) key=%s type=%s", loaderKey, hashType);
+                SpiderJarLog.INSTANCE.failure("jar hash 与声明不一致，拒绝加载 key=" + loaderKey + " type=" + hashType);
+                throw new IOException("jar hash mismatch");
             }
+            replaceFile(tmp, file);
+            writeStamp(stamp, declared);
         } catch (IOException e) {
             deleteQuietly(tmp);
-            if (!cached) throw e;
-            SpiderDebug.log("jar", "download failed, keep cached key=%s err=%s", loaderKey, e.getMessage());
-            writeStamp(stamp, declared);
+            if (cached && !hasDeclared) {
+                SpiderDebug.log("jar", "download failed, keep cached key=%s err=%s", loaderKey, e.getMessage());
+                return;
+            }
+            throw e;
         }
     }
 
@@ -417,8 +416,9 @@ public class JarLoader {
         }
     }
 
-    private boolean verify(File file, String type, String hash) {
-        if (file == null || !file.isFile() || hash == null || hash.startsWith("http")) return false;
+    /** 校验文件实际哈希；供加载器与信任锚点共用，避免只比对配置声明值。 */
+    public static boolean verifyFile(File file, String type, String hash) {
+        if (file == null || !file.isFile() || hash == null || hash.trim().isEmpty() || hash.startsWith("http")) return false;
         try {
             String actual = hashFile(file, "sha256".equalsIgnoreCase(type) ? "SHA-256" : "MD5");
             return actual.equalsIgnoreCase(hash.trim());

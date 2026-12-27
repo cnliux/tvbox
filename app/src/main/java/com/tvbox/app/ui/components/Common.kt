@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -425,6 +426,7 @@ fun MediaCard(
     }
     // 用局部变量避免在语义块里与 androidx.compose.ui.semantics.onClick 同名。
     val activateCard = onClick
+    val latestOnClick by rememberUpdatedState(onClick)
     BoxWithConstraints(
         modifier = modifier
             .tvFocusScale(
@@ -438,7 +440,7 @@ fun MediaCard(
             .alpha(pressAlpha)
             .then(
                 if (touchMode) {
-                    Modifier.pointerInput(onClick) {
+                    Modifier.pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
                                 pressed = true
@@ -448,7 +450,7 @@ fun MediaCard(
                                     pressed = false
                                 }
                             },
-                            onTap = { onClick() },
+                            onTap = { latestOnClick() },
                         )
                     }
                 } else {
@@ -955,21 +957,30 @@ fun SmallMeta(text: String, modifier: Modifier = Modifier) {
 fun CollapsibleDescription(
     text: String,
     collapsedLines: Int,
+    extra: (@Composable () -> Unit)? = null,
 ) {
     var expanded by remember(text) { mutableStateOf(false) }
+    var hasOverflow by remember(text) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (expanded && extra != null) {
+            extra()
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         Text(
             text = text,
             color = TvColors.TextSecondary,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result -> hasOverflow = result.hasVisualOverflow },
         )
-        TextButton(
-            onClick = { expanded = !expanded },
-            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-        ) {
-            Text(if (expanded) "收起介绍" else "展开介绍")
+        if (expanded || hasOverflow) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+            ) {
+                Text(if (expanded) "收起介绍" else "展开介绍")
+            }
         }
     }
 }

@@ -85,12 +85,16 @@ internal object SleepTimer {
 
     /** 恢复上次未到期的倒计时；已过期则清掉快照，不会在重启后补触发一次熄屏。 */
     fun restore() {
-        val (minutes, deadline) = store?.load() ?: return
-        if (deadline <= System.currentTimeMillis()) {
-            store?.clear()
-            return
+        val currentStore = store ?: return
+        scope.launch {
+            val loaded = kotlinx.coroutines.withContext(Dispatchers.IO) { currentStore.load() } ?: return@launch
+            val (minutes, deadline) = loaded
+            if (deadline <= System.currentTimeMillis()) {
+                kotlinx.coroutines.withContext(Dispatchers.IO) { currentStore.clear() }
+                return@launch
+            }
+            startWithDeadline(minutes, deadline)
         }
-        startWithDeadline(minutes, deadline)
     }
 
     /** 选择档位：minutes <= 0 视为关闭；重复调用以最后一次为准（可续期/改档）。 */
@@ -100,7 +104,7 @@ internal object SleepTimer {
             ticker = null
             activeMinutes = 0
             remainingMs = 0L
-            store?.clear()
+            store?.let { currentStore -> scope.launch(Dispatchers.IO) { currentStore.clear() } }
             return
         }
         startWithDeadline(minutes, System.currentTimeMillis() + minutes * 60_000L)
@@ -111,7 +115,7 @@ internal object SleepTimer {
         activeMinutes = minutes
         deadlineMs = deadline
         remainingMs = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
-        store?.save(minutes, deadline)
+        store?.let { currentStore -> scope.launch(Dispatchers.IO) { currentStore.save(minutes, deadline) } }
         ticker = scope.launch {
             while (true) {
                 val left = deadlineMs - System.currentTimeMillis()
@@ -129,7 +133,7 @@ internal object SleepTimer {
         activeMinutes = 0
         remainingMs = 0L
         ticker = null
-        store?.clear()
+        store?.let { currentStore -> scope.launch(Dispatchers.IO) { currentStore.clear() } }
         runCatching { onFire?.invoke() }
     }
 

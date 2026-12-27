@@ -129,6 +129,13 @@ interface HistoryRepository {
     /** 删除单条观看记录（按来源 + 影片 id），返回删除后的最新列表。 */
     suspend fun removeHistoryItem(apiLineId: String, movieId: Int): List<WatchHistoryItem>
 
+    /** 批量删除观看记录：默认逐条委托，实现可覆盖为一次读写。 */
+    suspend fun removeHistoryItems(items: List<Pair<String, Int>>): List<WatchHistoryItem> {
+        var latest = getHistory()
+        items.forEach { (apiLineId, movieId) -> latest = removeHistoryItem(apiLineId, movieId) }
+        return latest
+    }
+
     /**
      * 把历史记录改挂到新源（原源失效、跨源同名续播成功后「记住新源」）。
      * 进度/集位/时长原样携带；若新源下已存在同片记录则删除旧记录避免重复。

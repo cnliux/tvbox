@@ -1,13 +1,14 @@
 package com.tvbox.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * v1.0.66：verifyUpdateApk 已删除，安装链路不再做 SHA-256 阻断。
- * 这里只锁定仍被清单记录/日志使用的 updateApkSha256 计算正确性。
+ * 安装链路恢复 SHA-256 阻断校验：锁定哈希计算与 verifyUpdateApk 的拒绝/放行行为。
  */
 class UpdateApkFilesTest {
 
@@ -42,6 +43,21 @@ class UpdateApkFilesTest {
         } finally {
             a.delete()
             b.delete()
+        }
+    }
+
+    @Test
+    fun verifyUpdateApkRequiresMatchingHashAndSize() {
+        val apk = tempApk("apk-bytes".toByteArray())
+        try {
+            val sha = updateApkSha256(apk)
+            assertTrue(verifyUpdateApk(apk, sha, apk.length()))
+            assertFalse(verifyUpdateApk(apk, sha, apk.length() + 1))
+            assertFalse(verifyUpdateApk(apk, "0".repeat(64), apk.length()))
+            assertFalse(verifyUpdateApk(apk, "", apk.length()))
+            assertFalse(verifyUpdateApk(apk, "not-a-sha", apk.length()))
+        } finally {
+            apk.delete()
         }
     }
 }

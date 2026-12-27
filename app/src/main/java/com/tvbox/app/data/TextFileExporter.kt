@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import com.tvbox.app.data.network.HttpClients
 import com.tvbox.app.data.network.NetworkException
@@ -245,10 +246,11 @@ internal class SourceConfigFetcher {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            throw IOException(
-                "获取订阅失败：${error.message ?: "网络不可用"}（${displayHostOf(endpoint.url)}）",
-                error,
-            )
+            val reason = when (error) {
+                is NetworkException.Http -> "HTTP ${error.statusCode}"
+                else -> "网络不可用"
+            }
+            throw IOException("获取订阅失败：$reason（${displayHostOf(endpoint.url)}）", error)
         }
         if (!looksLikeHtmlPage(body)) return@withContext FetchedSourceConfig(endpoint.url, body)
         val resolved = resolveSubscriptionPage(endpoint.url, body, userAgent, otherHeaders)
@@ -268,11 +270,14 @@ internal class SourceConfigFetcher {
         if (candidates.isEmpty()) return null
         return coroutineScope {
             val results = Channel<FetchedSourceConfig>(Channel.UNLIMITED)
+            val gate = kotlinx.coroutines.sync.Semaphore(MAX_PAGE_FETCH_CONCURRENCY)
             val jobs = candidates.map { candidate ->
                 launch {
                     val body = try {
-                        withTimeoutOrNull(PAGE_RESOLVE_TIMEOUT_MS) {
-                            fetchBody(candidate, userAgent, otherHeaders, NetworkRetryPolicy.None)
+                        gate.withPermit {
+                            withTimeoutOrNull(PAGE_RESOLVE_TIMEOUT_MS) {
+                                fetchBody(candidate, userAgent, otherHeaders, NetworkRetryPolicy.None, PAGE_CANDIDATE_MAX_BYTES)
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -295,6 +300,7 @@ internal class SourceConfigFetcher {
         userAgent: String?,
         otherHeaders: Map<String, String>,
         retryPolicy: NetworkRetryPolicy,
+        maxBytes: Long = MAX_PAYLOAD_BYTES,
     ): String {
         // 与 TVBox Decoder 同口径：跟随重定向、UA 标识、BOM 去除、20MB 上限。
         // userAgent 为 null 时不写 UA 头，OkHttp 会自带 `okhttp/<version>`（FongMi 行为）。
@@ -310,15 +316,15 @@ internal class SourceConfigFetcher {
                 // 直接按它预分配会先 OOM，等不到下面的大小校验。
                 if (body.contentLength() > 0) {
                     bufferOut = java.io.ByteArrayOutputStream(
-                        body.contentLength().coerceAtMost(MAX_PAYLOAD_BYTES).toInt(),
+                        body.contentLength().coerceAtMost(maxBytes).toInt(),
                     )
                 }
                 while (true) {
                     val read = stream.read(buffer)
                     if (read <= 0) break
                     size += read
-                    if (size > MAX_PAYLOAD_BYTES) {
-                        throw IOException("订阅内容超过 20MB，请检查订阅地址")
+                    if (size > maxBytes) {
+                        throw IOException("订阅内容超过大小上限，请检查订阅地址")
                     }
                     bufferOut.write(buffer, 0, read)
                 }
@@ -343,5 +349,7 @@ internal class SourceConfigFetcher {
 
     private companion object {
         const val MAX_PAYLOAD_BYTES = 20L * 1024 * 1024
+        const val PAGE_CANDIDATE_MAX_BYTES = 4L * 1024 * 1024
+        const val MAX_PAGE_FETCH_CONCURRENCY = 3
     }
 }

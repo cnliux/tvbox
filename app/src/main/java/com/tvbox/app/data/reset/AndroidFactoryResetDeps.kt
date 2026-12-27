@@ -48,8 +48,8 @@ object ResetPathPolicy {
     fun resolveTier(tier: ResetTier, baseDir: File, cacheDir: File): List<File> {
         val files = mutableListOf<File>()
 
-        // 偏好档：DataStore 偏好 + 共享偏好文件。
-        files += File(baseDir, DATASTORE_PREFS_RELATIVE)
+        // 偏好档：DataStore 由 DataStoreAppSettingsRepository.clearAll() 清空，
+        // 这里只列 SharedPreferences 文件，避免直接删除活跃 DataStore 文件。
         files += SHARED_PREFS_NAMES.map { File(baseDir, "shared_prefs/$it.xml") }
 
         if (tier == ResetTier.PreferencesSourcesNetwork || tier == ResetTier.All) {
@@ -141,18 +141,19 @@ class AndroidFactoryResetDeps(
 
     override suspend fun clearPreferences() {
         val tier = ResetTier.PreferencesOnly
+        com.tvbox.app.data.DataStoreAppSettingsRepository.create(appContext).clearAll()
         val targets = ResetPathPolicy.resolveTier(tier, filesDir, cacheDir)
-        val deleted = deleteFiles(targets)
+        val (deleted, failed) = deleteFiles(targets)
         clearSharedPreferences(tier)
-        writeAudit(tier, deleted, emptyList())
+        writeAudit(tier, deleted, failed)
     }
 
     override suspend fun clearSources() {
         val tier = ResetTier.PreferencesSourcesNetwork
         val targets = ResetPathPolicy.resolveTier(tier, filesDir, cacheDir)
-        val deleted = deleteFiles(targets)
+        val (deleted, failed) = deleteFiles(targets)
         clearSharedPreferences(tier)
-        writeAudit(tier, deleted, emptyList())
+        writeAudit(tier, deleted, failed)
     }
 
     override suspend fun clearNetworkCaches() {
@@ -167,8 +168,8 @@ class AndroidFactoryResetDeps(
             File(cacheDir, "covers"),
             File(cacheDir, "diagnostics"),
         ).filter { ResetPathPolicy.isUnder(it, listOf(filesDir, cacheDir)) }
-        val deleted = deleteFiles(cacheTargets)
-        writeAudit(tier, deleted, emptyList())
+        val (deleted, failed) = deleteFiles(cacheTargets)
+        writeAudit(tier, deleted, failed)
     }
 
     override suspend fun clearPlaybackHistory() {
@@ -178,32 +179,31 @@ class AndroidFactoryResetDeps(
             File(cacheDir, "thumbnails"),
             File(filesDir, "history"),
         ).filter { ResetPathPolicy.isUnder(it, listOf(filesDir, cacheDir)) }
-        val deleted = deleteFiles(targets)
-        clearSharedPreferences(tier)
-        writeAudit(tier, deleted, emptyList())
+        val (deleted, failed) = deleteFiles(targets)
+        PrefsRegistry.wipeNames(appContext, listOf("watch_history"))
+        writeAudit(tier, deleted, failed)
     }
 
-    /** 删除白名单内的文件/目录；返回成功删除的路径，失败路径被记录但不抛出。 */
-    private fun deleteFiles(targets: List<File>): List<String> {
+    /** 删除白名单内的文件/目录；返回成功删除与失败路径，失败不抛出。 */
+    private fun deleteFiles(targets: List<File>): Pair<List<String>, List<String>> {
         val deleted = mutableListOf<String>()
+        val failed = mutableListOf<String>()
         for (target in targets) {
             try {
                 if (!ResetPathPolicy.isUnder(target, listOf(filesDir, cacheDir))) {
-                    // 越界：拒绝，不删除。
+                    failed += target.absolutePath
                     continue
                 }
                 val removed = when {
                     target.isDirectory -> target.deleteRecursively()
                     else -> target.delete()
                 }
-                if (removed) {
-                    deleted += target.absolutePath
-                }
+                if (removed) deleted += target.absolutePath else failed += target.absolutePath
             } catch (_: Exception) {
-                // 单文件失败不中断整体流程。
+                failed += target.absolutePath
             }
         }
-        return deleted
+        return deleted to failed
     }
 
     /** 逐个清空白名单内的 SharedPreferences；失败不抛出。 */

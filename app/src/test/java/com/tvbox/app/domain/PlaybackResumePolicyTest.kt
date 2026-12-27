@@ -109,6 +109,19 @@ class PlaybackResumePolicyTest {
     }
 
     @Test
+    fun progressEqualToDurationClampsBeforeTail() {
+        val result = resolveResumePosition(
+            savedPositionMs = 100_000L,
+            playerPositionMs = 0L,
+            durationMs = 100_000L,
+            isPrepared = false,
+            sourceChanged = false,
+        )
+        assertEquals(98_000L, result.positionMs)
+        assertTrue(result.clampedToDuration)
+    }
+
+    @Test
     fun retryKeepsTheLargerValidPosition() {
         assertEquals(90_000L, positionForRetry(savedPositionMs = 90_000L, playerPositionMs = 0L))
         assertEquals(95_000L, positionForRetry(savedPositionMs = 90_000L, playerPositionMs = 95_000L))

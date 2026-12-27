@@ -73,6 +73,8 @@ interface AppUpdateRepository {
     /** 用户放弃保存安装包时撤销“仅手动安装”标记，恢复后续自动安装行为。 */
     suspend fun clearManualInstall(apkPath: String) {}
     suspend fun exportUpdateApk(apkPath: String, destination: Uri?): String = throw IOException("暂不支持保存安装包")
+    /** 安装前校验下载包：清单 SHA-256 与大小必须匹配。 */
+    suspend fun verifyDownloadedApk(apkPath: String): Boolean = false
 
     /**
      * 安装前设置导出：读取 updateExportBeforeInstall，开启时用现有文本导出器写出 UA/设置敏感项。
@@ -143,6 +145,17 @@ class DefaultAppUpdateRepository(
         private var prewarmedDownloadPrefs: android.content.SharedPreferences? = null
         @Volatile
         private var prewarmedCdnPrefs: android.content.SharedPreferences? = null
+        @Volatile
+        private var sharedInstance: DefaultAppUpdateRepository? = null
+
+        /** 进程级共享实例：避免 Activity 与 ViewModel 各建一份导致下载互斥锁与连接池失效。 */
+        fun get(
+            context: Context,
+            settingsProvider: suspend () -> AppSettings = { AppSettings() },
+        ): DefaultAppUpdateRepository =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: DefaultAppUpdateRepository(context, settingsProvider).also { sharedInstance = it }
+            }
 
         /** 预热入口——应在后台线程（Application.onCreate 的 IO 协程）调用，幂等可重入。 */
         fun warmUp(context: Context) {
@@ -288,7 +301,7 @@ class DefaultAppUpdateRepository(
         }
         if (resumed != null) {
             requireSecureOtaUrl(resumed.downloadUrl, "续传安装包地址")
-            return@withContext runDownloadTask(resumed, update, progressGate::onProgress)
+            return@withContext runDownloadTask(resumed, progressGate::onProgress)
         }
 
         if (update.apkUrl.isBlank()) throw IOException("安装包地址为空")
@@ -314,7 +327,7 @@ class DefaultAppUpdateRepository(
             val startedAtMs = System.currentTimeMillis()
             val task = prepareTask(update, candidate, index)
             try {
-                val apk = runDownloadTask(task, update, progressGate::onProgress)
+                val apk = runDownloadTask(task, progressGate::onProgress)
                 recordCdnSuccess(candidate.id, System.currentTimeMillis() - startedAtMs)
                 return@withContext apk
             } catch (cancelled: CancellationException) {
@@ -358,6 +371,9 @@ class DefaultAppUpdateRepository(
             .forEach { path -> runCatching { File(path).delete() } }
     }
 
+    private fun verifyTaskApk(file: File, manifest: UpdateManifestDto): Boolean =
+        verifyUpdateApk(file, manifest.apkSha256, manifest.apkSize)
+
     private fun cleanupDownloadTask(task: PendingSystemDownload) {
         if (task.id > 0) runCatching { downloadManager?.remove(task.id) }
         cleanupDownloadFiles(task.filePath)
@@ -373,100 +389,32 @@ class DefaultAppUpdateRepository(
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("无法创建更新下载目录")
         val suffix = if (attemptIndex == 0) "" else "-cdn$attemptIndex"
         val target = File(directory, "JuheVideo-${update.versionCode}-${System.currentTimeMillis()}$suffix.apk")
-        val id = try {
-            val availableManager = downloadManager ?: throw IOException("系统下载组件不可用")
-            availableManager.enqueue(DownloadManager.Request(Uri.parse(candidate.url))
-                .setTitle("聚合视频 ${update.versionName}")
-                .setDescription("应用更新正在后台下载")
-                .setMimeType("application/vnd.android.package-archive")
-                .addRequestHeader("User-Agent", USER_AGENT)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationUri(Uri.fromFile(target)))
-        } catch (error: Exception) {
-            TLog.w("TVBoxUpdate") { "System downloader unavailable; using app download: ${logSafeText(error.message)} (${error::class.simpleName})" }
-            0L
-        }
+        // 统一走应用内下载服务：它挂 OtaCleartextRedirectGuard，避免系统 DownloadManager
+        // 自行跟随 HTTPS→HTTP 降级重定向。
         PendingSystemDownload(
-            id = id,
+            id = 0L,
             filePath = target.absolutePath,
             manifest = update.toManifestDto(),
-            appDownloader = id == 0L,
+            appDownloader = true,
             activeUrl = candidate.url,
         ).also(::saveTask)
     }
 
-    /** 执行单条线路的下载与校验；失败时清理该线路的任务（含系统下载任务）。 */
+    /** 执行单条线路的下载与校验；失败时清理该线路的任务。 */
     private suspend fun runDownloadTask(
         task: PendingSystemDownload,
-        update: AppUpdate,
         onProgress: (Int) -> Unit,
     ): File {
         var currentTask = task
         try {
-            if (currentTask.appDownloader) return downloadInApp(currentTask, onProgress)
-            var lastProgress = Int.MIN_VALUE
-            // 假死兜底：字节数持续无变化（含始终为 0）超过阈值即快速失败并切换下一条线路，
-            // 不必等 15 分钟整体截止；status 长期停在 PENDING/RUNNING 的假死在这里被截断。
-            var lastReceived = 0L
-            val startedAtMs = System.currentTimeMillis()
-            var lastReceivedChangeAtMs = startedAtMs
-            // 整体截止时间：状态长期停在 PENDING/PAUSED/RUNNING 时不能永久轮询。
-            val deadlineMs = startedAtMs + DOWNLOAD_TIMEOUT_MS
-            while (true) {
-                if (System.currentTimeMillis() > deadlineMs) {
-                    throw IOException("更新下载超时，请检查网络后重试")
-                }
-                var status = DownloadManager.STATUS_PENDING
-                var reason = 0
-                var received = 0L
-                var total = update.apkSize
-                try {
-                    val availableManager = downloadManager ?: throw IOException("系统下载组件不可用")
-                    availableManager.query(DownloadManager.Query().setFilterById(currentTask.id)).use { cursor ->
-                        if (cursor == null || !cursor.moveToFirst()) throw IOException("系统下载任务已失效")
-                        status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                        reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                        received = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                        total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)).takeIf { it > 0 } ?: total
-                    }
-                } catch (error: Exception) {
-                    TLog.w("TVBoxUpdate") { "Cannot observe system download; switching to app download: ${logSafeText(error.message)} (${error::class.simpleName})" }
-                    // Separate paths prevent an old system job from writing into the fallback file.
-                    currentTask = currentTask.copy(id = 0, appDownloader = true, filePath = "${currentTask.filePath}.fallback.apk")
-                    downloadMutex.withLock { saveTask(currentTask) }
-                    return downloadInApp(currentTask, onProgress)
-                }
-                if (status == DownloadManager.STATUS_FAILED) {
-                    // #321：把系统失败码换算成可明确归因的文案；空间不足 / 签名冲突给出具体提示，
-                    // 其余仍保留系统错误码便于排查。
-                    val systemReason = if (reason == DownloadManager.ERROR_INSUFFICIENT_SPACE) {
-                        "INSUFFICIENT_SPACE"
-                    } else {
-                        "系统错误 $reason"
-                    }
-                    throw IOException(otaFailureReason(systemReason) ?: "更新下载失败（$systemReason），请重试")
-                }
-                val nowMs = System.currentTimeMillis()
-                if (received != lastReceived) {
-                    lastReceived = received
-                    lastReceivedChangeAtMs = nowMs
-                }
-                if (isOtaDownloadStalled(received, lastReceived, lastReceivedChangeAtMs, nowMs)) {
-                    throw IOException("更新下载长时间无进展，请检查网络后重试")
-                }
-                val progress = if (total > 0) ((received * 100) / total).toInt().coerceIn(0, 99) else -1
-                if (lastProgress != progress) { onProgress(progress); lastProgress = progress }
-                if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                    val apk = File(currentTask.filePath)
-                    // v1.0.63：安装链路不再做 SHA-256 阻断校验，系统下载完成后直接进安装。
-                    onProgress(100)
-                    return apk
-                }
-                delay(750)
+            // 旧版本可能留下系统 DownloadManager 任务：取消它并改用带明文守卫的应用内下载。
+            if (!currentTask.appDownloader) {
+                if (currentTask.id > 0L) runCatching { downloadManager?.remove(currentTask.id) }
+                currentTask = currentTask.copy(id = 0L, appDownloader = true)
+                downloadMutex.withLock { saveTask(currentTask) }
             }
-            @Suppress("UNREACHABLE_CODE") throw IOException("下载任务已终止")
+            return downloadInApp(currentTask, onProgress)
         } catch (cancelled: CancellationException) {
-            // DownloadManager / foreground service outlives this UI observer.
             throw cancelled
         } catch (error: Throwable) {
             TLog.w("TVBoxUpdate") { "Update download failed: ${logSafeText(error.message)} (${error::class.simpleName})" }
@@ -482,11 +430,10 @@ class DefaultAppUpdateRepository(
 
     private suspend fun downloadInApp(task: PendingSystemDownload, onProgress: (Int) -> Unit): File {
         val apk = File(task.filePath)
-        // v1.0.63：不做 SHA-256 阻断校验，已落盘的包默认直接复用；
-        // PF-8：但清单声明了大小时必须核对实际字节数，尺寸不符是残包，删除后走重下。
+        // 已落盘的包必须通过清单 SHA-256/大小校验才可复用；否则删除重下。
         if (apk.isFile) {
-            if (task.manifest.apkSize > 0L && apk.length() != task.manifest.apkSize) {
-                TLog.w("TVBoxUpdate") { "已存在安装包大小与清单不符（${apk.length()} != ${task.manifest.apkSize}），删除重下" }
+            if (!verifyTaskApk(apk, task.manifest)) {
+                TLog.w("TVBoxUpdate") { "已存在安装包校验失败，删除重下" }
                 runCatching { apk.delete() }
             } else {
                 onProgress(100)
@@ -534,7 +481,10 @@ class DefaultAppUpdateRepository(
             if (status?.error != null) throw IOException(status.error)
             if (status?.cancelled == true) throw IOException("下载已取消")
             if (status?.complete == true) {
-                // v1.0.63：下载完成后不再做 SHA-256 阻断校验，直接进安装。
+                if (!verifyTaskApk(apk, task.manifest)) {
+                    runCatching { apk.delete() }
+                    throw IOException("更新包校验失败，请重新下载")
+                }
                 onProgress(100)
                 return apk
             }
@@ -572,11 +522,16 @@ class DefaultAppUpdateRepository(
         Unit
     }
 
+    override suspend fun verifyDownloadedApk(apkPath: String): Boolean = withContext(Dispatchers.IO) {
+        val task = readTask()?.takeIf { it.filePath == apkPath } ?: return@withContext false
+        verifyTaskApk(File(apkPath), task.manifest)
+    }
+
     override suspend fun exportUpdateApk(apkPath: String, destination: Uri?): String = withContext(Dispatchers.IO) {
         val task = readTask()?.takeIf { it.filePath == apkPath } ?: throw IOException("安装包记录已失效，请重新下载")
         val source = File(apkPath)
-        // v1.0.63：不再做清单 SHA 阻断校验，导出前仅确认文件存在。
         if (!source.isFile) throw IOException("安装包文件不存在，请重新下载")
+        if (!verifyTaskApk(source, task.manifest)) throw IOException("安装包校验失败，请重新下载")
         val version = task.manifest.versionName.replace(APK_NAME_SAFE_REGEX, "_")
         UpdateApkExporter(appContext).save(source, destination, "JuheVideo-v$version.apk")
     }

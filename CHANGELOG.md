@@ -1,3 +1,25 @@
+## v1.0.143
+
+**你会感觉到**：
+
+- 播放更稳：切集/换源/解码策略重建后不再误自动播放，AB 循环随集复位，片尾暂停不会误切集，续播不会直接落到片尾。
+- 直播与投屏更安全：直播线路探测、弹幕解压/解析、DLNA 设备描述与投屏控制地址都加了边界与安全校验。
+- 设置与历史更清楚：观看历史与搜索历史 TTL 独立配置，手机/TV 设置项与搜索索引对齐，少儿锁/局域网解析确认流程补齐。
+- 启动更轻：崩溃日志扫描、定时关闭存储、仓库初始化移出主线程；播放进度刷新不再带动整页重组。
+
+### 修复
+
+- 审计 P0/P1/P2 全量修复：远程管理鉴权与请求解析、OTA 下载校验与 CDN 重试、出厂重置路径、DataStore 设置迁移与并发、直播线路测速/隔离/规范化、播放器嗅探与续播、搜索/详情/历史导航与焦点、设置项双端一致性、崩溃日志脱敏等。
+- 安全与供应链：移除构建期 AI API Key 与未使用 okhttp-logging 依赖；补充 GPL-3.0 LICENSE 与 SBOM 生成；Release 工作流增加发布前单测/lint/静态门禁、cosign 校验和与 update.json 发布后回写。
+- 网络与数据：外部配置拉取复用主客户端并限制响应体；DoH 强制 HTTPS 与明文守卫；ParallelDns 缓存命中不再竞速并限制容量；RawVodIdStore/SourceConfigCodec/LiveLinePreference 改用 64-bit 哈希或长度前缀键；观看历史 TTL 独立为 watchHistoryTtlDays。
+- 播放器：嗅探 key 集合化、字幕记忆按集/播放器重置、双击取消单击、遥控切集补齐 P2P/空队列/预解析、片尾仅播放中触发、嗅探头合并、.strm 限长读取、续播 >= 片长钳制、删除 embedded 死分支与未使用参数、手势锁设置生效、进度读取下沉到 PlaybackProgressHost。
+- 清理与测试：删除 FlvContinuityProxy、PacerDebugPrefs、applyToBridge 空实现等死代码；补齐 Tars 边界、DNS 缓存、host 匹配、RawVodIdStore 分隔符、独立历史 TTL、续播边界等回归测试。
+
+### 检查
+
+- `:app:testDebugUnitTest`（1478 个测试）、`:app:lintDebug`、`:app:assembleRelease` 通过。
+- 静态门禁：audit_all（--fail-on P1）、pending_todo_lint、check_direct_log、verify_guardrails、check_schema、check_action_pins、check_timeouts、gen_oss_notices --check、release_verify --self-test 通过。
+
 ## v1.0.142
 
 **你会感觉到**：

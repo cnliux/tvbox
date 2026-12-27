@@ -118,6 +118,9 @@ fun LiveScreen(
             else if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) tracker.stop()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            tracker.start()
+        }
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     // 兼容委托 getter 不支持智能转换，先取局部快照再判空。
@@ -421,7 +424,10 @@ private fun LivePlayerScreen(
                 // 与 STATE_READY 区分：READY 只代表解码器可接收数据，出帧才是真正有画面。
                 playbackWatchdog.onFirstFrameRendered(System.currentTimeMillis())
                 playbackWatchdog.firstFrameElapsedMs?.let { elapsed ->
-                    lineFirstFrameMs = lineFirstFrameMs + (latestLineUrl.value to elapsed)
+                    val merged = lineFirstFrameMs + (latestLineUrl.value to elapsed)
+                    lineFirstFrameMs = if (merged.size <= 64) merged else {
+                        merged.entries.toList().takeLast(64).associate { it.key to it.value }
+                    }
                 }
                 android.util.Log.i(
                     LIVE_LOG_TAG,
@@ -577,10 +583,12 @@ private fun LivePlayerScreen(
                 val playing = player.isPlaying
                 val pos = player.currentPosition
                 val statePlayback = player.playbackState
-                android.util.Log.v(
-                    LIVE_LOG_TAG,
-                    "【进度采样】channel=${latestChannelLabel.value}, lineIndex=${latestLineIndex.value}, playing=$playing, state=$statePlayback, pos=$pos, buffered=${player.bufferedPercentage}%"
-                )
+                if (android.util.Log.isLoggable(LIVE_LOG_TAG, android.util.Log.VERBOSE)) {
+                    android.util.Log.v(
+                        LIVE_LOG_TAG,
+                        "【进度采样】channel=${latestChannelLabel.value}, lineIndex=${latestLineIndex.value}, playing=$playing, state=$statePlayback, pos=$pos, buffered=${player.bufferedPercentage}%"
+                    )
+                }
                 if (
                     playbackWatchdog.onProgressSample(
                         // 用播放意图而不是 isPlaying：缓冲时 isPlaying=false，按它会把缓冲卡死当成暂停漏掉。
@@ -887,9 +895,6 @@ private fun LivePlayerScreen(
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
                 },
                 onInteraction = ::keepChannelListVisibleWhileBrowsing,
-                // PB-4：面板层级状态由页面持有，供根路由 BACK 分级裁决。
-                stage = channelPanelStage,
-                onStageChange = { channelPanelStage = it },
             )
         }
         // ── 数字直选：左上角浮层（DIYP 风格），输入中常驻，超时自动跳转 ─────

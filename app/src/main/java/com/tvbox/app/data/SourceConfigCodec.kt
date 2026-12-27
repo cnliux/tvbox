@@ -477,7 +477,12 @@ object SourceConfigCodec {
     }
 
     private fun stableId(baseUrl: String): String {
-        return Integer.toUnsignedString(baseUrl.lowercase().hashCode(), 36)
+        var hash = -3750763034362895579L
+        for (byte in baseUrl.lowercase().toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (byte.toLong() and 0xFF)
+            hash *= 1099511628211L
+        }
+        return java.lang.Long.toUnsignedString(hash, 36)
     }
 
     /**

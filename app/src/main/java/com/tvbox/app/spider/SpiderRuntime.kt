@@ -35,8 +35,12 @@ object SpiderRuntime {
     private var appContext: Context? = null
 
     /** 按需加载声明 jar 的最近时间戳：失败后冷却重试，避免每个代理请求反复下载超时。 */
-    @Volatile
-    private var declaredJarsAttemptAtMs: Long = 0L
+    private val declaredJarsAttemptAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** jar 异步预热单线程：apiFor 不做网络 I/O，下载/解析在后台串行执行。 */
+    private val jarWarmupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "spider-jar-warmup").apply { isDaemon = true }
+    }
 
     /**
      * 订阅 `flags` 段（vipFlags）：对齐 FongMi `spider.playerContent(flag, id, VodConfig.get().getFlags())`。
@@ -76,9 +80,12 @@ object SpiderRuntime {
             synchronized(this) {
                 if (loader == null) {
                     loader = JarLoader(app, HttpClients.content, { url, type, hash, file ->
-                        // 1) 配置声明的 url+hash 完全匹配才信任；2) UI 注入的回调可追加信任。
+                        // 1) 配置声明的 url+hash 完全匹配，且实际文件哈希通过校验才信任；
+                        // 2) UI 注入的回调可追加信任。
                         val declared = trustedJars[url]
-                        val anchored = declared != null && declared.equals("$type:$hash", ignoreCase = true)
+                        val declaredMatches = declared != null && declared.equals("$type:$hash", ignoreCase = true)
+                        val actualMatches = hash.isBlank() || JarLoader.verifyFile(file, type, hash)
+                        val anchored = declaredMatches && actualMatches
                         anchored || trustDecider?.confirm(url, type, hash, file) == true
                     }, MAX_JAR_BYTES)
                 }
@@ -102,8 +109,7 @@ object SpiderRuntime {
         // spaces 订阅列表里子源声明的 jar。两路都加载，否则 getSpider 找不到聚合类、播放时
         // ExoPlayer 报"容器/编码不支持"。都失败则保持现状降级。
         if (source.type == 3 && source.jar.isBlank() && source.api.startsWith("csp_")) {
-            ensureDeclaredJarsLoaded()
-            ensureSourceJars(source)
+            scheduleJarWarmup(source)
         }
         // spider 可能返回 http://127.0.0.1:<port>/proxy?... 本地代理地址：进入站点前启动服务并注册端口。
         SpiderProxyServer.ensureStarted()
@@ -115,11 +121,14 @@ object SpiderRuntime {
      * 全局 spider 与各站点的 jar 均注册；只有声明过的 URL+hash 组合才被加载。
      */
     fun trustConfig(config: WebTvConfig) {
+        trustedJars.clear()
+        JsSpiderRuntime.clear()
         registerConfigAnchors(config)
         // 把 config 的 doh/proxy 段注入 catvod 自己的 OkHttp/spider 网络栈。
         applyNetworkConfig(config)
         // 记录声明的 hash 后，旧 loader 缓存需失效（jar 内容可能已变）。
         loader?.clear()
+        SpiderApi.clearCaches()
     }
 
     /** 只登记 config 中声明的 jar 信任锚点，不触发 loader 清空/网络配置重排（多订阅隔离时用）。 */
@@ -147,7 +156,12 @@ object SpiderRuntime {
      * 传入 null 或配置无 doh 段时清空 DoH，避免上一份订阅的 DoH 残留。
      */
     fun restoreWebTvConfig(config: WebTvConfig?) {
-        if (config != null) registerConfigAnchors(config)
+        if (config != null) {
+            registerConfigAnchors(config)
+        } else {
+            trustedJars.clear()
+            JsSpiderRuntime.clear()
+        }
         vipFlags = config?.flags.orEmpty()
         applyNetworkConfig(config)
     }
@@ -260,7 +274,13 @@ object SpiderRuntime {
             // 生态里大量站点用「伪装成图片的 jar」且不写 hash（如网易云统计图）：这类段没有
             // 完整性锚点，只能登记为 none，由 JarLoader 在加载时按「配置声明过该 URL」放行。
             val hash = segment.hash.lowercase()
-            trustedJars[url] = if (hash.isBlank()) "none:" else "${segment.hashType}:$hash"
+            if (hash.isBlank()) {
+                // 无 hash 声明不能把已有 hash 锚点降级成 none。
+                val existing = trustedJars[url]
+                if (existing == null || existing == "none:") trustedJars[url] = "none:"
+            } else {
+                trustedJars[url] = "${segment.hashType}:$hash"
+            }
         }
     }
 
@@ -378,21 +398,23 @@ object SpiderRuntime {
      *
      * 抓取/解析都在 IO 线程；任何失败只记日志、不阻断播放（降级=现状）。
      */
+    private fun scheduleJarWarmup(source: SpiderSource) {
+        jarWarmupExecutor.execute {
+            ensureDeclaredJarsLoaded()
+            ensureSourceJars(source)
+        }
+    }
+
     private fun ensureSourceJars(source: SpiderSource) {
         val current = loader ?: return
         val ext = source.ext.trim()
         if (!ext.startsWith("http://") && !ext.startsWith("https://")) return
         try {
-            // 调用方含非协程入口（apiFor → MacCmsNetwork.api 是同步工厂，作为
-            // DefaultMovieRepository 的 apiFactory 函数类型注入），无法安全转 suspend；
-            // 阻塞点已隔离在 IO 调度器。
-            val jars = runBlocking(Dispatchers.IO) {
-                val request = okhttp3.Request.Builder().url(ext).get().build()
-                val raw = HttpClients.content.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) null else response.body.string()
-                } ?: return@runBlocking emptyList()
-                collectDeclaredJars(raw)
-            }
+            val request = okhttp3.Request.Builder().url(ext).get().build()
+            val raw = HttpClients.content.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null else response.body.string()
+            } ?: return
+            val jars = collectDeclaredJars(raw)
             if (jars.isEmpty()) return
             jars.forEach { jar ->
                 registerJar(jar)
@@ -439,21 +461,18 @@ object SpiderRuntime {
         val current = loader ?: return
         val ctx = appContext ?: return
         val now = System.currentTimeMillis()
-        if (now - declaredJarsAttemptAtMs < DECLARED_JARS_RETRY_MS && declaredJarsAttemptAtMs > 0L) return
-        synchronized(this) {
-            val retryNow = System.currentTimeMillis()
-            if (retryNow - declaredJarsAttemptAtMs < DECLARED_JARS_RETRY_MS && declaredJarsAttemptAtMs > 0L) return
-            declaredJarsAttemptAtMs = retryNow
-            val config = runCatching { WebTvConfigStore(ctx).config() }.getOrNull() ?: return
-            val jars = buildList {
-                if (config.spider.isNotBlank()) add(config.spider)
-                config.sites.forEach { site -> if (site.jar.isNotBlank()) add(site.jar) }
-            }.distinct()
-            jars.forEach { jar ->
-                registerJar(jar)
-                runCatching { current.parseJar(null, jar) }
-                    .onFailure { TLog.w(TAG) { "按需加载声明 jar 失败：${it.message}" } }
-            }
+        val previous = declaredJarsAttemptAtMs.get()
+        if (previous > 0L && now - previous < DECLARED_JARS_RETRY_MS) return
+        if (!declaredJarsAttemptAtMs.compareAndSet(previous, now)) return
+        val config = runCatching { WebTvConfigStore(ctx).config() }.getOrNull() ?: return
+        val jars = buildList {
+            if (config.spider.isNotBlank()) add(config.spider)
+            config.sites.forEach { site -> if (site.jar.isNotBlank()) add(site.jar) }
+        }.distinct()
+        jars.forEach { jar ->
+            registerJar(jar)
+            runCatching { current.parseJar(null, jar) }
+                .onFailure { TLog.w(TAG) { "按需加载声明 jar 失败：${it.message}" } }
         }
     }
 
@@ -466,7 +485,8 @@ object SpiderRuntime {
     /** 只清空已加载的 jar ClassLoader/spider 实例缓存（切订阅/重新导入 webtv 配置时用），保留信任锚点。 */
     fun invalidateLoaders() {
         loader?.clear()
-        declaredJarsAttemptAtMs = 0L
+        SpiderApi.clearCaches()
+        declaredJarsAttemptAtMs.set(0L)
     }
 
     /** 清除所有已加载的 spider/ClassLoader（切换配置源、恢复出厂时调用）。 */
@@ -474,7 +494,8 @@ object SpiderRuntime {
         loader?.clear()
         JsSpiderRuntime.clear()
         trustedJars.clear()
-        declaredJarsAttemptAtMs = 0L
+        SpiderApi.clearCaches()
+        declaredJarsAttemptAtMs.set(0L)
     }
 
     /** 供信任对话框展示 jar 体积。 */

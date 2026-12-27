@@ -6,7 +6,7 @@
 新增依赖未登记许可证 → `--check` 退出 1（对应「新增依赖不登记 = 构建红」）。
 
 注意：这是人工核对的许可证登记表（不是 SCA 全扫描）。平台直播改为纯 Kotlin 后不再有 Go 依赖。
-CI 里另有 supply-chain.yml 的 trivy/syft 做漏洞与 SBOM 交叉验证。
+发布流水线用 tools/gen_sbom.py 生成 CycloneDX SBOM。
 
 用法：
     python3 tools/gen_oss_notices.py
@@ -50,7 +50,6 @@ LICENSES: dict[str, tuple[str, str, str]] = {
     "org.jetbrains.kotlinx:kotlinx-serialization-json": ("Apache-2.0", "JetBrains s.r.o.", "https://github.com/Kotlin/kotlinx.serialization"),
     "com.squareup.okhttp3:okhttp": ("Apache-2.0", "Square, Inc.", "https://square.github.io/okhttp/"),
     "com.squareup.okhttp3:okhttp-dnsoverhttps": ("Apache-2.0", "Square, Inc.", "https://square.github.io/okhttp/"),
-    "com.squareup.okhttp3:logging-interceptor": ("Apache-2.0", "Square, Inc.", "https://square.github.io/okhttp/"),
     "com.google.code.gson:gson": ("Apache-2.0", "Google Inc.", "https://github.com/google/gson"),
     "androidx.collection:collection": ("Apache-2.0", "The Android Open Source Project", "https://developer.android.com/jetpack"),
     "com.google.zxing:core": ("Apache-2.0", "ZXing contributors", "https://github.com/zxing/zxing"),

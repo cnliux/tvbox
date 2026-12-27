@@ -119,6 +119,37 @@ object PrefsRegistry {
             // 用户协议/隐私政策确认状态；All 档重设后可重新弹窗
             tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
             inBackup = false, wipedOnReset = true),
+
+        // ── 直播 / 历史 / 播放器补充 ──
+        Entry("tvbox.epg.reminders", "live",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = true, wipedOnReset = true),
+        Entry("tvbox.follow.entries", "history",
+            tiers = setOf(ResetTier.All),
+            inBackup = true, wipedOnReset = true),
+        Entry("tvbox.live.quarantine", "live",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = true, wipedOnReset = true),
+        Entry("tvbox.sleep.timer", "playback",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = true, wipedOnReset = true),
+
+        // ── Spider / JS 运行时 ──
+        Entry("spider_crash", "spider",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = false, wipedOnReset = true),
+        Entry("tvbox_catvod", "spider",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = false, wipedOnReset = true),
+        Entry("tvbox_js_local_prefs", "spider",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = false, wipedOnReset = true),
+        Entry("tvbox_js_spider_prefs", "spider",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = false, wipedOnReset = true),
+        Entry("tvbox_webtv_config", "spider",
+            tiers = setOf(ResetTier.PreferencesOnly, ResetTier.PreferencesSourcesNetwork, ResetTier.All),
+            inBackup = true, wipedOnReset = true),
     )
 
     /** 全部 prefs 名称（去重后），供外部只读枚举使用 */
@@ -154,8 +185,13 @@ object PrefsRegistry {
      */
     @Suppress("unused") // 由 AndroidFactoryResetDeps 在 JVM 上调用
     fun wipe(context: android.content.Context, tier: ResetTier) {
+        wipeNames(context, namesFor(tier))
+    }
+
+    /** 只清指定名称的 prefs；用于观看历史等局部重置，避免误清全部偏好。 */
+    fun wipeNames(context: android.content.Context, names: List<String>) {
         val appCtx = context.applicationContext
-        for (name in namesFor(tier)) {
+        for (name in names) {
             try {
                 appCtx.getSharedPreferences(name, android.content.Context.MODE_PRIVATE)
                     .edit()

@@ -19,12 +19,18 @@ object CrashLogRedactor {
     )
     private val BEARER = Regex("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{8,}")
     private val SK_KEY = Regex("(?i)\\b(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,})\\b")
+    private val AUTH_HEADER = Regex("(?i)(authorization\\s*[:=]\\s*)(?:bearer\\s+)?[^\\s,;\"'}\\]]+")
+    private val ROOM_ID = Regex("(?i)((?:room(?:_?id)?|roomid|anchor(?:_?id)?|uid)\\s*[:=]\\s*)[\"']?[0-9A-Za-z_-]+")
+    private val PHONE = Regex("(?<!\\d)1[3-9]\\d{9}(?!\\d)")
 
-    /** 脱敏单行：查询参数值、Bearer token、API Key 一律替换为 `***`。 */
+    /** 脱敏单行：查询参数值、Bearer/Authorization、API Key、房间号、手机号一律遮盖。 */
     fun redact(text: String): String = text
         .let { SECRET_QUERY.replace(it, "$1***") }
+        .let { AUTH_HEADER.replace(it, "$1***") }
         .let { BEARER.replace(it, "$1***") }
         .let { SK_KEY.replace(it, "***") }
+        .let { ROOM_ID.replace(it, "$1***") }
+        .let { PHONE.replace(it, "[PHONE_REDACTED]") }
 
     /** 脱敏整份日志（逐行处理，避免跨行正则误伤）。 */
     fun redactAll(text: String): String = buildString {

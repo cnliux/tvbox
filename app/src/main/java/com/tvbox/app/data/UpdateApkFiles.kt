@@ -16,5 +16,16 @@ internal fun updateApkSha256(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-// v1.0.66：SHA-256 阻断校验已彻底移除。updateApkSha256 仅用于清单记录、日志与导出复制自检，
-// 不再对安装链路做「缺 sha/哈希不符即拒绝」门禁；坏包由系统安装器兜底暴露。
+private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
+
+/**
+ * 安装/导出/复用前校验下载包：清单必须给出合法 SHA-256，且实际字节数与哈希均匹配。
+ * 缺失或格式非法一律拒绝，避免把损坏/被替换的 APK 交给系统安装器。
+ */
+internal fun verifyUpdateApk(file: File, expectedSha256: String, expectedSize: Long = 0L): Boolean {
+    if (!file.isFile || file.length() <= 0L) return false
+    val expected = expectedSha256.trim().lowercase()
+    if (!SHA256_HEX.matches(expected)) return false
+    if (expectedSize > 0L && file.length() != expectedSize) return false
+    return updateApkSha256(file).equals(expected, ignoreCase = true)
+}

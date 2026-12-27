@@ -893,6 +893,7 @@ private fun MobileSettingsDetailBody(
 @Composable
 private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
+    val exportScope = rememberCoroutineScope()
     val exportContext = LocalContext.current
     ASection("设备") {
         AChoiceChipsRow(
@@ -965,9 +966,11 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             subtitle = "脱敏合并本地崩溃日志与面包屑，经系统分享导出",
             label = "导出",
             onClick = {
-                val result = exportCrashLogs(exportContext)
-                result?.let {
-                    android.widget.Toast.makeText(exportContext, it, android.widget.Toast.LENGTH_SHORT).show()
+                exportScope.launch {
+                    val result = exportCrashLogs(exportContext)
+                    result?.let {
+                        android.widget.Toast.makeText(exportContext, it, android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
         )
@@ -1268,12 +1271,12 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClear
             onSelect = SleepTimer::start,
         )
         SettingsGroupDivider()
-        ASwitchRow(
-            title = "手机播放手势",
-            subtitle = if (state.appSettings.playerGesturesEnabled) "左亮度 / 右音量 / 横滑进度" else "已关闭",
-            checked = state.appSettings.playerGesturesEnabled,
-            onCheckedChange = actions::updatePlayerGesturesEnabled,
-        )
+        ARow(
+            title = "清空线路统计",
+            subtitle = "清除各线路的延迟/失败统计，不影响已导入源",
+        ) {
+            TextButton(onClick = onClearPlaybackStats) { Text("清空", color = TvColors.Danger) }
+        }
         SettingsGroupDivider()
         // 定时熄屏授权：设备管理员仅申请 force-lock，到时才能 lockNow 熄屏（两端共用 SleepLockRow.kt）。
         val (sleepLockSubtitle, sleepLockTrailing) = rememberSleepLockUi()
@@ -1740,6 +1743,7 @@ private fun SourcesDetail(
 
 @Composable
 private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
+    var showLanConfirm by remember { mutableStateOf(false) }
     ASection("EPG 节目单") {
         AChoiceChipsRow(
             title = "EPG 缓存时长",
@@ -1775,6 +1779,15 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.epgOutOfRangePolicy,
             label = { when (it) { "next" -> "显示下一档"; "blank" -> "留空"; else -> "裁剪到最近档" } },
             onSelect = { v -> actions.updateAppSettings { it.copy(epgOutOfRangePolicy = v) } },
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "EPG 节目条数",
+            subtitle = "频道浮层/节目单一次展示的行数",
+            options = QuantitySettings.EpgCardRows.choices,
+            selected = state.appSettings.epgCardRows,
+            label = { "$it 行" },
+            onSelect = { v -> actions.updateAppSettings { it.copy(epgCardRows = QuantitySettings.EpgCardRows.clamp(v)) } },
         )
     }
     SettingsGroupGap()
@@ -1822,12 +1835,35 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             label = { when (it) { "system" -> "系统"; "prefer" -> "优先 DoH"; else -> "跟随订阅" } },
             onSelect = { v -> actions.updateAppSettings { it.copy(dohMode = v) } },
         )
+        SettingsGroupDivider()
         ASwitchRow(
             title = "局域网解析服务",
             subtitle = "默认关闭；首次开启需确认安全提示",
             checked = state.appSettings.lanResolverEnabled,
-            onCheckedChange = {
-                actions.updateAppSettings { s -> s.copy(lanResolverEnabled = it, lanResolverConfirmed = it || s.lanResolverConfirmed) }
+            onCheckedChange = { enabled ->
+                when {
+                    !enabled -> actions.updateAppSettings { it.copy(lanResolverEnabled = false) }
+                    state.appSettings.lanResolverConfirmed -> actions.updateAppSettings { it.copy(lanResolverEnabled = true) }
+                    else -> showLanConfirm = true
+                }
+            },
+        )
+        SettingsGroupDivider()
+        KidsLockPinRow(state, actions)
+    }
+    if (showLanConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLanConfirm = false },
+            title = { Text("开启局域网解析服务？") },
+            text = { Text("开启后本机会在局域网内提供解析服务，供同一网络下的设备访问。请仅在可信网络中使用。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLanConfirm = false
+                    actions.updateAppSettings { it.copy(lanResolverEnabled = true, lanResolverConfirmed = true) }
+                }) { Text("确认开启") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLanConfirm = false }) { Text("取消") }
             },
         )
     }
@@ -1875,6 +1911,15 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
             selected = state.appSettings.historyPolicy,
             label = { it.displayName },
             onSelect = actions::updateHistoryPolicy,
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "观看历史保留",
+            subtitle = "到期自动清理观看记录",
+            options = listOf(0, 1, 7, 30, 90, 365),
+            selected = state.appSettings.watchHistoryTtlDays,
+            label = { searchHistoryTtlSummary(it) },
+            onSelect = actions::updateWatchHistoryTtlDays,
         )
         SettingsGroupDivider()
         // #318 历史隐私模式：只阻止新记录写入，不清空已有历史。
@@ -2017,7 +2062,8 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
                     .clip(RoundedCornerShape(8.dp))
                     .border(1.dp, TvColors.Danger, RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .semantics { contentDescription = "长按重置全部偏好" }
+                    .semantics { contentDescription = "重置全部偏好" }
+                    .clickable(role = Role.Button) { showFactoryResetDialog = true }
                     .pointerInput(Unit) {
                         detectTapGestures(onLongPress = { showFactoryResetDialog = true })
                     },
@@ -2054,14 +2100,17 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
                         // P0-02：真实执行「仅偏好设置」重置。白名单路径删除 + 审计 JSON。
                         factoryResetScope.launch {
                             val result = try {
-                                FactoryReset.reset(
-                                    tier = ResetTier.PreferencesOnly,
-                                    deps = AndroidFactoryResetDeps(context),
-                                )
+                                withContext(Dispatchers.IO) {
+                                    FactoryReset.reset(
+                                        tier = ResetTier.PreferencesOnly,
+                                        deps = AndroidFactoryResetDeps(context),
+                                    )
+                                }
                             } catch (e: Exception) {
                                 null
                             }
                             factoryResetMessage = result?.message ?: "重置失败，请查看日志"
+                            actions.reloadSettingsAfterFactoryReset()
                         }
                     },
                 ) { Text("确认重置", color = if (factoryResetConfirmText == "RESET") TvColors.Danger else TvColors.TextSecondary) }
@@ -2087,6 +2136,7 @@ private fun DataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHist
 
 @Composable
 private fun AboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
+    val exportScope = rememberCoroutineScope()
     val context = LocalContext.current
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showOssNotices by remember { mutableStateOf(false) }
@@ -2119,9 +2169,11 @@ private fun AboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             subtitle = "合并本地崩溃日志并通过系统分享",
             label = "导出",
             onClick = {
-                val result = exportCrashLogs(context)
-                if (result != null) {
-                    android.widget.Toast.makeText(context, result, android.widget.Toast.LENGTH_SHORT).show()
+                exportScope.launch {
+                    val result = exportCrashLogs(context)
+                    if (result != null) {
+                        android.widget.Toast.makeText(context, result, android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
         )
@@ -2450,7 +2502,7 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                         } else {
                             val hash = KidsLockPolicy.hashPin(draft)
                             // PF-5：写唯一字段并清空旧 TV 端字段，防止回退复活旧 PIN。
-                            actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "") }
+                            actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "", parentalLockEnabled = true) }
                             draft = ""
                             error = null
                             pinSaved = true
@@ -2461,7 +2513,7 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
                         // PF-5：关闭锁必须连旧字段一起清空，否则回退读取会让旧 TV 端 PIN「复活」。
-                        actions.updateAppSettings { s -> s.copy(kidsLockPinHash = "", parentalLockPin = "") }
+                        actions.updateAppSettings { s -> s.copy(kidsLockPinHash = "", parentalLockPin = "", parentalLockEnabled = false) }
                         draft = ""
                         error = null
                         pinSaved = false

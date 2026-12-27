@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -79,8 +80,8 @@ fun PosterImage(
     val imageLoader = rememberTvImageLoader()
     val widthPx = with(density) { kind.widthDp.toPx() }.roundToInt().coerceAtLeast(1)
     val heightPx = with(density) { kind.heightDp.toPx() }.roundToInt().coerceAtLeast(1)
-    AsyncImage(
-        model = ImageRequest.Builder(context)
+    val request = remember(url, kind, widthPx, heightPx, configure) {
+        ImageRequest.Builder(context)
             .data(url)
             .size(widthPx, heightPx)
             .precision(Precision.EXACT)
@@ -89,7 +90,10 @@ fun PosterImage(
             .diskCachePolicy(coil.request.CachePolicy.ENABLED)
             .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
             .apply(configure)
-            .build(),
+            .build()
+    }
+    AsyncImage(
+        model = request,
         contentDescription = contentDescription,
         contentScale = contentScale,
         onError = { onError?.invoke() },

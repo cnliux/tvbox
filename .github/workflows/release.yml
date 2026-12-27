@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   release:
@@ -47,6 +48,7 @@ jobs:
           ref: ${{ env.RELEASE_TAG }}
           fetch-tags: true
           fetch-depth: 0
+          persist-credentials: false
 
       # 版本号以 app/build.gradle.kts 为唯一来源；这里先校验 tag、README、CHANGELOG 三方一致。
       # README 第 7 行"当前版本 \`x.y.z\`"、CHANGELOG 顶部第一个 "## vX.Y.Z" 均需与 tag 对齐，
@@ -92,6 +94,20 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Android lint
+        run: ./gradlew --no-daemon :app:lintDebug
+
+      - name: Static gates
+        run: |
+          python3 tools/audit_all.py --fail-on P1
+          bash tools/check_schema.sh
+          python3 tools/pending_todo_lint.py --root .
+          python3 tools/check_direct_log.py --root .
+          python3 tools/check_action_pins.py --root .
 
       - name: Restore release keystore
         env:
@@ -201,7 +217,7 @@ jobs:
             echo "::warning::APK 体积超过 25MB（当前 ${SIZE_MB}MB），请检查是否有意外的体积增长"
           fi
 
-      - name: Compute and commit update.json
+      - name: Compute update.json
         run: |
           APK_PATH="dist/${APK_NAME}"
           SHA256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)
@@ -276,16 +292,6 @@ jobs:
             exit 1
           fi
           echo "update.json versionName=${UPDATE_JSON_VERSION} 与 tag 一致"
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
-          # tag 触发时是 detached HEAD：先落到最新 main 再提交，push 显式指向 main。
-          cp update.json /tmp/update.json
-          git fetch origin main
-          git checkout -f -B main origin/main
-          cp /tmp/update.json update.json
-          git add update.json
-          git diff --cached --quiet || git commit -m "chore: auto-update update.json for v${VERSION_NAME}"
-          git push origin HEAD:main
 
       # P09：在发布前扫描 dist/ 下所有 APK，生成 manifest.json（含 sha256 / 字节数），
       # 供 CDN、爬虫和用户校验本次 Release 的资产完整性。
@@ -337,6 +343,9 @@ jobs:
           PYEOF
           cat dist/manifest.json
 
+      - name: Generate SBOM
+        run: python3 tools/gen_sbom.py --out dist/sbom.cdx.json
+
       # S4-20：侧载分发没有签名 = 用户只能「信我」；加签名后用户才能「验我」。
       # 公钥需随 README / 端内 OTA 校验发布（与 S1-02 的证书钉扎共用信任根）。
       # 未配置 COSIGN_PRIVATE_KEY 时跳过，不阻断既有发布流程；配置后每个 APK 产出 .sig 供校验。
@@ -354,12 +363,39 @@ jobs:
             echo "::notice::COSIGN_PRIVATE_KEY 未配置，跳过二进制签名（密钥生成/公钥发布见 README）"
             exit 0
           fi
-          curl -sSfL https://github.com/sigstore/cosign/releases/latest/download/cosign-linux-amd64 -o /tmp/cosign
+          COSIGN_VERSION="v2.4.1"
+          COSIGN_BASE="https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}"
+          curl -sSfL "${COSIGN_BASE}/cosign-linux-amd64" -o /tmp/cosign
+          curl -sSfL "${COSIGN_BASE}/cosign_checksums.txt" -o /tmp/cosign_checksums.txt
+          EXPECTED_SHA=$(grep ' cosign-linux-amd64$' /tmp/cosign_checksums.txt | awk '{print $1}')
+          if [ -z "$EXPECTED_SHA" ]; then
+            echo "::error::cosign checksum 缺失，终止签名"
+            exit 1
+          fi
+          echo "${EXPECTED_SHA}  /tmp/cosign" | sha256sum -c -
           chmod +x /tmp/cosign
           for apk in dist/*.apk; do
             /tmp/cosign sign-blob --yes --key env://COSIGN_PRIVATE_KEY "$apk" --output-signature "${apk}.sig"
           done
           echo "cosign signatures written: $(find dist -name '*.sig' | wc -l)"
+
+      # T8-52：发版前跑一轮本地 checklist（README/CHANGELOG/OSS notice/lockfile/PENDING_ITEMS/schemas/audit）。
+      # 必须在发布前、tag checkout 上运行；失败只开 issue，不创建 Release。
+      - name: Pre-release checklist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          python3 tools/release_checklist.py --tag "$RELEASE_TAG"
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            gh label create verification-failed --repo "$GITHUB_REPOSITORY" --color d73a4a --description "Release verification failed" >/dev/null 2>&1 || true
+            BODY=$(printf '发布前 checklist 未通过，请人工核查：\n\n_run: %s_' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+            gh issue create --repo "$GITHUB_REPOSITORY" \
+              --title "发布 checklist 失败：$RELEASE_TAG" --label verification-failed --body "$BODY"
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -376,37 +412,44 @@ jobs:
           generate_release_notes: true
 
       # S7-39：发布后跑一遍 8 项断言（资产/sha/版本/ABI/密钥/SBOM/半截上传物）。
-      # 任一失败 → 给 Release 打 verification-failed label 并开 issue，而不是等用户来问。
+      # 任一失败 → 开 issue 并标 verification-failed，而不是等用户来问。
       - name: Post-release verification
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TVBOX_RELEASE_CERT_SHA256: ${{ secrets.TVBOX_RELEASE_CERT_SHA256 }}
         run: |
           set +e
-          python3 tools/release_verify.py --tag "$RELEASE_TAG" --allow-missing-sbom
+          python3 tools/release_verify.py --tag "$RELEASE_TAG" --sbom dist/sbom.cdx.json --require-tools --cert-sha256 "${TVBOX_RELEASE_CERT_SHA256:-}"
           STATUS=$?
           set -e
           if [ "$STATUS" -ne 0 ]; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --add-label verification-failed || true
+            gh label create verification-failed --repo "$GITHUB_REPOSITORY" --color d73a4a --description "Release verification failed" >/dev/null 2>&1 || true
             BODY=$(printf '发布后校验未通过，请检查 Release 资产与 update.json 三方一致性。\n\n_run: %s_' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
             gh issue create --repo "$GITHUB_REPOSITORY" \
-              --title "发布校验失败：$RELEASE_TAG" --label verification-failed --body "$BODY" || true
+              --title "发布校验失败：$RELEASE_TAG" --label verification-failed --body "$BODY"
             exit 1
           fi
 
-      # T8-52：发版前跑一轮本地 checklist（README/CHANGELOG/OSS notice/lockfile/PENDING_ITEMS/schemas/audit）。
-      # 任一失败 → 开 issue 并标 verification-failed；gh CLI 缺失只告警不阻断（CI 已有其余门禁）。
-      - name: Pre-release checklist
+      # 所有校验通过后才回写 update.json，避免 main 指向不存在/未通过校验的 Release。
+      - name: Commit update.json to main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set +e
-          python3 tools/release_checklist.py --tag "$RELEASE_TAG"
-          STATUS=$?
-          set -e
-          if [ "$STATUS" -ne 0 ]; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --add-label verification-failed || true
-            BODY=$(printf '发布前 checklist 未通过，请人工核查：\n\n_run: %s_' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
-            gh issue create --repo "$GITHUB_REPOSITORY" \
-              --title "发布 checklist 失败：$RELEASE_TAG" --label verification-failed --body "$BODY" || true
+          set -euo pipefail
+          VERSION_CODE=$(grep -oP 'TVBOX_VERSION_CODE\s*=\s*\K\d+' app/build.gradle.kts)
+          VERSION_NAME=$(grep -oP 'TVBOX_VERSION_NAME\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          cp update.json /tmp/update.json
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch origin main
+          REMOTE_VERSION=$(git show origin/main:update.json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin).get('versionCode', 0))" 2>/dev/null || echo 0)
+          if [ "$REMOTE_VERSION" -gt "$VERSION_CODE" ]; then
+            echo "::error::origin/main update.json versionCode=$REMOTE_VERSION 高于本次 $VERSION_CODE，拒绝回退"
             exit 1
           fi
+          git checkout -f -B main origin/main
+          cp /tmp/update.json update.json
+          git add update.json
+          git diff --cached --quiet || git commit -m "chore: auto-update update.json for v${VERSION_NAME}"
+          git push origin HEAD:main

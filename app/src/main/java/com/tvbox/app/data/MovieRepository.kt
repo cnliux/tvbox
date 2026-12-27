@@ -148,12 +148,12 @@ class DefaultMovieRepository(
     }
 
     private suspend fun testSpeedUrl(baseUrl: String): Long {
-        val api = apiFactory(baseUrl)
         val startedAt = System.currentTimeMillis()
         // 探活请求与首页「获取分类」保持一致：ac=list，不附加 ids/typeId 过滤。
         // 旧实现固定 ids="1"，凡是没有 vod_id=1 影片、或对该过滤返回 total=0 的源，
         // 都会被误判「失效」——而它们的接口与分类其实完全可用（实测接口 787ms / 分类 3989ms）。
         val response = withContext(Dispatchers.IO) {
+            val api = apiFactory(baseUrl)
             withTimeoutOrNull(SPEED_TEST_TIMEOUT_MS) {
                 api.getVod(action = "list")
             }

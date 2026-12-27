@@ -28,6 +28,15 @@ from typing import Any, Callable
 
 SCHEMA = 1
 
+
+def configure_stdio() -> None:
+    """Windows 控制台默认 GBK：统一 UTF-8 输出，避免 ✓/中文触发 UnicodeEncodeError。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 EXIT_OK = 0
 EXIT_BUSINESS = 1
 EXIT_USAGE = 2
@@ -134,6 +143,7 @@ def run(
     --json 模式下被改道 stderr，stdout 仅留最后的契约 JSON；非 --json 模式下
     行为与改造前一致。
     """
+    configure_stdio()
     parser = ContractParser(prog=tool, description=description or f"{tool}（T4-29 CLI 契约）")
     add_json_flag(parser)
     if configure is not None:

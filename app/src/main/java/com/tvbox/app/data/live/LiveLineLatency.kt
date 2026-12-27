@@ -1,5 +1,9 @@
 package com.tvbox.app.data.live
 
+import com.tvbox.app.data.network.HttpClients
+import com.tvbox.app.data.network.executeCancellable
+import com.tvbox.app.domain.sanitizedForHttp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -7,8 +11,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Request
 import kotlin.math.max
 
 /**
@@ -76,51 +79,39 @@ object LiveLineLatency {
     }
 
     /** 单条线路「持续读满 [PROBE_MIN_BYTES]」的耗时毫秒数；读不满 / 失败返回 -1。 */
-    private fun probe(url: String, headers: Map<String, String>): Int {
-        var connection: HttpURLConnection? = null
+    private suspend fun probe(url: String, headers: Map<String, String>): Int {
         val startedAt = System.nanoTime()
         return try {
-            // R3：用户导入的源可能含非法/非 http(s) URL；openConnection 也可能返回
-            // 非 HttpURLConnection。两者都按「测速失败」处理，绝不让异常冒泡到调用方。
-            val opened = try {
-                URL(url).openConnection()
-            } catch (_: Exception) {
-                return -1
-            }
-            connection = opened as? HttpURLConnection ?: return -1
-            connection.connectTimeout = PROBE_TIMEOUT_MS
-            connection.readTimeout = PROBE_TIMEOUT_MS
-            connection.instanceFollowRedirects = true
-            // Range 只取首段；直播流通常忽略 Range 直接返回 200 全量，退化为普通 GET，
-            // 由下方「读满 PROBE_MIN_BYTES 即断开」兜底，绝不读完整条流。
-            connection.setRequestProperty("Range", "bytes=0-${PROBE_MIN_BYTES - 1}")
-            connection.setRequestProperty("Accept", "*/*")
-            for ((key, value) in headers) {
-                if (key.equals("host", true) || key.equals("range", true)) continue
-                connection.setRequestProperty(key, value)
-            }
-            val code = connection.responseCode
-            if (code !in 200..299) return -1
-            // 持续读满 [PROBE_MIN_BYTES] 才返回延迟：读不满 32KB（EOF 或 3s 卡住）记 -1；
-            // 该结果仅用于展示/参考，不用于过滤候选。
-            val total = connection.inputStream.use { input ->
-                val buffer = ByteArray(PROBE_READ_CHUNK)
-                var got = 0
-                while (got < PROBE_MIN_BYTES) {
-                    val read = input.read(buffer, 0, minOf(buffer.size, PROBE_MIN_BYTES - got))
-                    if (read <= 0) break
-                    got += read
-                    if ((System.nanoTime() - startedAt) / 1_000_000L >= PROBE_TIMEOUT_MS) break
+            val builder = Request.Builder()
+                .url(url)
+                .header("Range", "bytes=0-${PROBE_MIN_BYTES - 1}")
+                .header("Accept", "*/*")
+            headers.sanitizedForHttp().forEach { (key, value) ->
+                if (!key.equals("host", true) && !key.equals("range", true)) {
+                    builder.header(key, value)
                 }
-                got
             }
-            if (total < PROBE_MIN_BYTES) return -1
-            val elapsed = ((System.nanoTime() - startedAt) / 1_000_000L).toInt()
-            max(elapsed, 1)
-        } catch (error: Throwable) {
+            HttpClients.probe.executeCancellable(builder.build()).use { response ->
+                if (!response.isSuccessful) return -1
+                val total = response.body.byteStream().use { input ->
+                    val buffer = ByteArray(PROBE_READ_CHUNK)
+                    var got = 0
+                    while (got < PROBE_MIN_BYTES) {
+                        val read = input.read(buffer, 0, minOf(buffer.size, PROBE_MIN_BYTES - got))
+                        if (read <= 0) break
+                        got += read
+                        if ((System.nanoTime() - startedAt) / 1_000_000L >= PROBE_TIMEOUT_MS) break
+                    }
+                    got
+                }
+                if (total < PROBE_MIN_BYTES) return -1
+                val elapsed = ((System.nanoTime() - startedAt) / 1_000_000L).toInt()
+                max(elapsed, 1)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
             -1
-        } finally {
-            runCatching { connection?.disconnect() }
         }
     }
 }

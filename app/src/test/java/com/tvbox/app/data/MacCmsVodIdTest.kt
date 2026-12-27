@@ -54,6 +54,16 @@ class MacCmsVodIdTest {
     }
 
     @Test
+    fun rawVodIdStoreSeparatesLineAndRawIdWithDelimiters() {
+        RawVodIdStore.clear()
+        val first = RawVodIdStore.surrogate("a|b", "c")
+        val second = RawVodIdStore.surrogate("a", "b|c")
+        assertEquals("c", RawVodIdStore.resolve("a|b", first))
+        assertEquals("b|c", RawVodIdStore.resolve("a", second))
+        RawVodIdStore.clear()
+    }
+
+    @Test
     fun spiderPlaceholderIsMarkedForOnDemandPlayerContent() {
         val spiderUrl = com.tvbox.app.spider.SpiderSourceCodec.encodeWith(
             com.tvbox.app.spider.SpiderSource(

@@ -13,8 +13,12 @@ internal class ReturnFocus(
     private val savedIndex: MutableState<Int>,
     private val restoredKeyState: MutableState<String?>,
 ) {
-    val lastKey: String? get() = savedKey.value
-    val lastIndex: Int get() = savedIndex.value
+    // 组合期高频读取 lastKey/lastIndex：用普通字段避免每次焦点移动都触发整页重组；
+    // savedKey/savedIndex 仍保留为 saveable State，供配置变更恢复。
+    private var currentKey: String? = savedKey.value
+    private var currentIndex: Int = savedIndex.value
+    val lastKey: String? get() = currentKey
+    val lastIndex: Int get() = currentIndex
     /** 已成功恢复过的 key：必须在 reset() 时清空，否则换词搜回同一卡时恢复会被永久跳过。 */
     var restoredKey: String?
         get() = restoredKeyState.value
@@ -22,6 +26,8 @@ internal class ReturnFocus(
     private val requesters = mutableMapOf<String, FocusRequester>()
 
     fun reset() {
+        currentKey = null
+        currentIndex = 0
         savedKey.value = null
         savedIndex.value = 0
         restoredKeyState.value = null
@@ -30,6 +36,8 @@ internal class ReturnFocus(
     }
 
     fun mark(key: String, index: Int) {
+        currentKey = key
+        currentIndex = index
         savedKey.value = key
         savedIndex.value = index
     }

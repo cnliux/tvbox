@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,13 @@ fun NetdiskLoginScreen(
     var baselineCookie by remember { mutableStateOf("") }
     // 正在轮询捕获的任务；页面跳转后重启轮询，但同一时刻只保留一个。
     var captureJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            captureJob?.cancel()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
 
     BackHandler {
         val webView = webViewRef

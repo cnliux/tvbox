@@ -70,7 +70,9 @@ PROBES = [
     ("T-Q27", "!! 泛滥且无体验指标", "P1",
      lambda: count(r"!!", JAVA) > 40 and count(r"onRenderedFirstFrame|ttfp|rebuffer", JAVA) == 0),
     ("T-Q28", "无 Room exportSchema / 无夹具", "P1",
-     lambda: count(r"exportSchema\s*=\s*true", JAVA) == 0
+     lambda: ("androidx.room" in text_of("gradle", "libs.versions.toml")
+              or "androidx.room" in text_of("app", "build.gradle.kts"))
+     and count(r"exportSchema\s*=\s*true", JAVA) == 0
      and not exists("app", "schemas")),
     ("T-Q29", "fallbackToDestructiveMigration 仍存在", "P1",
      lambda: count(r"fallbackToDestructiveMigration", JAVA) > 0),

@@ -14,7 +14,7 @@
 
 ## 测试
 
-<!-- 贴出相关测试输出：`./gradlew :app:testDebugUnitTest`、`go test ./...` 等 -->
+<!-- 贴出相关测试输出：`./gradlew :app:testDebugUnitTest`、`./gradlew :app:lintDebug` 等 -->
 
 ## 关联 issue
 

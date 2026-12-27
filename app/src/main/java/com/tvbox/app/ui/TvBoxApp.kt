@@ -73,6 +73,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -808,10 +809,9 @@ private fun HomeScreen(
         // 本次不自动进入受锁目标，防止孩子把「设置 PIN」当成解锁通道）。
         // 门禁是遥控 4/5 唤出、没有触发按钮；取消/保存成功后留首页时，
         // 焦点残留在已销毁的弹窗焦点树上，显式拉回此前聚焦的卡片（否则分类行）。
-        var pinGateJustClosed by remember { mutableStateOf(false) }
-        LaunchedEffect(pinGateJustClosed) {
-            if (!pinGateJustClosed) return@LaunchedEffect
-            pinGateJustClosed = false
+        var pinGateCloseNonce by remember { mutableIntStateOf(0) }
+        LaunchedEffect(pinGateCloseNonce) {
+            if (pinGateCloseNonce == 0) return@LaunchedEffect
             val savedKey = homeFocus.lastKey
             for (attempt in 0..12) {
                 withFrameNanos { }
@@ -837,13 +837,13 @@ private fun HomeScreen(
                 },
                 onPinHashSaved = { hash ->
                     // PF-5：PIN 一律写唯一字段 kidsLockPinHash，并清空旧字段防止回退复活。
-                    actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "") }
+                    actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "", parentalLockEnabled = true) }
                     pinGate = null
-                    pinGateJustClosed = true
+                    pinGateCloseNonce++
                 },
                 onDismiss = {
                     pinGate = null
-                    pinGateJustClosed = true
+                    pinGateCloseNonce++
                 },
             )
         }
@@ -1268,10 +1268,6 @@ private fun HomeSourceDropdownTitle(
         }
     }
 }
-
-/** 订阅筛选取值；subscriptionId 由分组函数保证非空。 */
-private fun filterOfSubscription(subscriptionId: String?): ApiLineFilter =
-    subscriptionId?.let { ApiLineFilter.Subscription(it) } ?: ApiLineFilter.All
 
 @Composable
 private fun HomeApiLineSetting(

@@ -46,7 +46,10 @@ class LiveLineQuarantine(
 
     /** 自动容错用：从 [fromIndex] 向后找首个未隔离线路下标；全部隔离返回 -1（按线路用尽处理）。 */
     fun nextUsableIndex(channelKey: String, fromIndex: Int, lineCount: Int): Int {
-        for (index in fromIndex + 1 until lineCount) {
+        if (lineCount <= 0) return -1
+        val start = fromIndex.coerceIn(-1, lineCount - 1)
+        for (offset in 1..lineCount) {
+            val index = (start + offset) % lineCount
             if (!isQuarantined(channelKey, index)) return index
         }
         return -1

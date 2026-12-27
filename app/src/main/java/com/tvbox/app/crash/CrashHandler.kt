@@ -95,48 +95,6 @@ object CrashHandler {
      */
     private val writeLock = Any()
 
-    private data class Redaction(val pattern: Regex, val replacement: String)
-
-    /**
-     * 脱敏规则只替换"值"、保留字段名，便于排查又不会把凭据/个人信息写进日志。
-     * 覆盖：Authorization/Bearer、token/密钥/口令、签名 query、房间号字段与手机号。
-     */
-    private val redactions = listOf(
-        Redaction(
-            Regex("""(?i)(authorization\s*[:=]\s*)(bearer\s+)?[^\s,;"'}\]]+"""),
-            "${'$'}1${'$'}2[REDACTED]",
-        ),
-        Redaction(
-            Regex("""(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+"""),
-            "${'$'}1[REDACTED]",
-        ),
-        Redaction(
-            Regex(
-                """(?i)((?:^|[?&\s])(?:access[_-]?token|refresh[_-]?token|id[_-]?token|token|""" +
-                    """api[_-]?key|apikey|secret|client[_-]?secret|password|passwd|pwd|signature|""" +
-                    """sign|x-amz-signature|x-goog-signature|session|cookie|auth)\s*=\s*)""" +
-                    """[^\s&"'#,;)}\]]+""",
-            ),
-            "${'$'}1[REDACTED]",
-        ),
-        Redaction(
-            Regex(
-                """(?i)("(?:access[_-]?token|refresh[_-]?token|token|api[_-]?key|apikey|secret|""" +
-                    """password|passwd|pwd|signature|sign|cookie|authorization)"\s*:\s*")[^"]*(")""",
-            ),
-            "${'$'}1[REDACTED]${'$'}2",
-        ),
-        Redaction(
-            Regex("""(?i)((?:roomid|rid|room|gid|uid|anchorid)@=)[^/\s]+"""),
-            "${'$'}1[REDACTED]",
-        ),
-        Redaction(
-            Regex("""(?i)((?:room(?:_?id)?|roomid|anchor(?:_?id)?|uid)\s*[:=]\s*)["']?[0-9A-Za-z_-]+"""),
-            "${'$'}1[REDACTED]",
-        ),
-        Redaction(Regex("""(?<!\d)1[3-9]\d{9}(?!\d)"""), "[PHONE_REDACTED]"),
-    )
-
     fun install(context: Context) {
         appContext = context.applicationContext
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -207,9 +165,8 @@ object CrashHandler {
         synchronized(writeLock) { TLog.i(TAG) { redact(message) } }
     }
 
-    private fun redact(text: String): String = redactions.fold(text) { acc, rule ->
-        rule.pattern.replace(acc, rule.replacement)
-    }
+    private fun redact(text: String): String =
+        com.tvbox.app.util.CrashLogRedactor.redactAll(text).removeSuffix("\n")
 
     /**
      * 落盘：文件名含时间戳，便于排序与清理。

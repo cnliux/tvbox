@@ -34,7 +34,7 @@ else echo "$BAD ANDROID_HOME  未配置 → export ANDROID_HOME=/path/to/android
 
 # Git hooks（存在即提示，不强制）
 if [ -d .git/hooks ] && ls .git/hooks/*.sample >/dev/null 2>&1; then
-  echo "$WARN Git hooks  仍是样例；可选：配置 pre-commit 跑 just lint"
+  echo "$WARN Git hooks  仍是样例；可选：配置 pre-commit 跑 just test"
 else
   echo "$OK Git hooks  已配置或无需配置"
 fi

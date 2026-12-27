@@ -1,10 +1,10 @@
 # 开源软件许可声明（OSS Notices）
 
 > S2-08：本项目以 Apache-2.0 / GPL-3.0 混合方式分发第三方依赖，按许可证义务在此集中列明。
-> 数据来源：`gradle/libs.versions.toml` 与 `platform_live_go/go.mod`（**当前为人工汇总**，
-> `tools/gen_oss_notices.py` 自动生成 + CI diff 门禁仍待接入）。
-> 具体版本以 `libs.versions.toml` / `go.mod` / `go.sum` 为准；完整版权与许可证原文以各依赖发布包内
-> `LICENSE` / `NOTICE` 文件为准（APK 打包时未剔除的第三方声明同样有效）。
+> 数据来源：`gradle/libs.versions.toml`；`tools/gen_oss_notices.py` 生成 `oss_notices.json`，
+> CI 用 `--check` 做 diff 门禁。
+> 具体版本以 `libs.versions.toml` 为准；完整版权与许可证原文以各依赖发布包内
+> `LICENSE` / `NOTICE` 文件为准（APK 打包时保留 META-INF 声明）。
 
 ## 一、Android / Kotlin 依赖
 
@@ -32,18 +32,8 @@
 |---|---|---|---|
 | **io.github.anilbeesetti:nextlib-media3ext** | 1.10.1-0.13.0 | **GPL-3.0** | 基于 FFmpeg 的软解码扩展，具有传染性。本 APK 的对应部分须按 GPL-3.0 提供对应源码；分发前请遵循 `docs/design` 中的许可证决策记录。 |
 
-## 三、Go / gomobile 依赖（编入 `libplatformlive.so`）
+## 三、本项目
 
-| 依赖 | 版本（见 go.mod） | 许可证 |
-|---|---|---|
-| github.com/dop251/goja | v0.0.0-20261102140139-622d10077b6c | MIT |
-| github.com/dlclark/regexp2/v2 | v2.11.0 | BSD-2-Clause |
-| github.com/go-sourcemap/sourcemap | v2.1.3+incompatible | MIT |
-| github.com/google/pprof | v0.0.0-20230207041349-798e818bf904 | BSD-3-Clause |
-| golang.org/x/mobile / x/mod / x/sync / x/text / x/tools | v0.42.0 系列 | BSD-3-Clause |
-
-## 四、本项目
-
-- 项目代码按 GPL-3.0 分发（与 `nextlib-media3ext` 的传染性保持一致）；**仓库根目录尚缺 `LICENSE` 全文，待补**。提交即视为以同许可证授权，见 `CONTRIBUTING.md`。
-- 本声明随 APK 分发；应用内入口见「设置 → 关于 → 开源许可」（端内页面接入仍待完成）。
-- 新增依赖而未在此登记，CI 的 `oss-notices-diff` 门禁（待接入）会拒绝发布。
+- 项目代码按 GPL-3.0 分发（与 `nextlib-media3ext` 的传染性保持一致）；许可证全文见仓库根目录 `LICENSE`，并随 APK 打包在 `assets/LICENSE`。提交即视为以同许可证授权，见 `CONTRIBUTING.md`。
+- 本声明随 APK 分发；应用内入口见「设置 → 关于 → 开源许可」。
+- 新增依赖而未在此登记，CI 的 `gen_oss_notices.py --check` 门禁会拒绝发布。

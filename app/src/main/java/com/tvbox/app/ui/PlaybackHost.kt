@@ -120,11 +120,12 @@ internal class PlaybackHost(
 
     internal fun refreshSnapshot() {
         val currentPosition = player.currentPosition
-        progress = PlaybackProgress(
+        val nextProgress = PlaybackProgress(
             positionMs = currentPosition.coerceAtLeast(0L),
             durationMs = player.duration.takeIf { it > 0L } ?: 0L,
             bufferedMs = (player.bufferedPosition - currentPosition).coerceAtLeast(0L),
         )
+        if (nextProgress != progress) progress = nextProgress
         val nextState = PlaybackStateSnapshot(
             playbackState = player.playbackState,
             playWhenReady = player.playWhenReady,
@@ -132,6 +133,15 @@ internal class PlaybackHost(
         // 只有字段真的变化才赋值：同值赋值同样会使 Compose State 失效。
         if (nextState != status) status = nextState
     }
+}
+
+/** 把高频进度读取隔离在独立组合作用域内，避免整页随 250ms 进度刷新重组。 */
+@Composable
+internal fun PlaybackProgressHost(
+    host: PlaybackHost,
+    content: @Composable (PlaybackProgress, Boolean) -> Unit,
+) {
+    content(host.progress, host.wantsToPlay)
 }
 
 @Composable

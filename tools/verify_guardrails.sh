@@ -27,8 +27,8 @@ check "订阅解码入口仍在" test -f "$SRC/data/SubscriptionDecoder.kt"
 check "扫码二维码入口仍在" grep -rq "QrCode\|二维码\|扫码" "$SRC/ui"
 
 echo "== 凭据与导出 =="
-check "备份敏感键自检仍在" grep -q "hasSensitiveKeys" "$SRC/data/SourceConfigBackup.kt"
-check "备份网关阻止含密钥导出" grep -q "backupExportState" "$SRC/data/SourceBackupGateway.kt"
+check "敏感键清单自检仍在" grep -q "sensitiveNames" "$SRC/domain/PrefsRegistry.kt"
+check "导出默认脱敏（含密钥需显式开启）" grep -q "includeSensitive: Boolean = false" "$SRC/domain/UaScope.kt"
 
 echo "== OTA 清单兼容性 =="
 for field in versionCode versionName apkUrl apkSha256 apkSize force changelog; do

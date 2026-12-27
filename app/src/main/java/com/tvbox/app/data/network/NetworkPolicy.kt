@@ -119,20 +119,20 @@ class PolicyEventListener(private val policy: NetworkPolicy) : EventListener() {
     private val totalCalls = AtomicInteger(0)
     private val failedCalls = AtomicInteger(0)
     private val durationSumMs = AtomicLong(0L)
-    private val startNanos = AtomicLong(0L)
+    private val startNanosByCall = java.util.concurrent.ConcurrentHashMap<okhttp3.Call, Long>()
 
     override fun callStart(call: okhttp3.Call) {
-        startNanos.set(System.nanoTime())
+        startNanosByCall[call] = System.nanoTime()
     }
 
     override fun callEnd(call: okhttp3.Call) {
-        val elapsedMs = elapsedSinceStartMs()
+        val elapsedMs = elapsedSinceStartMs(call)
         totalCalls.incrementAndGet()
         durationSumMs.addAndGet(elapsedMs)
     }
 
     override fun callFailed(call: okhttp3.Call, ioe: java.io.IOException) {
-        val elapsedMs = elapsedSinceStartMs()
+        val elapsedMs = elapsedSinceStartMs(call)
         totalCalls.incrementAndGet()
         failedCalls.incrementAndGet()
         durationSumMs.addAndGet(elapsedMs)
@@ -149,9 +149,8 @@ class PolicyEventListener(private val policy: NetworkPolicy) : EventListener() {
         )
     }
 
-    private fun elapsedSinceStartMs(): Long {
-        val start = startNanos.getAndSet(0L)
-        if (start == 0L) return 0L
+    private fun elapsedSinceStartMs(call: okhttp3.Call): Long {
+        val start = startNanosByCall.remove(call) ?: return 0L
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
     }
 }

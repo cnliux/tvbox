@@ -16,6 +16,9 @@ import kotlinx.serialization.json.jsonArray
 import okhttp3.FormBody
 import okhttp3.Request
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
@@ -53,6 +56,9 @@ object VodDanmakuParser {
 
     /** JSON 解析复用单例（弹幕接口整体量不大，但避免每次请求重建格式器）。 */
     private val json = Json { ignoreUnknownKeys = true }
+    private val dTagRegex = Regex("<d")
+    private val pSecondsRegex = Regex("""["']\s*([0-9.-]+)""")
+    private const val MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024
 
     /** 主入口：按内容嗅探格式并解析为弹幕列表。返回空列表表示无可解析弹幕。 */
     fun parse(raw: ByteArray): List<VodDanmakuMessage> {
@@ -87,14 +93,26 @@ object VodDanmakuParser {
     }
 
     private fun decompressText(raw: ByteArray): String? {
-        val attempts = listOf(
-            "gzip" to { GZIPInputStream(ByteArrayInputStream(raw)) },
-            "zlib" to { InflaterInputStream(ByteArrayInputStream(raw)) },
-            "raw" to { InflaterInputStream(ByteArrayInputStream(raw), Inflater(true)) },
+        val attempts = listOf<() -> InputStream>(
+            { GZIPInputStream(ByteArrayInputStream(raw)) },
+            { InflaterInputStream(ByteArrayInputStream(raw)) },
+            { InflaterInputStream(ByteArrayInputStream(raw), Inflater(true)) },
         )
-        for ((_, factory) in attempts) {
+        for (factory in attempts) {
             val text = runCatching {
-                factory().bufferedReader().readText()
+                factory().use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_DECOMPRESSED_BYTES) throw IOException("解压内容超过上限")
+                        out.write(buffer, 0, read)
+                    }
+                    String(out.toByteArray(), Charsets.UTF_8)
+                }
             }.getOrNull()
             if (text != null && text.isNotBlank()) return text
         }
@@ -104,10 +122,9 @@ object VodDanmakuParser {
     /** Bilibili XML：p 属性第一个字段是秒数，文本在 <d> 元素内。 */
     private fun parseBilibiliXml(xml: String): List<VodDanmakuMessage> {
         val result = ArrayList<VodDanmakuMessage>()
-        val tagStart = "<d".toRegex()
         var index = 0
         while (true) {
-            val open = tagStart.find(xml, index) ?: break
+            val open = dTagRegex.find(xml, index) ?: break
             // 找该 <d> 的结束 '>'（p 属性在此标签内）。
             val gt = xml.indexOf('>', open.range.last)
             if (gt < 0) break
@@ -130,7 +147,7 @@ object VodDanmakuParser {
 
     /** 从 `p="time,mode,size,color,..."` 里取第一个字段（秒），取不到返回 null。 */
     private fun parsePSeconds(attr: String): Double? {
-        val match = Regex("""["']\s*([0-9.-]+)""").find(attr) ?: return null
+        val match = pSecondsRegex.find(attr) ?: return null
         return match.groupValues[1].toDoubleOrNull()
     }
 
@@ -258,10 +275,23 @@ object VodDanmakuClient {
             Request.Builder().url(template.trim()).post(body).build()
         }
         return HttpClients.default.executeCancellable(request).use { response ->
-            response.body.bytes()
+            val input = response.body.byteStream()
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_DANMAKU_RESPONSE_BYTES) throw IOException("弹幕响应超过大小上限")
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
         }
     }
 
     private fun urlEncode(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private const val MAX_DANMAKU_RESPONSE_BYTES = 8 * 1024 * 1024
 }

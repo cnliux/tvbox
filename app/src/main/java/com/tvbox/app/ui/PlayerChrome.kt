@@ -526,10 +526,11 @@ internal fun PlayerChromeCapabilities.forOrientation(
             cast = this.cast,
             castLabel = this.castLabel,
             castActive = this.castActive,
-            lock = false,
-            favorite = false,
-            favoriteLabel = null,
-            favoriteSelected = false,
+            // 锁定与收藏是触摸端高频入口：竖屏精简时仍保留在顶栏，避免用户无法锁定/收藏。
+            lock = this.lock,
+            favorite = this.favorite,
+            favoriteLabel = this.favoriteLabel,
+            favoriteSelected = this.favoriteSelected,
             mute = false,
             settings = false,
             channel = false,
@@ -595,7 +596,6 @@ internal fun PlayerChrome(
     capabilities: PlayerChromeCapabilities,
     actions: PlayerChromeActions,
     touch: Boolean,
-    autoHideMs: Long = PLAYER_CHROME_AUTO_HIDE_MS,
     episodeSortReverse: Boolean = false,
     onSortReverse: () -> Unit = {},
     introSkipSeconds: Int = 0,
@@ -955,6 +955,7 @@ private fun PlayerChromeTouch(
         data.subtitleTracks, data.qualities, data.playbackInfo, data.playbackUrls, data.decoderStrategy,
         data.decoderFallbackKinds, data.epgNow, data.epgNext, data.epgStale,
         data.hasEpg, data.epgUrl, data.epgSourceLabel,
+        data.playbackUserAgent, data.playbackReferer,
     ) { data }
     Box(modifier = modifier.fillMaxSize()) {
         if (state.locked) {
@@ -1023,8 +1024,11 @@ private fun PlayerChromeTouch(
                     PlayerChromeMobilePanel(
                         section = state.panel,
                         data = staticData,
+                        capabilities = capabilities,
                         actions = actions,
                         onClose = { state.closePanel() },
+                        onOpenPanel = { state.openPanel(it) },
+                        onOpenLinePanel = { state.closePanel(); actions.onOpenLinePanel() },
                         episodeSortReverse = episodeSortReverse,
                         onSortReverse = onSortReverse,
                         introSkipSeconds = introSkipSeconds,
@@ -1091,9 +1095,8 @@ private fun PlayerChromeTouch(
                     }
                 }
                 // v1.0.69 双端按钮统一：功能按钮顺序对齐 TV 点播底栏——
-                // 投屏 → 选集 → 线路 → 收藏 → 倍速 → 字幕 → 画面 → 跳过 → 信息 → 地址 → 设置，
+                // 投屏 → 选集 → 线路 → 收藏 → 倍速 → 音轨 → 字幕 → 画面 → 跳过 → 信息 → 地址 → 设置，
                 // 页面自定义按钮其后，手机端特有（音量/调试/重连档位）垫底。
-                // 音轨按钮暂不下发（功能未开发完，TV 端面板保留）。
                 //
                 // 卡顿优化：整个列表 remember 缓存。key 只含影响按钮文案/可用性的字段，
                 // 250ms 进度 tick 不改变任何 key → 列表与全部 onClick 闭包引用不变，
@@ -1122,6 +1125,9 @@ private fun PlayerChromeTouch(
                     if (capabilities.speed) add(ChromeFeature("${formatSpeedLabel(staticData.speed)}x") {
                         // 直接切下一档：不再弹层，按钮本身就是档位显示与切换入口。
                         actions.onSelectSpeed(nextPlaybackSpeed(staticData.speed)); state.interaction++
+                    })
+                    if (capabilities.audioTracks) add(ChromeFeature("音轨", state.panel == PlayerPanel.Audio) {
+                        state.openPanel(PlayerPanel.Audio)
                     })
                     if (capabilities.subtitleTracks) {
                         // 字幕改为点击循环：关 → 轨1 → 轨2 → … → 关，
@@ -1768,10 +1774,10 @@ private fun PlayerSettingsPanel(
     onOpenLineOverlay: (() -> Unit)? = null,
 ) {
     val items = buildList {
-        if (capabilities.settingsLine && onOpenLineOverlay != null) {
-            // 直播页的线路浮层是页面自有浮层，不走内置 Sources 面板；线路入口不因设置键收编而丢失。
+        if ((capabilities.settingsLine || capabilities.lines) && onOpenLineOverlay != null) {
+            // 直播页的线路浮层/循环换线是页面自有动作，不走内置 Sources 面板；线路入口不因设置键收编而丢失。
             add(PlayerSettingsItem("线路", "切换播放线路 / 候选", customAction = onOpenLineOverlay))
-        } else if (capabilities.sources || capabilities.lines) {
+        } else if (capabilities.sources) {
             add(PlayerSettingsItem("线路", "切换播放线路 / 候选", PlayerPanel.Sources))
         }
         if (capabilities.episodes) {
@@ -2002,8 +2008,11 @@ private fun PlayerUrlPanel(
 private fun PlayerChromeMobilePanel(
     section: PlayerPanel,
     data: PlayerChromeData,
+    capabilities: PlayerChromeCapabilities,
     actions: PlayerChromeActions,
     onClose: () -> Unit,
+    onOpenPanel: (PlayerPanel) -> Unit,
+    onOpenLinePanel: () -> Unit,
     episodeSortReverse: Boolean,
     onSortReverse: () -> Unit,
     introSkipSeconds: Int,
@@ -2338,7 +2347,38 @@ private fun PlayerChromeMobilePanel(
                         )
                     }
                 }
-                PlayerPanel.Settings -> Unit
+                PlayerPanel.Settings -> {
+                    val items = buildList {
+                        if (capabilities.settingsLine || capabilities.lines) {
+                            add("线路" to onOpenLinePanel)
+                        } else if (capabilities.sources) {
+                            add("线路" to { onOpenPanel(PlayerPanel.Sources) })
+                        }
+                        if (capabilities.episodes) add("选集" to { onOpenPanel(PlayerPanel.Episodes) })
+                        if (capabilities.qualities) add("清晰度" to { onOpenPanel(PlayerPanel.Quality) })
+                        if (capabilities.audioTracks) add("音轨" to { onOpenPanel(PlayerPanel.Audio) })
+                        if (capabilities.subtitleTracks) add("字幕" to { onOpenPanel(PlayerPanel.Subtitle) })
+                        if (capabilities.skip) add("跳过" to { onOpenPanel(PlayerPanel.Skip) })
+                        if (capabilities.info) add("播放信息" to { onOpenPanel(PlayerPanel.Info) })
+                        if (capabilities.url) add("播放地址" to { onOpenPanel(PlayerPanel.Url) })
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (items.isEmpty()) {
+                            Text(
+                                "当前播放页没有可配置项。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                            )
+                        }
+                        items.forEach { (label, action) ->
+                            MobileChip(
+                                text = label,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = action,
+                            )
+                        }
+                    }
+                }
                 PlayerPanel.None -> Unit
             }
         }

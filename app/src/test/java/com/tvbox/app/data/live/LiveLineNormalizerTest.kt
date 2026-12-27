@@ -100,7 +100,8 @@ class LiveLineNormalizerTest {
     fun `protocol is inferred per candidate url`() {
         assertEquals("hls", LiveLineNormalizer.inferProtocol("https://x.douyu.com/a.m3u8?key=v", "flv"))
         assertEquals("flv", LiveLineNormalizer.inferProtocol("https://x.douyu.com/a.flv?key=v", "hls"))
-        assertEquals("hls", LiveLineNormalizer.inferProtocol("https://x.douyu.com/live?fmt=m3u8", "flv"))
+        // 查询参数里的 m3u8 不能误判协议：只看 path，回退到候选声明协议。
+        assertEquals("flv", LiveLineNormalizer.inferProtocol("https://x.douyu.com/live?fmt=m3u8", "flv"))
         assertEquals("hls", LiveLineNormalizer.inferProtocol("https://x.douyu.com/live", "hls"))
         assertEquals("flv", LiveLineNormalizer.inferProtocol("https://x.douyu.com/live", ""))
     }

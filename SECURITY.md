@@ -34,7 +34,7 @@ security@<本仓库维护者的联系邮箱>
 - `RemoteManageServer` 的鉴权、限流与绑定地址（局域网管理面）；
 - OTA 的签名校验与 `apkSha256` 校验链（含 `update.json` 原子写、缺 sha256 的失败关闭）；
 - 订阅导入的 SSRF / 路径穿越 / 任意文件读写面；
-- `gomobile` 桥接的原生内存安全（JNI 边界、Go 侧资源释放）。
+- 平台直播纯 Kotlin 适配器与 JS 沙箱（Rhino）的边界安全。
 
 ## 明确排除（out-of-scope）
 

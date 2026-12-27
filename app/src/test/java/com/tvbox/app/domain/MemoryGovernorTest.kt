@@ -18,7 +18,10 @@ class MemoryGovernorTest {
     @Test
     fun `trim level maps to tightening only`() {
         assertEquals(MemoryGovernor.Tier.CRITICAL, MemoryGovernor.tierFromTrimLevel(15))
-        assertEquals(MemoryGovernor.Tier.CRITICAL, MemoryGovernor.tierFromTrimLevel(20))
+        assertNull(MemoryGovernor.tierFromTrimLevel(20))
+        assertEquals(MemoryGovernor.Tier.TIGHT, MemoryGovernor.tierFromTrimLevel(40))
+        assertEquals(MemoryGovernor.Tier.TIGHT, MemoryGovernor.tierFromTrimLevel(60))
+        assertEquals(MemoryGovernor.Tier.CRITICAL, MemoryGovernor.tierFromTrimLevel(80))
         assertEquals(MemoryGovernor.Tier.TIGHT, MemoryGovernor.tierFromTrimLevel(10))
         assertEquals(MemoryGovernor.Tier.TIGHT, MemoryGovernor.tierFromTrimLevel(5))
         assertNull(MemoryGovernor.tierFromTrimLevel(0))

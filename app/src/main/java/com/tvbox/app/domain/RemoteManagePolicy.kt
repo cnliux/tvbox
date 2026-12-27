@@ -40,6 +40,31 @@ object RemoteManagePolicy {
         return expected.isNotEmpty() && authority.equals(expected, ignoreCase = true)
     }
 
+    /**
+     * Host 头白名单：只接受本机/回环/私网 IPv4 与 localhost，拒绝公网域名，
+     * 防止 DNS rebinding 让恶意站点以匹配的 Host 绕过 Origin 校验。
+     */
+    fun isHostAllowed(hostHeader: String?): Boolean {
+        val raw = hostHeader?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        val host = if (raw.startsWith("[")) {
+            raw.substringAfter("[").substringBefore("]")
+        } else {
+            raw.substringBefore(":")
+        }.lowercase()
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1") return true
+        val match = IPV4.matchEntire(host) ?: return false
+        val octets = match.groupValues.drop(1).mapNotNull { it.toIntOrNull() }
+        if (octets.size != 4 || octets.any { it !in 0..255 }) return false
+        return octets[0] == 10 ||
+            octets[0] == 127 ||
+            (octets[0] == 172 && octets[1] in 16..31) ||
+            (octets[0] == 192 && octets[1] == 168) ||
+            (octets[0] == 169 && octets[1] == 254)
+    }
+
+    private val IPV4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+
     /** 取 URL 的 authority（host[:port]）；无 scheme、解析不出或为 `null` 时返回 null。 */
     private fun urlAuthority(raw: String): String? {
         val trimmed = raw.trim()

@@ -163,6 +163,28 @@ class ParallelDnsTest {
     }
 
     @Test
+    fun `缓存命中不重复发起连接竞速`() {
+        val v6 = ipv6()
+        val v4 = ipv4()
+        val races = AtomicInteger()
+        val dns = ParallelDns(
+            NetworkPolicies.default.copy(dnsHappyEyeballs = true, dnsRaceDelayMs = 40L),
+            systemDns = fakeDns { listOf(v6, v4) },
+            connector = AddressConnector { _, _, _ ->
+                races.incrementAndGet()
+                false
+            },
+        )
+
+        val first = dns.lookup("example.com")
+        val afterFirst = races.get()
+        val second = dns.lookup("example.com")
+
+        assertEquals(first, second)
+        assertEquals(afterFirst, races.get())
+    }
+
+    @Test
     fun `HappyEyeballs两路都不通时保持系统返回顺序`() {
         val v6 = ipv6()
         val v4 = ipv4()

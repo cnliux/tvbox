@@ -50,13 +50,34 @@ internal class SpiderApi(
          * SpiderApi 每次请求重建，实例级缓存无效；这里跨实例复用，避免同一集重复 playerContent。
          */
         val playbackCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val playbackCacheAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
         private const val MAX_PLAYBACK_CACHE_ENTRIES = 2048
 
-        /** 账号态/配置变化后清空按需解析缓存（旧 cookie 解析出的地址/失败结果不再复用）。 */
+        /**
+         * 播放解析缓存 TTL：站点返回的直链（尤其 B 站等带签名的地址）会过期，
+         * 不能无限复用；超过 TTL 后重新调用 playerContent 换取新地址。
+         */
+        internal const val PLAYBACK_CACHE_TTL_MS = 10 * 60 * 1000L
+
+        internal fun isPlaybackCacheFresh(cachedAtMs: Long, nowMs: Long): Boolean =
+            nowMs >= cachedAtMs && nowMs - cachedAtMs < PLAYBACK_CACHE_TTL_MS
+
+        /** 账号态变化后清空按需解析缓存（旧 cookie 解析出的地址/失败结果不再复用）。 */
         fun clearPlaybackCache() {
             playbackCache.clear()
+            playbackCacheAt.clear()
+        }
+
+        /** 配置/订阅切换后清空所有跨实例缓存：播放解析地址与分类 type_id 映射都可能已失效。 */
+        fun clearCaches() {
+            clearPlaybackCache()
+            rawTypeIdIndex.clear()
         }
     }
+
+    /** 缓存键里的站点标识：siteKey 为空时回退 api，避免不同站点共用 `|flag|id` 互相污染。 */
+    private val cacheSiteKey: String
+        get() = source.siteKey.ifBlank { source.api }
 
     /** py 不支持的提示只报一次，避免每次 getVod 都刷日志。 */
     @Volatile
@@ -170,7 +191,7 @@ internal class SpiderApi(
     private fun rememberTypeIds(raw: String?) {
         parseTypeIdEntries(raw).forEach { (id, rawId) ->
             rawTypeIds[id] = rawId
-            rawTypeIdIndex["${source.siteKey}#$id"] = rawId
+            rawTypeIdIndex["$cacheSiteKey#$id"] = rawId
         }
     }
 
@@ -251,11 +272,11 @@ internal class SpiderApi(
                     parse(raw)
                 }
                 typeId != null && typeId > 0 -> {
-                    var typeKey = rawTypeIds[typeId] ?: rawTypeIdIndex["${source.siteKey}#$typeId"]
+                    var typeKey = rawTypeIds[typeId] ?: rawTypeIdIndex["$cacheSiteKey#$typeId"]
                     if (typeKey == null) {
                         // 冷启动直接进分类时映射尚未建立：补拉一次首页重建，避免把哈希数字当关键词。
                         runCatching { rememberTypeIds(spider.homeContent(true)) }
-                        typeKey = rawTypeIds[typeId] ?: rawTypeIdIndex["${source.siteKey}#$typeId"]
+                        typeKey = rawTypeIds[typeId] ?: rawTypeIdIndex["$cacheSiteKey#$typeId"]
                     }
                     val key = typeKey ?: typeId.toString()
                     val catRaw = spider.categoryContent(key, pg, true, extMap(extend))
@@ -300,8 +321,15 @@ internal class SpiderApi(
      * 解析结果跨实例缓存；失败返回 null，由播放器回退到详情里的原始地址。
      */
     override suspend fun resolvePlayback(flag: String, id: String): String? = withContext(Dispatchers.IO) {
-        val key = "${source.siteKey}|$flag|$id"
-        playbackCache[key]?.let { return@withContext it }
+        SpiderRuntime.setLastPlaybackMessage(null)
+        val key = "$cacheSiteKey|$flag|$id"
+        val nowMs = System.currentTimeMillis()
+        playbackCache[key]?.let { cached ->
+            val cachedAt = playbackCacheAt[key] ?: 0L
+            if (isPlaybackCacheFresh(cachedAt, nowMs)) return@withContext cached
+            playbackCache.remove(key)
+            playbackCacheAt.remove(key)
+        }
         val spider = spider() ?: return@withContext null
         var raw = runCatching { spider.playerContent(flag, id, SpiderRuntime.currentVipFlags()) }
             .onFailure { TLog.w("SpiderApi") { "playerContent $flag/$id 抛异常: ${it.message}" } }
@@ -323,6 +351,7 @@ internal class SpiderApi(
                 return@withContext null
             } else {
                 TLog.w("SpiderApi") { "playerContent $flag/$id 解析失败: ${raw.take(300)}" }
+                SpiderRuntime.setLastPlaybackMessage(null)
                 return@withContext null
             }
         }
@@ -339,9 +368,16 @@ internal class SpiderApi(
         }
         val entry = runCatching { cacheEntryFor(withSitePlayUrl, flag, source.click, source.timeoutSec) }
             .onFailure { TLog.w("SpiderApi") { "播放条目构建失败 $flag/$id: ${it.message}" } }
-            .getOrNull() ?: return@withContext null
-        if (playbackCache.size >= MAX_PLAYBACK_CACHE_ENTRIES) playbackCache.clear()
+            .getOrNull() ?: run {
+                SpiderRuntime.setLastPlaybackMessage(null)
+                return@withContext null
+            }
+        if (playbackCache.size >= MAX_PLAYBACK_CACHE_ENTRIES) {
+            playbackCache.clear()
+            playbackCacheAt.clear()
+        }
         playbackCache[key] = entry
+        playbackCacheAt[key] = System.currentTimeMillis()
         entry
     }
 

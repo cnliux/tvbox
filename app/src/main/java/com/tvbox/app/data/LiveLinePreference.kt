@@ -26,9 +26,9 @@ class LiveLinePreference(context: Context) {
     }
 
     private fun key(channel: LiveChannelKey): String {
-        val group = channel.groupName.trim().replace("|", "_").replace("\n", "_")
-        val name = channel.channelName.trim().replace("|", "_").replace("\n", "_")
-        return "live_line:$group#$name"
+        val group = channel.groupName.trim()
+        val name = channel.channelName.trim()
+        return "live_line:${group.length}:$group:$name"
     }
 }
 

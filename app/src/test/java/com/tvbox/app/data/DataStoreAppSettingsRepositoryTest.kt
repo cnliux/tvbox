@@ -241,6 +241,9 @@ class DataStoreAppSettingsRepositoryTest {
             doubanHotFallbackLines = 10,
             historyMaxItems = 200,
             maxParallelSourceRequests = 4,
+            guestModeActive = true,
+            tvDlnaRendererEnabled = false,
+            mergeMultiSourceEnabled = true,
         )
         repository.saveSettings(input)
 

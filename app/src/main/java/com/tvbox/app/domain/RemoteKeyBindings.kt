@@ -120,7 +120,7 @@ data class RemoteKeyBindings(
     /** 用户为某动作追加绑定一个物理键。 */
     fun withBinding(action: RemoteKeyAction, keyCode: Int): RemoteKeyBindings {
         if (keyCode in keysFor(action)) return this
-        val merged = custom[action.id].orEmpty() + keyCode
+        val merged = keysFor(action) + keyCode
         val stillRemoved = removed[action.id].orEmpty() - keyCode
         return copy(
             custom = custom + (action.id to merged),

@@ -25,11 +25,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 from _common import UsageError, run as cli_run
@@ -124,21 +126,58 @@ def verify_manifest_and_assets(dist: Path, manifest: dict, update: dict) -> list
     return problems
 
 
-def verify_apk_tooling(apk: Path, adb_tools: dict[str, str]) -> tuple[list[str], list[str]]:
-    """断言 ⑤⑥。返回 (problems, warnings)；工具缺失只告警，不阻断本地重跑。"""
+def _find_android_tool(name: str, explicit: str = "") -> str | None:
+    if explicit:
+        found = shutil.which(explicit)
+        if found:
+            return found
+        if Path(explicit).is_file():
+            return explicit
+    found = shutil.which(name)
+    if found:
+        return found
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        sdk = os.environ.get(env_key)
+        if not sdk:
+            continue
+        build_tools = Path(sdk) / "build-tools"
+        if not build_tools.is_dir():
+            continue
+        candidates = sorted(build_tools.glob(f"*/{name}"), reverse=True)
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def verify_apk_tooling(
+    apk: Path,
+    adb_tools: dict[str, str],
+    require_tools: bool = False,
+    cert_sha256: str = "",
+) -> tuple[list[str], list[str]]:
+    """断言 ⑤⑥⑨。返回 (problems, warnings)；require_tools 时工具缺失直接失败。"""
     problems: list[str] = []
     warnings: list[str] = []
-    aapt2 = shutil.which(adb_tools.get("aapt2", "aapt2"))
-    apkanalyzer = shutil.which(adb_tools.get("apkanalyzer", "apkanalyzer"))
+    aapt2 = _find_android_tool("aapt2", adb_tools.get("aapt2", ""))
+    apkanalyzer = _find_android_tool("apkanalyzer", adb_tools.get("apkanalyzer", ""))
     if not aapt2:
-        warnings.append("未找到 aapt2，跳过 strings 密钥扫描（⑥）")
+        message = "未找到 aapt2，跳过 strings 密钥扫描（⑥）"
+        if require_tools:
+            problems.append(message)
+        else:
+            warnings.append(message)
     else:
         out = subprocess.run([aapt2, "dump", "strings", str(apk)], capture_output=True, text=True)
         for pattern in SECRET_PATTERNS:
             if pattern.search(out.stdout):
                 problems.append(f"{apk.name} 中发现疑似密钥字符串（{pattern.pattern}）")
     if not apkanalyzer:
-        warnings.append("未找到 apkanalyzer，跳过 manifest 断言（⑤）")
+        message = "未找到 apkanalyzer，跳过 manifest 断言（⑤）"
+        if require_tools:
+            problems.append(message)
+        else:
+            warnings.append(message)
     else:
         out = subprocess.run(
             [apkanalyzer, "manifest", "print", str(apk)], capture_output=True, text=True
@@ -146,23 +185,35 @@ def verify_apk_tooling(apk: Path, adb_tools: dict[str, str]) -> tuple[list[str],
         text = out.stdout
         if "debuggable=true" in text or "android:debuggable=\"true\"" in text:
             problems.append(f"{apk.name} debuggable=true")
-        min_sdk = re.search(r"(?:minSdkVersion|minSdk)[=: ]+(\d+)", text)
+        min_sdk = re.search(r'(?:minSdkVersion|minSdk)\s*[=:]\s*"?(\d+)"?', text)
         if min_sdk and int(min_sdk.group(1)) != 24:
             problems.append(f"{apk.name} minSdk={min_sdk.group(1)}，预期 24")
-        abis = set(re.findall(r"arm64-v8a|armeabi-v7a|x86_64|x86\b", text))
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            abis = {
+                name.split("/")[1]
+                for name in archive.namelist()
+                if name.startswith("lib/") and len(name.split("/")) >= 3
+            }
         if abis and abis != {"arm64-v8a"}:
             problems.append(f"{apk.name} 含非 arm64 ABI: {sorted(abis)}")
-    # ⑨：APK 必须由 release keystore 签名；release.yml 的发布前步骤已做硬闸，
-    # 这里给本地重跑/发布后复核留同一条断言。
-    apksigner = shutil.which("apksigner")
+    except zipfile.BadZipFile:
+        problems.append(f"{apk.name} 不是有效 APK/ZIP")
+    apksigner = _find_android_tool("apksigner")
     if not apksigner:
-        warnings.append("未找到 apksigner，跳过签名断言（⑨）；发布流水线已硬校验")
+        message = "未找到 apksigner，跳过签名断言（⑨）；发布流水线已硬校验"
+        if require_tools:
+            problems.append(message)
+        else:
+            warnings.append(message)
     else:
         signed = subprocess.run(
             [apksigner, "verify", "--print-certs", str(apk)], capture_output=True, text=True
         )
         if signed.returncode != 0 or "Signer #1" not in signed.stdout:
             problems.append(f"{apk.name} 未检测到有效 release 签名（apksigner verify 失败）")
+        elif cert_sha256 and cert_sha256.lower() not in signed.stdout.lower():
+            problems.append(f"{apk.name} 签名证书指纹与基线不一致")
     return problems, warnings
 
 
@@ -208,10 +259,15 @@ def verify(args: argparse.Namespace) -> tuple[int, dict]:
     problems = verify_versions(args.tag, update)
     problems += verify_manifest_and_assets(dist, manifest, update)
 
-    apk = dist / f"juhe-video-{_norm_tag(args.tag)}.apk"
+    apk = dist / f"juhe-video-v{_norm_tag(args.tag)}.apk"
     warnings: list[str] = []
     if apk.is_file():
-        more, warn = verify_apk_tooling(apk, {"aapt2": args.aapt2, "apkanalyzer": args.apkanalyzer})
+        more, warn = verify_apk_tooling(
+            apk,
+            {"aapt2": args.aapt2, "apkanalyzer": args.apkanalyzer},
+            require_tools=args.require_tools,
+            cert_sha256=args.cert_sha256,
+        )
         problems += more
         warnings += warn
     else:
@@ -291,6 +347,8 @@ def _configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--gh-repo", default="cnliux/tvbox")
     parser.add_argument("--aapt2", default="aapt2")
     parser.add_argument("--apkanalyzer", default="apkanalyzer")
+    parser.add_argument("--require-tools", action="store_true", help="CI 模式：缺少 aapt2/apkanalyzer/apksigner 直接失败")
+    parser.add_argument("--cert-sha256", default="", help="期望的签名证书 SHA-256 指纹（可选）")
     parser.add_argument("--allow-missing-sbom", action="store_true", help="SBOM 由 supply-chain.yml 单独校验时传入")
     parser.add_argument("--self-test", action="store_true", help="运行纯函数回归，不读仓库")
 

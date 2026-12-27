@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,7 @@ import com.tvbox.app.domain.BilibiliAuth
 import com.tvbox.app.ui.theme.TvColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -64,7 +66,11 @@ fun BilibiliLoginScreen(
     onBack: () -> Unit,
     onAuthChanged: () -> Unit,
 ) {
-    var cookie by remember { mutableStateOf(BilibiliAuth.cookie()) }
+    val scope = rememberCoroutineScope()
+    var cookie by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        cookie = withContext(Dispatchers.IO) { BilibiliAuth.cookie() }
+    }
     var navInfo by remember { mutableStateOf<BilibiliAuth.NavInfo?>(null) }
     var checkingNav by remember { mutableStateOf(false) }
     var qr by remember { mutableStateOf<BilibiliAuth.QrCode?>(null) }
@@ -78,13 +84,13 @@ fun BilibiliLoginScreen(
 
     BackHandler { onBack() }
 
-    fun acceptCookie(value: String, source: String) {
+    suspend fun acceptCookie(value: String, source: String) {
         val text = value.trim()
         if (text.isEmpty()) {
             notice = "Cookie 为空，未保存"
             return
         }
-        val written = BilibiliAuth.save(text)
+        val written = withContext(Dispatchers.IO) { BilibiliAuth.save(text) }
         cookie = text
         expired = false
         statusText = "登录成功"
@@ -174,8 +180,9 @@ fun BilibiliLoginScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showManual = false
-                    acceptCookie(manualInput, "已保存手动输入的 Cookie")
+                    val value = manualInput
                     manualInput = ""
+                    scope.launch { acceptCookie(value, "已保存手动输入的 Cookie") }
                 }) { Text("保存") }
             },
             dismissButton = {

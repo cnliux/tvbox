@@ -216,9 +216,9 @@ internal class PlayerDiagnostics(private val player: ExoPlayer) {
 @Composable
 internal fun rememberPlayerDiagnostics(player: ExoPlayer?, active: Boolean): PlayerDiagnostics? {
     val diagnostics = remember(player) { player?.let(::PlayerDiagnostics) }
-    DisposableEffect(diagnostics) {
-        diagnostics?.attach()
-        onDispose { diagnostics?.detach() }
+    DisposableEffect(diagnostics, active) {
+        if (active) diagnostics?.attach()
+        onDispose { if (active) diagnostics?.detach() }
     }
     LaunchedEffect(diagnostics, active, player) {
         if (diagnostics == null || !active) return@LaunchedEffect

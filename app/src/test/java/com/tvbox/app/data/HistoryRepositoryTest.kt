@@ -86,7 +86,7 @@ class HistoryRepositoryTest {
         val old = baseItem(movieId = 2, positionMs = 2_000L, addedAtEpochMs = System.currentTimeMillis() - 35L * 86_400_000L)
         writeRaw(listOf(fresh, old))
 
-        val settings = AppSettings(historyPolicy = HistoryPolicy.FULL, searchHistoryTtlDays = 30)
+        val settings = AppSettings(historyPolicy = HistoryPolicy.FULL, watchHistoryTtlDays = 30)
         val wrappedRepo = SharedHistoryRepository(prefs, { settings })
 
         val history = wrappedRepo.getHistory()
@@ -99,12 +99,25 @@ class HistoryRepositoryTest {
         val old = baseItem(movieId = 99, positionMs = 100L, addedAtEpochMs = System.currentTimeMillis() - 365L * 86_400_000L)
         writeRaw(listOf(old))
 
-        val settings = AppSettings(historyPolicy = HistoryPolicy.FULL, searchHistoryTtlDays = 0)
+        val settings = AppSettings(historyPolicy = HistoryPolicy.FULL, watchHistoryTtlDays = 0)
         val wrappedRepo = SharedHistoryRepository(prefs, { settings })
 
         val history = wrappedRepo.getHistory()
         assertEquals(1, history.size)
         assertEquals(99, history[0].movieId)
+    }
+
+    @Test
+    fun searchHistoryTtlDoesNotAffectWatchHistory() = runBlocking {
+        val old = baseItem(movieId = 7, positionMs = 100L, addedAtEpochMs = System.currentTimeMillis() - 35L * 86_400_000L)
+        writeRaw(listOf(old))
+
+        val settings = AppSettings(historyPolicy = HistoryPolicy.FULL, searchHistoryTtlDays = 1, watchHistoryTtlDays = 0)
+        val wrappedRepo = SharedHistoryRepository(prefs, { settings })
+
+        val history = wrappedRepo.getHistory()
+        assertEquals(1, history.size)
+        assertEquals(7, history[0].movieId)
     }
 
     // ── 访客模式：跳过写入 ───────────────────────────────────────────
@@ -181,13 +194,13 @@ class HistoryRepositoryTest {
         )
         writeRaw(listOf(old))
         val ttlRepo = SharedHistoryRepository(prefs) {
-            AppSettings(historyPolicy = HistoryPolicy.FULL, searchHistoryTtlDays = 30)
+            AppSettings(historyPolicy = HistoryPolicy.FULL, watchHistoryTtlDays = 30)
         }
 
         ttlRepo.saveProgress(baseItem(movieId = 3, positionMs = 3_000L))
 
         val stored = SharedHistoryRepository(prefs) {
-            AppSettings(historyPolicy = HistoryPolicy.FULL, searchHistoryTtlDays = 0)
+            AppSettings(historyPolicy = HistoryPolicy.FULL, watchHistoryTtlDays = 0)
         }.getHistory()
         assertEquals(2, stored.size)
         assertTrue(stored.any { it.movieId == 2 && it.positionMs == 2_000L })

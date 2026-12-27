@@ -156,9 +156,21 @@ class DlnaCaster(context: Context) {
     }
 
     private suspend fun loadDevice(location: String): DlnaDevice? {
+        val safeLocation = UntrustedInput.requireHttpUrl(location, allowPrivateHost = true) ?: return null
         val xml = try {
-            client.executeCancellable(Request.Builder().url(location).build()).use { response ->
-                response.body.string()
+            client.executeCancellable(Request.Builder().url(safeLocation).build()).use { response ->
+                val input = response.body.byteStream()
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_DESCRIPTION_BYTES) return null
+                    out.write(buffer, 0, read)
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
             }
         } catch (_: NetworkException.Http) {
             // 非 AVTransport 设备或不可达地址：与原来一样静默跳过。
@@ -178,13 +190,16 @@ class DlnaCaster(context: Context) {
             if (!serviceType.endsWith(AV_TRANSPORT_SERVICE_SUFFIX)) continue
             val controlUrl = childText(service, "controlURL")
             if (controlUrl.isBlank()) continue
-            val absolute = runCatching { URL(URL(location), controlUrl).toString() }.getOrNull() ?: continue
-            return DlnaDevice(name = name, controlUrl = absolute, location = location)
+            val absolute = runCatching { URL(URL(safeLocation), controlUrl).toString() }.getOrNull() ?: continue
+            val safeControl = UntrustedInput.requireHttpUrl(absolute, allowPrivateHost = true) ?: continue
+            return DlnaDevice(name = name, controlUrl = safeControl, location = safeLocation)
         }
         return null
     }
 
     private suspend fun sendSoap(device: DlnaDevice, action: String, arguments: String): Result<Unit> {
+        val safeControlUrl = UntrustedInput.requireHttpUrl(device.controlUrl, allowPrivateHost = true)
+            ?: return Result.failure(IllegalArgumentException("不安全的投屏控制地址，已拒绝"))
         val envelope = buildString {
             append("""<?xml version="1.0" encoding="utf-8"?>""")
             append("""<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" """)
@@ -196,7 +211,7 @@ class DlnaCaster(context: Context) {
             append("</s:Body></s:Envelope>")
         }
         val request = Request.Builder()
-            .url(device.controlUrl)
+            .url(safeControlUrl)
             .header("Content-Type", "text/xml; charset=\"utf-8\"")
             .header("SOAPAction", "\"$AV_TRANSPORT_SERVICE#$action\"")
             .post(envelope.toRequestBody(XML_MEDIA_TYPE))
@@ -225,10 +240,16 @@ class DlnaCaster(context: Context) {
     }
 
     private fun parseXml(raw: String): Element? = runCatching {
+        // 设备描述来自 SSDP 响应，先拒绝 DOCTYPE/ENTITY，再显式关闭外部实体与 XInclude。
+        if (raw.contains("<!DOCTYPE", ignoreCase = true) || raw.contains("<!ENTITY", ignoreCase = true)) return null
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
-            // Android 自带解析器不一定支持该特性，失败时保持默认配置即可。
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            isExpandEntityReferences = false
+            runCatching { isXIncludeAware = false }
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
         }
         factory.newDocumentBuilder()
             .parse(InputSource(StringReader(raw)))
@@ -260,6 +281,7 @@ class DlnaCaster(context: Context) {
     }
 
     private companion object {
+        const val MAX_DESCRIPTION_BYTES = 256 * 1024
         const val TAG = "DlnaCaster"
         const val SSDP_ADDRESS = "239.255.255.250"
         const val SSDP_PORT = 1900

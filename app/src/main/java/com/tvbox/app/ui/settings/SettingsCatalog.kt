@@ -142,9 +142,11 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.uaForPlayback != d.uaForPlayback,
             settings.uaForWebView != d.uaForWebView,
             settings.uaExportRedacted != d.uaExportRedacted,
+            settings.dohMode != d.dohMode,
         ).count { it }
 
         SettingsCategory.Live -> listOf(
+            settings.epgCardRows != d.epgCardRows,
             settings.epgCacheHours != d.epgCacheHours,
             settings.epgTimezone != d.epgTimezone,
             settings.epgUrl != d.epgUrl,
@@ -165,6 +167,7 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.updateRollbackHours != d.updateRollbackHours,
             settings.updateStrongReminderOnly != d.updateStrongReminderOnly,
             settings.historyPolicy != d.historyPolicy,
+            settings.watchHistoryTtlDays != d.watchHistoryTtlDays,
             settings.historyPrivacyMode != d.historyPrivacyMode,
             settings.historyMaxItems != d.historyMaxItems,
             settings.continueWatchingMaxItems != d.continueWatchingMaxItems,
@@ -173,6 +176,7 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.historyCoverBadgeEnabled != d.historyCoverBadgeEnabled,
             settings.guestModeActive != d.guestModeActive,
             settings.kidsLockPinHash != d.kidsLockPinHash,
+            settings.parentalLockEnabled != d.parentalLockEnabled,
             settings.screenTimeLimitMinutes != d.screenTimeLimitMinutes,
             settings.drivingMode != d.drivingMode,
         ).count { it }
@@ -271,7 +275,7 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Sources, "自动刷新订阅源", "启动 刷新 订阅 auto refresh")
     add(SettingsCategory.Sources, "UA 作用域", "ua 统一 分工 scope")
     add(SettingsCategory.Sources, "导出 UA 脱敏", "ua 脱敏 导出")
-    add(SettingsCategory.Sources, "局域网解析服务", "局域网 解析 服务 lan 代理")
+    add(SettingsCategory.Live, "局域网解析服务", "局域网 解析 服务 lan 代理")
     add(SettingsCategory.Sources, "网络诊断", "诊断 doh hosts proxy 代理 网络 生效")
 
     // 直播
@@ -301,7 +305,6 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Data, "历史布局", "历史 卡片 紧凑 网格 布局")
     add(SettingsCategory.Data, "封面更新角标", "历史 更新 角标 封面")
     add(SettingsCategory.Data, "访客模式", "游客模式 隐身 不记录 重启失效")
-    add(SettingsCategory.Data, "少儿锁", "家长锁 儿童锁 pin 家庭")
     add(SettingsCategory.Data, "使用时长就寝锁", "就寝 使用时长 限制 家庭")
     add(SettingsCategory.Data, "车载模式", "车载 驾驶 简化 家庭")
     add(SettingsCategory.Data, "节目提醒", "预约 提醒 开播 epg")

@@ -1,3 +1,6 @@
+app/src/main/java/com/github/catvod/crawler/SpiderDebug.java	3
+app/src/main/java/com/github/catvod/utils/Path.java	3
+app/src/main/java/com/github/catvod/utils/Shell.java	1
 app/src/main/java/com/tvbox/app/MainActivity.kt	8
 app/src/main/java/com/tvbox/app/data/DanmakuClient.kt	3
 app/src/main/java/com/tvbox/app/data/DlnaCaster.kt	1
@@ -9,7 +12,7 @@ app/src/main/java/com/tvbox/app/data/PlaybackHealthRepository.kt	1
 app/src/main/java/com/tvbox/app/domain/LiveStreamProbe.kt	1
 app/src/main/java/com/tvbox/app/ui/LiveScreen.kt	16
 app/src/main/java/com/tvbox/app/ui/MobileLiveScreen.kt	5
-app/src/main/java/com/tvbox/app/ui/PlatformLiveScreen.kt	16
+app/src/main/java/com/tvbox/app/ui/PlatformLiveScreen.kt	15
 app/src/main/java/com/tvbox/app/ui/PlayerLog.kt	3
 app/src/main/java/com/tvbox/app/ui/PlayerSafety.kt	4
 app/src/main/java/com/tvbox/app/util/SensitiveString.kt	2

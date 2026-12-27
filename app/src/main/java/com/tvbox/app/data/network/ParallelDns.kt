@@ -90,10 +90,12 @@ class ParallelDns(
 ) : Dns {
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val maxCacheEntries = 512
 
     /** DoH 服务自身仍需系统 DNS 引导，故该 client 不挂本类，避免循环解析。 */
     private val dohClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .addInterceptor(CleartextGuard())
             .connectTimeout(policy.dnsSystemTimeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
             .readTimeout(policy.dohTimeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
             .callTimeout(
@@ -113,9 +115,9 @@ class ParallelDns(
         }
 
         val cached = cache[host]
-        // 缓存快路径：命中且未过期直接返回，仍按竞速结果排序。
+        // 缓存快路径：命中且未过期直接返回，不再重复发起连接竞速。
         if (cached != null && cached.expiresAtMs > nowMs()) {
-            return reorderForRace(cached.addresses)
+            return cached.addresses
         }
 
         var resolved: List<InetAddress> = emptyList()
@@ -147,20 +149,39 @@ class ParallelDns(
         if (resolved.isEmpty()) throw UnknownHostException(host)
 
         cache[host] = CacheEntry(resolved, nowMs() + policy.dnsCacheTtlMs.coerceAtLeast(0L))
+        pruneCache()
         return reorderForRace(resolved)
     }
 
-    /** 主 DoH 模板失败后自动切备用模板，A / AAAA 都查以便 Happy Eyeballs 竞速。 */
+    /** 主 DoH 模板失败后自动切备用模板；同一模板的 A / AAAA 并发查询，避免串行叠加超时。 */
     private fun queryDoh(host: String): List<InetAddress> {
         val result = mutableListOf<InetAddress>()
         for (template in policy.dohTemplates) {
-            for (type in listOf(1, 28)) {
-                val found = runWithTimeout(policy.dohTimeoutMs) { performDohLookup(template, host, type) }
-                if (!found.isNullOrEmpty()) result.addAll(found)
+            val futures = listOf(1, 28).map { type ->
+                submit { performDohLookup(template, host, type) }
+            }
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(policy.dohTimeoutMs.coerceAtLeast(1L))
+            futures.forEach { future ->
+                val remaining = deadline - System.nanoTime()
+                if (remaining > 0L) {
+                    runCatching {
+                        future.get(remaining, TimeUnit.NANOSECONDS)
+                    }.getOrNull()?.let { found -> if (found.isNotEmpty()) result.addAll(found) }
+                }
+                future.cancel(true)
             }
             if (result.isNotEmpty()) break
         }
         return result.distinct()
+    }
+
+    private fun pruneCache() {
+        if (cache.size <= maxCacheEntries) return
+        val now = nowMs()
+        cache.entries.removeIf { it.value.expiresAtMs <= now }
+        if (cache.size <= maxCacheEntries) return
+        val overflow = cache.size - maxCacheEntries
+        cache.keys.take(overflow).forEach { key -> cache.remove(key) }
     }
 
     private fun performDohLookup(template: String, host: String, type: Int): List<InetAddress> =
@@ -169,6 +190,7 @@ class ParallelDns(
     /** JSON API 解析（RFC8484 wire format 需自行封包/解包，这里用纯文本 JSON 避免新依赖）。 */
     private fun queryDohJson(template: String, host: String, type: Int): List<InetAddress> {
         val trimmed = template.trim().trimEnd('?', '&')
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return emptyList()
         val separator = if (trimmed.contains('?')) '&' else '?'
         val url = "$trimmed$separator" + "name=${URLEncoder.encode(host, "UTF-8")}&type=$type"
         val request = Request.Builder()

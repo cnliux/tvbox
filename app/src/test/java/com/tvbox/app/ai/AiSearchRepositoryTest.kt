@@ -39,10 +39,10 @@ class AiSearchRepositoryTest {
             runBlocking { repo.search("科幻") }
             fail("缺少 Key 时应失败")
         } catch (error: AiSearchException.MissingApiKey) {
-            assertTrue(error.message.orEmpty().contains("构建期未注入 API Key"))
+            assertTrue(error.message.orEmpty().contains("未配置 AI 服务凭证"))
         }
         assertFalse(repo.apiKeyConfigured)
-        assertTrue(repo.apiKeySourceLabel().contains("未注入"))
+        assertTrue(repo.apiKeySourceLabel().contains("未配置"))
     }
 
     @Test

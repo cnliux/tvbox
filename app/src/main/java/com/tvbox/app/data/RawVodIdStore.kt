@@ -25,15 +25,31 @@ object RawVodIdStore {
             size > MAX_ENTRIES
     }
 
-    private fun key(lineId: String, rawId: String): String = "$lineId|$rawId"
+    private fun key(lineId: String, rawId: String): String = "${lineId.length}:$lineId:$rawId"
 
-    /** 为字符串 ID 生成稳定正数代理 ID，并登记原始值。 */
+    /** 为字符串 ID 生成稳定正数代理 ID，并登记原始值；32-bit 碰撞时线性探测下一个空位。 */
     @Synchronized
     fun surrogate(lineId: String, rawId: String): Int {
-        val hash = rawId.hashCode() and 0x7fffffff
-        val proxy = if (hash == 0) 1 else hash
-        ids[key(lineId, proxy.toString())] = rawId
-        return proxy
+        var proxy = fnv1a64(rawId).let { (it xor (it ushr 32)).toInt() and 0x7fffffff }
+        if (proxy == 0) proxy = 1
+        while (true) {
+            val mapKey = key(lineId, proxy.toString())
+            val existing = ids[mapKey]
+            if (existing == null || existing == rawId) {
+                ids[mapKey] = rawId
+                return proxy
+            }
+            proxy = if (proxy == Int.MAX_VALUE) 1 else proxy + 1
+        }
+    }
+
+    private fun fnv1a64(value: String): Long {
+        var hash = -3750763034362895579L
+        for (byte in value.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (byte.toLong() and 0xFF)
+            hash *= 1099511628211L
+        }
+        return hash
     }
 
     /** 详情请求前还原原始 ID；没有登记（数字 ID / 跨进程）时返回 null，调用方回落 `id.toString()`。 */

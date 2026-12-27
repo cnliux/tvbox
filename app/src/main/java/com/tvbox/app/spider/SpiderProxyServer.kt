@@ -142,13 +142,15 @@ internal object SpiderProxyServer {
         if (!isAssets && !isFile) return url
         val port = ensureStarted()
         if (port <= 0) return url
+        val token = m3u8Token
+        if (token.isEmpty()) return url
         val rawPath = if (isAssets) url.substring(9) else url.substring(7)
         val path = rawPath.trimStart('/')
         val encoded = Uri.encode(path, "/")
         return if (isAssets) {
-            "http://$HOST:$port$ASSETS_PATH$encoded"
+            "http://$HOST:$port$ASSETS_PATH$encoded?t=$token"
         } else {
-            "http://$HOST:$port$FILE_PATH$encoded"
+            "http://$HOST:$port$FILE_PATH$encoded?t=$token"
         }
     }
 
@@ -271,19 +273,25 @@ internal object SpiderProxyServer {
         headers: Map<String, String>,
         assets: Boolean,
     ) {
+        val params = LinkedHashMap<String, String>()
+        parseQuery(target.substringAfter('?', ""), params)
+        if (m3u8Token.isEmpty() || params["t"] != m3u8Token) {
+            writeSimple(client, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden".toByteArray())
+            return
+        }
         val prefix = if (assets) ASSETS_PATH else FILE_PATH
         val rawPath = target.substringAfter(prefix).substringBefore('?')
         val path = Uri.decode(rawPath).trimStart('/')
-        if (path.isEmpty()) {
+        if (path.isEmpty() || path.contains('\u0000')) {
             writeSimple(client, 404, "Not Found", "text/plain; charset=utf-8", "Not Found".toByteArray())
             return
         }
         val assetBytes = if (assets) {
-            appContext?.assets?.open(path)?.use { it.readBytes() }
+            if (!isSafeAssetPath(path)) null else appContext?.assets?.open(path)?.use { it.readBytes() }
         } else {
             null
         }
-        val file = if (!assets) File("/" + path).takeIf { it.isFile } else null
+        val file = if (!assets) resolveAllowedFile(path) else null
         val total = when {
             assets -> assetBytes?.size?.toLong() ?: -1L
             else -> file?.length() ?: -1L
@@ -327,6 +335,28 @@ internal object SpiderProxyServer {
             }
             out.flush()
         }.onFailure { TLog.w(TAG) { "本地文件端点写出失败：${it.message}" } }
+    }
+
+    private fun isSafeAssetPath(path: String): Boolean {
+        if (path.isEmpty() || path.startsWith('/') || path.contains('\\') || path.contains('\u0000')) return false
+        return path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    /** `/file/` 只允许外部存储/应用外部目录，拒绝应用私有目录与路径遍历。 */
+    private fun resolveAllowedFile(rawPath: String): File? {
+        val normalized = rawPath.trimStart('/')
+        if (normalized.isEmpty() || normalized.contains('\u0000')) return null
+        val candidate = runCatching { File("/" + normalized).canonicalFile }.getOrNull() ?: return null
+        val ctx = appContext ?: return null
+        val roots = listOfNotNull(
+            runCatching { android.os.Environment.getExternalStorageDirectory() }.getOrNull(),
+            ctx.getExternalFilesDir(null),
+            ctx.getExternalCacheDir(),
+        ).mapNotNull { root -> runCatching { root.canonicalFile }.getOrNull() }
+        val allowed = roots.any { root ->
+            candidate == root || candidate.path.startsWith(root.path + File.separator)
+        }
+        return candidate.takeIf { allowed && it.isFile }
     }
 
     private fun parseByteRange(header: String?, total: Long): Pair<Long, Long>? {

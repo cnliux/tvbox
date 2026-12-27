@@ -47,6 +47,15 @@ class DiagnosticEnvelopeTest {
     }
 
     @Test
+    fun `redactLine 脱敏同一行多个 token 且不误截断`() {
+        val raw = "a=1 token=FIRST&password=SECOND&x=tail"
+        val safe = DiagnosticRedactor.redactLine(raw)
+        assertFalse(safe.contains("FIRST"))
+        assertFalse(safe.contains("SECOND"))
+        assertTrue(safe.contains("x=tail"))
+    }
+
+    @Test
     fun `preview 包含各 section 标题`() {
         val p = DiagnosticPreview.preview(
             envelope("crash" to DiagnosticSection("崩溃日志", true, listOf("...")))

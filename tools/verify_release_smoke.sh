@@ -7,10 +7,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 APK="${1:-}"
 if [ -z "$APK" ]; then
-  APK=$(find app/build/outputs/apk -name '*.apk' -path '*release*' 2>/dev/null | head -1 || true)
+  APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' 2>/dev/null | head -1 || true)
 fi
 if [ -z "$APK" ] || [ ! -f "$APK" ]; then
-  echo "❌ 未找到 Release APK；先跑 ./gradlew assembleRelease -PtvboxCi=true"
+  echo "❌ 未找到 Release APK；先跑 ./gradlew assembleRelease"
   exit 2
 fi
 echo "APK = $APK"

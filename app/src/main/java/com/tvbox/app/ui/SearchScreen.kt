@@ -181,7 +181,11 @@ fun SearchScreen(
     // 一直挂着上一次的搜索词，下次进搜索页也还留着旧结果。
     DisposableEffect(Unit) {
         onDispose {
-            actions.clearSearch()
+            // 进入详情/播放页时保留搜索词与结果，返回搜索页可恢复；真正离开搜索流程才清空。
+            val screen = actions.state.value.screen
+            if (screen != TvScreen.Detail && screen != TvScreen.Player) {
+                actions.clearSearch()
+            }
             actions.stopRemoteSearchIfBackground()
         }
     }
@@ -208,7 +212,7 @@ fun SearchScreen(
     }
     // #8 空列表焦点兜底：搜索无结果（非错误/加载中）时把焦点拉回搜索框，避免焦点悬空
     // 无法用方向键继续操作；错误态由 ErrorState 的重试按钮承接焦点，不抢焦点。
-    LaunchedEffect(state.searchQuery, state.searchResults.isEmpty(), state.searchError) {
+    LaunchedEffect(state.searchQuery, state.searchResults.isEmpty(), state.searchError, state.searchLoading) {
         if (state.searchQuery.isNotBlank() &&
             state.searchResults.isEmpty() &&
             state.searchError == null &&
@@ -779,6 +783,9 @@ private fun HotSearchPanel(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(TvColors.SurfaceRaised)
+                    .heightIn(min = 48.dp)
+                    .focusable()
+                    .tvFocusScale(shape = RoundedCornerShape(50))
                     .clickable(role = Role.Button, enabled = !loading, onClick = onRefresh)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )
@@ -944,6 +951,9 @@ private fun SearchHistoryPanel(
                 color = TvColors.TextTertiary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
+                    .heightIn(min = 48.dp)
+                    .focusable()
+                    .tvFocusScale(shape = RoundedCornerShape(6.dp))
                     .clickable(role = Role.Button, onClick = onClear)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
@@ -1010,6 +1020,9 @@ private fun SearchHistoryRow(
                 color = TvColors.TextTertiary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
+                    .heightIn(min = 48.dp)
+                    .focusable()
+                    .tvFocusScale(shape = RoundedCornerShape(6.dp))
                     .clickable(role = Role.Button, onClick = onRemove)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )
@@ -1042,6 +1055,9 @@ private fun SearchHistoryStrip(
                 color = TvColors.TextTertiary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
+                    .heightIn(min = 48.dp)
+                    .focusable()
+                    .tvFocusScale(shape = RoundedCornerShape(6.dp))
                     .clickable(role = Role.Button, onClick = onClear)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
@@ -1131,6 +1147,9 @@ private fun SearchHistoryChip(
                 color = TvColors.TextTertiary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
+                    .heightIn(min = 48.dp)
+                    .focusable()
+                    .tvFocusScale(shape = RoundedCornerShape(6.dp))
                     .clickable(role = Role.Button, onClick = onRemove)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )

@@ -43,15 +43,35 @@ object BilibiliAuth {
     @Volatile
     private var cachedCookie: String? = null
 
-    /** 与 jar 内部一致的 cookie 文件：`ExternalStorage/TV/.bilibili_user`。 */
-    fun cookieFile(): File = File(File(Environment.getExternalStorageDirectory(), DIR_NAME), FILE_NAME)
+    /** 应用私有目录中的 cookie 文件；旧版外部存储路径仅用于一次性迁移。 */
+    fun cookieFile(): File {
+        val ctx = com.github.catvod.Init.context()
+        val base = ctx?.filesDir ?: File(System.getProperty("java.io.tmpdir") ?: ".", "tvbox")
+        return File(File(base, "bilibili"), FILE_NAME)
+    }
 
-    /** 当前保存的 cookie（空串表示未登录）。 */
+    private fun legacyCookieFile(): File = File(File(Environment.getExternalStorageDirectory(), DIR_NAME), FILE_NAME)
+
+    /** 当前保存的 cookie（空串表示未登录）；首次读取时把旧外部存储文件迁到私有目录。 */
     fun cookie(): String {
         cachedCookie?.let { return it }
+        val file = cookieFile()
         val text = runCatching {
-            val file = cookieFile()
-            if (file.isFile) file.readText().trim() else ""
+            if (file.isFile) {
+                file.readText().trim()
+            } else {
+                val legacy = legacyCookieFile()
+                if (legacy.isFile) {
+                    val migrated = legacy.readText().trim()
+                    if (migrated.isNotEmpty()) {
+                        save(migrated)
+                        runCatching { legacy.delete() }
+                    }
+                    migrated
+                } else {
+                    ""
+                }
+            }
         }.getOrDefault("")
         cachedCookie = text
         return text
@@ -79,7 +99,10 @@ object BilibiliAuth {
     fun save(cookie: String): Boolean {
         val value = cookie.trim()
         cachedCookie = value
-        if (value.isEmpty()) return true
+        if (value.isEmpty()) {
+            runCatching { cookieFile().delete() }
+            return true
+        }
         return runCatching {
             val file = cookieFile()
             val parent = file.parentFile

@@ -131,20 +131,6 @@ object LiveTuningDebugPrefs {
 
     private const val HUYA_MAX_BITRATE_KEY = "huya_max_bit_rate"
 
-    /**
-     * 兼容入口：旧实现把档位写回 Go 代理的全局变量。
-     * Go 续流代理已整体移除（直连 + 重解析恢复），档位仅作为偏好持久化与调试展示，
-     * 不再有运行时可写目标，因此这里保持空实现以维持既有 UI 调用点。
-     */
-    fun applyToBridge(context: Context) {
-        // no-op：见上。
-    }
-
-    /** 兼容入口：单站点档位切换（同样 no-op）。 */
-    fun applyToBridge(context: Context, site: Site) {
-        // no-op：见上。
-    }
-
     /** 供调试叠加层显示当前生效档位摘要。 */
     fun summary(context: Context, site: Site): String {
         val p = currentProfile(context, site)

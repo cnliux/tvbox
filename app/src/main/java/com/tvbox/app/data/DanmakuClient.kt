@@ -28,6 +28,9 @@ private const val DANMAKU_CONNECT_TIMEOUT_MS = 12_000L
 /** OkHttp「不设超时」哨兵值：readTimeout/callTimeout 传 0 表示不限（长连接 WebSocket 必须清零）。 */
 private const val NO_TIMEOUT_MS = 0L
 
+/** 单次连接生命周期内最多记录的弹幕解析错误日志条数，避免坏帧刷屏。 */
+private const val MAX_PAYLOAD_ERROR_LOGS = 3
+
 /** 虎牙主播 uid 解析用正则；固定 pattern 提到顶层预编译，避免每次解析重复构造。 */
 private val HUYA_LUID_REGEX = Regex("lUid\":([0-9]+)")
 private val HUYA_CHANNEL_ID_REGEX = Regex("lChannelId\":([0-9]+)")
@@ -133,6 +136,7 @@ internal abstract class BaseDanmakuClient(
     @Volatile
     private var connected = false
     private val emittedCount = AtomicInteger(0)
+    private val payloadErrorCount = AtomicInteger(0)
 
     protected abstract fun onConnected(ws: WebSocket)
     protected abstract fun onPayload(bytes: ByteArray)
@@ -211,11 +215,11 @@ internal abstract class BaseDanmakuClient(
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                runCatching { onPayload(bytes.toByteArray()) }
+                runCatching { onPayload(bytes.toByteArray()) }.onFailure(::recordPayloadError)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                runCatching { onPayload(text) }
+                runCatching { onPayload(text) }.onFailure(::recordPayloadError)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -232,6 +236,13 @@ internal abstract class BaseDanmakuClient(
                 scheduleReconnect()
             }
         })
+    }
+
+    private fun recordPayloadError(error: Throwable) {
+        val count = payloadErrorCount.incrementAndGet()
+        if (count <= MAX_PAYLOAD_ERROR_LOGS) {
+            logWarn("【弹幕解析失败#$count】${error.javaClass.simpleName}")
+        }
     }
 
     private fun startHeartbeat(ws: WebSocket) {
@@ -632,68 +643,83 @@ internal class TarsWriter {
 internal class TarsReader(private val buffer: ByteArray) {
     private var position = 0
 
-    fun readStruct(): Map<Int, Any?> {
+    fun readStruct(depth: Int = 0): Map<Int, Any?> {
+        if (depth > MAX_STRUCT_DEPTH) throw IllegalArgumentException("Tars 嵌套过深")
         val result = LinkedHashMap<Int, Any?>()
         while (position < buffer.size) {
             val head = readHead()
             if (head.type == TYPE_STRUCT_END) break
-            result[head.tag] = readValue(head.type)
+            result[head.tag] = readValue(head.type, depth)
         }
         return result
     }
 
     private fun readHead(): Head {
+        if (position >= buffer.size) throw IllegalArgumentException("Tars 数据截断")
         val first = buffer[position++].toInt() and 0xFF
         var tag = first shr 4
         val type = first and 0x0F
         if (tag == 15) {
+            if (position >= buffer.size) throw IllegalArgumentException("Tars tag 截断")
             tag = buffer[position++].toInt() and 0xFF
         }
         return Head(tag, type)
     }
 
-    private fun readValue(type: Int): Any? = when (type) {
+    private fun readValue(type: Int, depth: Int): Any? = when (type) {
         TYPE_INT8 -> readSigned(1)
         TYPE_INT16 -> readSigned(2)
         TYPE_INT32 -> readSigned(4)
         TYPE_INT64 -> readSigned(8)
         TYPE_FLOAT -> Float.fromBits(readSigned(4).toInt())
         TYPE_DOUBLE -> Double.fromBits(readSigned(8))
-        TYPE_STRING1 -> readBytes(buffer[position++].toInt() and 0xFF).toString(Charsets.UTF_8)
+        TYPE_STRING1 -> readBytes(readUnsignedByte()).toString(Charsets.UTF_8)
         TYPE_STRING4 -> readBytes(readSigned(4).toInt()).toString(Charsets.UTF_8)
         TYPE_MAP -> {
             // 先读出 key/value 的类型声明，再按数量解析。
             val keyHead = readHead()
             val valueHead = readHead()
-            val size = (readValue(readHead().type) as? Long)?.toInt() ?: 0
+            val size = readCollectionSize(readValue(readHead().type, depth))
             val map = LinkedHashMap<Any?, Any?>()
-            repeat(size.coerceAtLeast(0)) {
-                val key = readValue(keyHead.type)
-                map[key] = readValue(valueHead.type)
+            repeat(size) {
+                val key = readValue(keyHead.type, depth + 1)
+                map[key] = readValue(valueHead.type, depth + 1)
             }
             map
         }
         TYPE_LIST -> {
             // tars LIST：先元素个数（tag 0），随后每个元素自带一个头。
-            val size = (readValue(readHead().type) as? Long)?.toInt() ?: 0
-            val list = ArrayList<Any?>(size.coerceAtLeast(0))
-            repeat(size.coerceAtLeast(0)) {
-                list.add(readValue(readHead().type))
+            val size = readCollectionSize(readValue(readHead().type, depth))
+            val list = ArrayList<Any?>(minOf(size, 1024))
+            repeat(size) {
+                list.add(readValue(readHead().type, depth + 1))
             }
             list
         }
-        TYPE_STRUCT -> readStruct()
+        TYPE_STRUCT -> readStruct(depth + 1)
         TYPE_STRUCT_END -> null
         TYPE_ZERO -> 0L
         TYPE_SIMPLE_LIST -> {
             readHead() // 元素类型声明（通常为 int8）
-            val size = (readValue(readHead().type) as? Long)?.toInt() ?: 0
-            readBytes(size.coerceAtLeast(0))
+            val size = readCollectionSize(readValue(readHead().type, depth))
+            readBytes(size)
         }
         else -> null
     }
 
+    private fun readCollectionSize(raw: Any?): Int {
+        val size = (raw as? Long)?.toInt() ?: 0
+        if (size < 0 || size > MAX_COLLECTION_SIZE) throw IllegalArgumentException("Tars 集合过大")
+        return size
+    }
+
+    private fun readUnsignedByte(): Int {
+        if (position >= buffer.size) throw IllegalArgumentException("Tars 数据截断")
+        return buffer[position++].toInt() and 0xFF
+    }
+
     private fun readSigned(size: Int): Long {
+        if (size !in 1..8 || position + size > buffer.size) throw IllegalArgumentException("Tars 整数截断")
         var value = 0L
         for (i in 0 until size) {
             value = (value shl 8) or (buffer[position++].toLong() and 0xFF)
@@ -704,7 +730,10 @@ internal class TarsReader(private val buffer: ByteArray) {
     }
 
     private fun readBytes(size: Int): ByteArray {
-        val end = (position + size).coerceAtMost(buffer.size)
+        if (size < 0 || size > MAX_STRING_BYTES || position + size > buffer.size) {
+            throw IllegalArgumentException("Tars 字节长度非法")
+        }
+        val end = position + size
         val data = buffer.copyOfRange(position, end)
         position = end
         return data
@@ -713,6 +742,9 @@ internal class TarsReader(private val buffer: ByteArray) {
     private data class Head(val tag: Int, val type: Int)
 
     private companion object {
+        const val MAX_COLLECTION_SIZE = 100_000
+        const val MAX_STRING_BYTES = 1_048_576
+        const val MAX_STRUCT_DEPTH = 32
         const val TYPE_INT8 = 0
         const val TYPE_INT16 = 1
         const val TYPE_INT32 = 2

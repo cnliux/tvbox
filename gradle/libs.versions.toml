@@ -52,7 +52,6 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-dnsoverhttps = { group = "com.squareup.okhttp3", name = "okhttp-dnsoverhttps", version.ref = "okhttp" }
-okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor", version.ref = "okhttp" }
 # spider.jar 爬虫契约依赖：gson 用于 catvod bean 序列化，collection 提供 ArrayMap。
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
 androidx-collection = { group = "androidx.collection", name = "collection", version.ref = "androidxCollection" }

@@ -62,10 +62,19 @@ internal fun PlayerSurface(
     var isAudioOnly by remember(player) { mutableStateOf(false) }
     // #149/#364：读取字幕样式状态；变更时 AndroidView 的 update 会重新应用到 SubtitleView。
     val subtitleStyle = SubtitleStyleController.style
+    var appliedResizeMode by remember { mutableStateOf(resizeMode) }
+    var appliedSubtitleStyle by remember { mutableStateOf(subtitleStyle) }
+    var appliedShowBuffering by remember { mutableStateOf(showBuffering) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 firstFrameRendered = true
+            }
+
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                // 切集/换源后重新显示封面与加载态，避免沿用上一集的首帧标记。
+                firstFrameRendered = false
+                isAudioOnly = false
             }
 
             // READY 兜底：纯音频流（音乐类）可能既不回调 onRenderedFirstFrame 也不回调
@@ -122,12 +131,21 @@ internal fun PlayerSurface(
         },
         update = { view ->
             view.player = player
-            view.applyVideoScaleMode(resizeMode)
-            view.applySubtitleStyle(subtitleStyle)
-            view.setShowBuffering(
-                if (showBuffering) PlayerView.SHOW_BUFFERING_ALWAYS
-                else PlayerView.SHOW_BUFFERING_NEVER,
-            )
+            if (appliedResizeMode != resizeMode) {
+                view.applyVideoScaleMode(resizeMode)
+                appliedResizeMode = resizeMode
+            }
+            if (appliedSubtitleStyle != subtitleStyle) {
+                view.applySubtitleStyle(subtitleStyle)
+                appliedSubtitleStyle = subtitleStyle
+            }
+            if (appliedShowBuffering != showBuffering) {
+                view.setShowBuffering(
+                    if (showBuffering) PlayerView.SHOW_BUFFERING_ALWAYS
+                    else PlayerView.SHOW_BUFFERING_NEVER,
+                )
+                appliedShowBuffering = showBuffering
+            }
         },
             modifier = Modifier.fillMaxSize(),
         )

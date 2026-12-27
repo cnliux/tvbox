@@ -104,6 +104,22 @@ class SubscriptionNetworkOverridesTest {
         assertEquals(listOf("http://127.0.0.1:8080"), proxies.first().getUrls())
     }
 
+    @Test
+    fun hostMatchesRejectsSubstringAndRegexOvermatch() {
+        assertTrue(SubscriptionNetworkOverrides.hostMatches("sub.ads.example", "||ads.example^"))
+        assertTrue(SubscriptionNetworkOverrides.hostMatches("cdn.example", "*example"))
+        assertFalse(SubscriptionNetworkOverrides.hostMatches("notads.example", "ads.example"))
+        assertFalse(SubscriptionNetworkOverrides.hostMatches("ads.example.evil.com", "ads.example"))
+        assertFalse(SubscriptionNetworkOverrides.hostMatches("a.b.c", ".*"))
+    }
+
+    @Test
+    fun httpDohTemplateIsIgnored() {
+        val raw = """{"doh":[{"name":"insecure","url":"http://doh.example/dns-query"}]}"""
+        SubscriptionNetworkOverrides.install(requireNotNull(WebTvConfig.parse(raw)), fetchExternal = { null })
+        assertTrue(SubscriptionNetworkOverrides.currentDohTemplates().none { it.startsWith("http://") })
+    }
+
     /** DoH 设置档位：system 档必须同时压制主网络与 jar 网络的 DoH。 */
     @Test
     fun dohSystemModeSuppressesDoh() {

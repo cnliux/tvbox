@@ -68,7 +68,7 @@ sealed class AiSearchException(message: String, cause: Throwable? = null) : Exce
     class Disabled : AiSearchException("AI 找片未开启，请先在设置中打开该能力。")
 
     class MissingApiKey : AiSearchException(
-        "构建期未注入 API Key：请在 local.properties 配置 TVBOX_AI_API_KEY 后重新构建。",
+        "未配置 AI 服务凭证：请通过后端代理或运行时注入，不要把长期 API Key 编进 APK。",
     )
 
     class InvalidQuery : AiSearchException("描述为空或脱敏后没有可用内容，请换个说法再试。")
@@ -83,10 +83,10 @@ sealed class AiSearchException(message: String, cause: Throwable? = null) : Exce
  * 不引入任何新依赖。只向 OpenAI 兼容的 `/chat/completions` 请求候选片名/年份，
  * 不解析播放地址、不触发播放。
  *
- * API Key / Base URL 由构建期注入（BuildConfig），不写入偏好、不进仓库。
+ * 长期 API Key 不再编进 BuildConfig/DEX；默认空串（入口隐藏），由后端代理或运行时注入。
  */
 class AiSearchRepository(
-    private val apiKey: String = BuildConfig.AI_API_KEY,
+    private val apiKey: String = "",
     private val baseUrl: String = BuildConfig.AI_BASE_URL,
     private val client: OkHttpClient = HttpClients.default,
     private val cache: AiResultCache = AiResultLruCache(),
@@ -98,9 +98,9 @@ class AiSearchRepository(
 
     /** 仅供 UI 只读展示，不泄露 Key 内容。 */
     fun apiKeySourceLabel(): String = if (apiKeyConfigured) {
-        "API Key：构建期注入（local.properties）"
+        "API Key：运行时注入"
     } else {
-        "API Key：未注入（local.properties 未配置 TVBOX_AI_API_KEY）"
+        "API Key：未配置（需后端代理或运行时注入）"
     }
 
     suspend fun search(query: String, config: AiSearchConfig = AiSearchConfig()): AiSearchResult =
@@ -183,6 +183,7 @@ class AiSearchRepository(
         append("ai:").append(model).append(':')
         append(if (config.redactText) '1' else '0').append(':')
         append(if (config.onlyTitleYear) '1' else '0').append(':')
+        append(config.missBehavior).append(':')
         append(userText)
     }
 
@@ -251,8 +252,9 @@ internal fun parseCandidates(content: String): List<AiCandidate> {
 private fun parsePlainLine(line: String): AiCandidate? {
     val trimmed = line.trim().trimStart('-', '*', '•').trim()
     if (trimmed.isBlank() || trimmed.startsWith('{') || trimmed.startsWith('[')) return null
-    val year = YEAR_PATTERN.find(trimmed)?.value
-    val titlePart = if (year == null) trimmed else YEAR_PATTERN.replace(trimmed, " ")
+    val yearMatch = YEAR_SUFFIX_PATTERN.find(trimmed)
+    val year = yearMatch?.groupValues?.get(1)?.ifBlank { yearMatch.groupValues.getOrNull(2).orEmpty() }
+    val titlePart = if (yearMatch == null) trimmed else trimmed.removeRange(yearMatch.range)
     return sanitizeCandidate(titlePart, year)
 }
 
@@ -334,6 +336,8 @@ private const val MAX_USER_TEXT_LENGTH = 200
 private const val MAX_TITLE_LENGTH = 80
 private const val MAX_CANDIDATES = 8
 private val YEAR_PATTERN = Regex("""(?:19|20)\d{2}""")
+/** 只把括号内或行尾的年份当作年份，避免误删《2046》《2001太空漫游》等片名中的数字。 */
+private val YEAR_SUFFIX_PATTERN = Regex("""(?:[（(【\[]\s*((?:19|20)\d{2})\s*[）)】\]]|\s+((?:19|20)\d{2})\s*$)""")
 private val NUMBER_PREFIX_PATTERN = Regex("""^\s*\d+\s*[.、．)]\s*""")
 private val BRACKET_PATTERN = Regex("""[\[\]{}（）()《》〈〉「」『』"'“”‘’]""")
 private val URL_PATTERN = Regex("""\bhttps?://\S+|\bwww\.\S+""", RegexOption.IGNORE_CASE)

@@ -272,12 +272,13 @@ internal class PlDouyuSite : PlSite {
 
     /** pure_live `parsePlayUrl`：完整地址优先，其次 CDN 基址 + 签名路径，最后直链字段。 */
     private fun parsePlayUrl(data: JsonObject): String? {
-        val live = htmlUnescape(data.text("rtmp_live"))
+        val liveRaw = htmlUnescape(data.text("rtmp_live"))
+        val live = PlSigning.pythonUnquote(liveRaw)
         if (isPlayableUrl(live)) return live
         for (baseKey in listOf("rtmp_url", "flv_url")) {
             val base = htmlUnescape(data.text(baseKey))
-            if (base.isEmpty() || live.isEmpty()) continue
-            val combined = base.trimEnd('/') + "/" + live.trimStart('/')
+            if (base.isEmpty() || liveRaw.isEmpty()) continue
+            val combined = PlSigning.buildDouyuStreamUrl(base, liveRaw)
             if (isPlayableUrl(combined)) return combined
         }
         for (key in listOf("player_1", "stream_url", "url")) {

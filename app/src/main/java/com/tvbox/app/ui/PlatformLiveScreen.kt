@@ -1,5 +1,6 @@
 package com.tvbox.app.ui
 
+import com.tvbox.app.domain.effectiveDecoderStrategy
 import android.content.Context
 import android.media.AudioManager
 import android.view.WindowManager
@@ -97,7 +98,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.compose.AsyncImage
 import com.tvbox.app.BuildConfig
 import com.tvbox.app.crash.CrashHandler
-import com.tvbox.app.data.FlvContinuityProxy
 import androidx.compose.runtime.mutableLongStateOf
 import com.tvbox.app.domain.PlaybackWatchdog
 import com.tvbox.app.domain.PlaybackFailureKind
@@ -130,20 +130,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-/**
- * 代理 close 的专用作用域：close() 是同步 JNI，Go 侧最多阻塞 2s，不能在主线程执行。
- * 这里用进程级单例作用域而不是每次 awaitDispose 都 new 一个 CoroutineScope：
- * - 不受单个组合生命周期影响，页面退出时已提交的 close 仍能完成；
- * - 任务天然有界（每个 Go proxy close ≤ 2s），不会长期持有对象。
- */
-private val PlatformLiveProxyCloseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-private fun closeProxyOnIo(handle: com.tvbox.app.data.live.LiveProxyHandle) {
-    PlatformLiveProxyCloseScope.launch {
-        runCatching { handle.close() }
-    }
-}
 
 @Composable
 fun PlatformLiveScreen(
@@ -180,11 +166,6 @@ private fun PlatformLiveSitesScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
-    // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
-    var query by remember { mutableStateOf("") }
-    val filteredRooms = remember(state.platformLiveRooms, query) {
-        filterPlatformLiveRooms(state.platformLiveRooms, query)
-    }
     val touchMode = LocalTouchMode.current
     val firstCardFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -251,11 +232,6 @@ private fun PlatformLiveParentCategoriesScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
-    // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
-    var query by remember { mutableStateOf("") }
-    val filteredRooms = remember(state.platformLiveRooms, query) {
-        filterPlatformLiveRooms(state.platformLiveRooms, query)
-    }
     val touchMode = LocalTouchMode.current
     val gridState = rememberLazyGridState()
     val firstCardFocusRequester = remember { FocusRequester() }
@@ -307,11 +283,6 @@ private fun PlatformLiveCategoriesScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
-    // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
-    var query by remember { mutableStateOf("") }
-    val filteredRooms = remember(state.platformLiveRooms, query) {
-        filterPlatformLiveRooms(state.platformLiveRooms, query)
-    }
     val touchMode = LocalTouchMode.current
     val gridState = rememberLazyGridState()
     val firstCardFocusRequester = remember { FocusRequester() }
@@ -951,109 +922,10 @@ private fun PlatformLivePlayerScreen(
     val stream = state.platformLiveStream?.takeIf {
         it.channelId == room.id && it.activeCandidateOrNull?.url?.isNotBlank() == true
     }
-    // 虎牙单次 FLV 拉流约 2 分钟被 CDN 关闭：改由 Go 侧本机连续代理续流，
-    // 播放器只连本地一条永不结束的 FLV，避免每 2 分钟一次 ENDED 断流。
-    // Go 桥接可能耗时或阻塞，必须在 IO 线程启动，避免 Compose 主线程卡死/ANR。
-    // #19 连续代理启动失败标记：回退直连可能周期性缓冲，向用户提示一次（房间维度记忆）。
-    var proxyFallback by remember(room.id) { mutableStateOf(false) }
-    // PC-4：需要包代理但句柄尚未产出 = 「启动中」。启动期间 playbackUrl 保持 null
-    // （页面显示「正在解析」加载态），避免先直连再切代理造成双建连。
-    val proxyCandidateUrl = stream?.activeCandidateOrNull?.url.orEmpty()
-    val shouldWrapProxy = stream != null &&
-        FlvContinuityProxy.shouldWrap(room.site, stream.protocol, proxyCandidateUrl)
-    var proxyStarting by remember(
-        room.id, stream?.url, stream?.safeActiveCandidateIndex, stream?.protocol,
-    ) { mutableStateOf(shouldWrapProxy) }
-    val continuityProxyState = androidx.compose.runtime.produceState<com.tvbox.app.data.live.LiveProxyHandle?>(
-        initialValue = null,
-        key1 = room.id,
-        key2 = stream?.url,
-        key3 = stream?.safeActiveCandidateIndex,
-    ) {
-        // produceState 在 key 变化时不会自动复位 value：先清空，避免旧 handle 已被
-        // awaitDispose 关闭后仍被 playbackUrl 读取一小段时间。
-        value = null
-        val resolved = stream
-        val candidate = resolved?.activeCandidateOrNull
-        val candidateUrl = candidate?.url.orEmpty()
-        if (resolved == null || candidateUrl.isBlank() ||
-            !FlvContinuityProxy.shouldWrap(room.site, resolved.protocol, candidateUrl)
-        ) {
-            value = null
-            proxyFallback = false
-            proxyStarting = false
-            return@produceState
-        }
-        // 内存泄漏修复：JNI start 期间若 key 变化（快速换房/切线路/返回），produceState
-        // 会被取消；普通 withContext 在 JNI 返回后抛 CancellationException，已创建的 Go
-        // handle 来不及交给 awaitDispose，Go 全局注册表会永久持有 listener/goroutine。
-        // NonCancellable 保证阻塞调用完整返回并拿到 handle，再主动关闭。
-        val handle = kotlinx.coroutines.withContext(
-            kotlinx.coroutines.Dispatchers.IO + NonCancellable,
-        ) {
-            CrashHandler.recordOperation(
-                "flv.proxy.start",
-                "site=${room.site} room=${room.id} idx=${resolved.safeActiveCandidateIndex}",
-            )
-            FlvContinuityProxy.start(
-                site = room.site,
-                roomId = room.id,
-                candidateIndex = resolved.safeActiveCandidateIndex,
-                url = candidateUrl,
-                headers = resolved.headers,
-            )
-        }
-        // JNI 返回后自检：协程若在阻塞期间已被取消，awaitDispose 可能永远不会注册，
-        // 这里必须主动 close（Go close 幂等，后续即使再调用一次也安全）。
-        if (!currentCoroutineContext().isActive && handle != null) {
-            closeProxyOnIo(handle)
-            proxyStarting = false
-            return@produceState
-        }
-        value = handle
-        proxyStarting = false
-        if (handle == null) {
-            // #19/#21 连续代理启动失败：回退直连可能周期性缓冲，记录退化原因到统一日志并提示。
-            CrashHandler.recordOperation(
-                "flv.proxy.fallback",
-                "site=${room.site} room=${room.id} 原因=代理启动失败，回退直连（可能周期性缓冲）",
-            )
-            proxyFallback = true
-        } else {
-            proxyFallback = false
-        }
-        awaitDispose {
-            // close() 是同步 JNI 调用且 Go 侧最多阻塞 2s 等 run 协程退出：换房/退出/
-            // 切线路时在主线程（组合 apply 线程）执行会明显掉帧甚至 ANR（PC-2）。
-            // 启动路径已刻意走 IO，关闭也对齐——produceState 取消后全局 scope 存活，
-            // 挂起的 close 会正常完成；句柄已换新时旧 handle 独立关闭，无引用竞争。
-            val staleHandle = handle
-            if (staleHandle != null) {
-                // 用进程级 close 作用域，避免每次 dispose 都 new 一个无主 scope；
-                // 旧 handle 的 close 仍会在 IO 完成，不受本组合取消影响。
-                closeProxyOnIo(staleHandle)
-            }
-        }
-    }
-    val continuityProxy = continuityProxyState.value
+    val proxyStarting = false
     val lifecycleOwner = LocalLifecycleOwner.current
-    // PC-4：代理启动中不回退直连（保持 null，复用「正在解析」加载态）；
-    // 代理启动失败（proxyStarting 已清、handle 为 null）才回退直连。
-    // 换房 / 句柄销毁走 key 变化路径，不受本逻辑影响。
-    val playbackUrl = continuityProxy?.localUrl()
-        ?: stream?.activeCandidateOrNull?.url?.takeUnless { proxyStarting }
+    val playbackUrl = stream?.activeCandidateOrNull?.url
     val context = androidx.compose.ui.platform.LocalContext.current
-    // #19 代理失败提示：与项目现有提示（解码切换/线路提示）一致的 Toast 通道。
-    // TV 横幅可在后续批次升级为 PlayerChrome 通知条，本轮先保证双端可感知。
-    LaunchedEffect(proxyFallback) {
-        if (proxyFallback) {
-            android.widget.Toast.makeText(
-                context,
-                "连续代理启动失败，已回退直连，播放可能周期性缓冲",
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
     val isMobile = state.effectiveDeviceMode == com.tvbox.app.domain.DeviceMode.Mobile
     val activity = remember(context) { context.findActivity() }
     // 全屏按钮按「当前真实方向」切换，而不是翻转一个本地布尔量：进入页面时屏幕可能
@@ -1084,11 +956,13 @@ private fun PlatformLivePlayerScreen(
                 initialRequestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
-    val decoderStrategy = state.appSettings.decoderStrategy
+    val decoderStrategy = state.appSettings.effectiveDecoderStrategy()
+    val audioOutputMode = state.appSettings.audioOutputMode
     val player = rememberManagedExoPlayerOrNull(
         playbackUrl,
         stream?.headers,
         decoderStrategy,
+        audioOutputMode,
     ) { context ->
         val targetUrl = playbackUrl
         if (stream == null || targetUrl.isNullOrBlank()) {
@@ -1099,7 +973,7 @@ private fun PlatformLivePlayerScreen(
             // 20s 读超时会把「代理正在静默续流」误判成读失败并触发重建播放器，
             // 正好抵消代理「一条永不结束的本地流」的设计。走代理时放宽到 60s，
             // 真正的上游半开连接由 Go 侧 15s 空闲读超时负责断开重连。
-            val usesProxy = continuityProxy != null
+            val usesProxy = false
             val dataSourceFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(15_000)
@@ -1112,9 +986,9 @@ private fun PlatformLivePlayerScreen(
             }
             android.util.Log.d(
                 PLATFORM_LIVE_LOG_TAG,
-                "【构建播放器】room=${room.title}(${room.id}), site=${room.site}, url=${resolved.activeCandidateOrNull?.url?.substringBefore('?')}, localUrl=${targetUrl.substringBefore('?')}, quality=${resolved.quality}, protocol=${resolved.protocol}, headerNames=${logSafeHeaderNames(resolved.headers)}, activeCdn=${resolved.activeCandidateOrNull?.cdn.orEmpty()}, candidates=${resolved.candidates.size}, continuityProxy=${continuityProxy != null}"
+                "【构建播放器】room=${room.title}(${room.id}), site=${room.site}, url=${resolved.activeCandidateOrNull?.url?.substringBefore('?')}, localUrl=${targetUrl.substringBefore('?')}, quality=${resolved.quality}, protocol=${resolved.protocol}, headerNames=${logSafeHeaderNames(resolved.headers)}, activeCdn=${resolved.activeCandidateOrNull?.cdn.orEmpty()}, candidates=${resolved.candidates.size}"
             )
-            buildManagedExoPlayer(context, decoderStrategy) { builder ->
+            buildManagedExoPlayer(context, decoderStrategy, audioOutputMode = audioOutputMode) { builder ->
                 builder.setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             }
         }
@@ -1177,7 +1051,6 @@ private fun PlatformLivePlayerScreen(
             seekDrag = false,
             doubleTapSeek = false,
             longPressSpeed = false,
-            lock = false,
             verticalSwipeEnabled = isMobile && isPortraitNow,
             verticalSwipeLoose = true,
         )
@@ -1236,8 +1109,7 @@ private fun PlatformLivePlayerScreen(
         posterUrl = room.cover.takeIf { it.isNotBlank() },
         speed = state.playerSpeed,
     )
-    // 投屏（仅手机端）：注意不能把 continuityProxy 的本机地址投给电视（电视访问不到 127.0.0.1），
-    // 必须投平台源地址；对话框里在点击设备时动态取当前流地址。
+    // 投屏（仅手机端）：必须投平台源地址；对话框里在点击设备时动态取当前流地址。
     val castController = rememberCastController(
         onNotice = { text -> android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show() },
         onCastStopped = { player?.let { session.play(it) } },
@@ -1247,7 +1119,7 @@ private fun PlatformLivePlayerScreen(
     // 默认 4s stall，过早触发 recoverPlatformLiveChannel 会重建播放器，
     // 反而把代理内部的无缝续流变成一次可见重连。上游真卡死由 Go 侧 15s
     // 空闲读超时 + 播放器 60s 读超时兜底。
-    val proxyWrapped = continuityProxy != null
+    val proxyWrapped = false
     // 任务2/3 音视频重同步：软卡顿（位置静止但缓冲充足）时先不重建整条线，而是连续达到阈值后
     // 做一次 seekTo(currentPosition) 走 CLOSEST_SYNC 重新对齐解码时钟。该重同步只动播放时钟，
     // 不清缓存、不重新解析，避免把代理内部的无缝续流升级成可见重连。候选/地址变化时随看门狗重建计数。
@@ -1390,7 +1262,7 @@ private fun PlatformLivePlayerScreen(
     // 退到后台时由 repeatOnLifecycle 自动暂停，避免无意义的定时唤醒与日志刷屏。
     // player 必须进 key：切解码策略/重建播放器后，旧实现会继续持有并轮询已 release 的
     // ExoPlayer，既泄漏对象也让健康采样永远作用在新播放器之外。
-    LaunchedEffect(player, lifecycleOwner, continuityProxy) {
+    LaunchedEffect(player, lifecycleOwner) {
         if (player == null) return@LaunchedEffect
         // 解码丢帧看门狗的窗口基线：记录上次采样的渲染/丢弃帧计数，差值即本窗口增量。
         var lastRendered: Long = -1L
@@ -1411,7 +1283,7 @@ private fun PlatformLivePlayerScreen(
                 val bufferedMs = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)
                 android.util.Log.d(
                     PLATFORM_LIVE_LOG_TAG,
-                    "【播放健康】room=${room.id}, ${size.width}x${size.height}, rendered=$rendered, dropped=$dropped, skippedOut=$skippedOut, maxDropped=$maxDropped, bufferedMs=$bufferedMs, posMs=${p.currentPosition}, playWhenReady=${p.playWhenReady}, cdn=${stream?.activeCandidate?.cdn.orEmpty()}, 画面比例=${videoScaleMode.storageKey}, ${continuityProxy?.let(::logSafeStats) ?: "continuityProxy=null"}"
+                    "【播放健康】room=${room.id}, ${size.width}x${size.height}, rendered=$rendered, dropped=$dropped, skippedOut=$skippedOut, maxDropped=$maxDropped, bufferedMs=$bufferedMs, posMs=${p.currentPosition}, playWhenReady=${p.playWhenReady}, cdn=${stream?.activeCandidate?.cdn.orEmpty()}, 画面比例=${videoScaleMode.storageKey}"
                 )
                 // 窗口增量丢帧率 → 弱设备解码降档（见 TvBoxViewModel.notifyPlatformLiveDecodeHealth）。
                 // 换流/重解析会把解码器计数清零，出现负增量时重置基线跳过本窗口。
@@ -1426,20 +1298,12 @@ private fun PlatformLivePlayerScreen(
         }
     }
 
-    // 连续代理会周期性续流，定期把代理统计打进日志，便于确认续流是否正常。
-    // 退到后台时停止轮询，避免无意义的定时唤醒与日志刷屏。
-    LaunchedEffect(continuityProxy, lifecycleOwner) {
-        val handle = continuityProxy ?: return@LaunchedEffect
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                delay(10_000)
-                android.util.Log.d(PLATFORM_LIVE_LOG_TAG, "【连续代理】${logSafeStats(handle)}")
-            }
-        }
-    }
-
     // 控制条与角标显示 4 秒后自动隐藏，点击画面可再次唤出（与电视直播页一致）。
-    PlayerChromeAutoHide(chrome, playing = true, autoHideMs = PLATFORM_LIVE_BADGE_HIDE_DELAY_MS)
+    PlayerChromeAutoHide(
+        chrome,
+        playing = playbackHost?.status?.playWhenReady == true,
+        autoHideMs = PLATFORM_LIVE_BADGE_HIDE_DELAY_MS,
+    )
 
     LaunchedEffect(playbackHost?.status?.playbackState, player, playbackUrl, session.canPlay) {
         if (player == null || stream == null || !session.canPlay) return@LaunchedEffect
@@ -1572,6 +1436,7 @@ private fun PlatformLivePlayerScreen(
             {
                 if (showLineControl) {
                     showLineControl = false
+                    showUrlInPanel = false
                     true
                 } else {
                     false
@@ -1660,7 +1525,8 @@ private fun PlatformLivePlayerScreen(
             ),
         )
     }
-    roomKeyMap.callbacks = UnifiedRemoteKeyRouter.Callbacks(
+    SideEffect {
+        roomKeyMap.callbacks = UnifiedRemoteKeyRouter.Callbacks(
         onAction = { action ->
             when (action) {
                 is UnifiedRemoteKeyRouter.Action.PreviousRoom -> {
@@ -1725,7 +1591,7 @@ private fun PlatformLivePlayerScreen(
                 }
 
                 is UnifiedRemoteKeyRouter.Action.OpenInfo -> {
-                    actions.reconnectPlatformLiveChannel()
+                    chrome.openPanel(PlayerPanel.Info)
                     true
                 }
 
@@ -1735,7 +1601,8 @@ private fun PlatformLivePlayerScreen(
         chrome = chrome,
         isOverlayVisible = { showLineControl || showRoomList || chrome.panel != PlayerPanel.None },
         isCandidateKeyAllowed = { showRoomList || showLineControl || chrome.panel == PlayerPanel.None },
-    )
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -1832,11 +1699,7 @@ private fun PlatformLivePlayerScreen(
                         playbackUrl?.let { actual ->
                             add(
                                 PlayerChromeUrl(
-                                    label = if (continuityProxy != null) {
-                                        "实际播放地址（本机续流代理）"
-                                    } else {
-                                        "实际播放地址（平台线路）"
-                                    },
+                                    label = "实际播放地址（平台线路）",
                                     url = actual,
                                 ),
                             )
@@ -1956,7 +1819,8 @@ private fun PlatformLivePlayerScreen(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .width(420.dp)
-                        .clip(MaterialTheme.shapes.medium),
+                        .clip(MaterialTheme.shapes.medium)
+                        .pointerInput(Unit) { detectTapGestures { } },
                     color = TvColors.Surface,
                     contentColor = Color.White
                 ) {
@@ -2014,6 +1878,7 @@ private fun PlatformLivePlayerScreen(
                                             android.util.Log.i(PLATFORM_LIVE_LOG_TAG, "【手动切换候选】from=${lineStream.safeActiveCandidateIndex}, to=$index, cdn=${candidate.cdn}")
                                             actions.switchPlatformLiveCandidate(index)
                                             showLineControl = false
+                                            showUrlInPanel = false
                                             chrome.bump()
                                         }
                                         .semantics(mergeDescendants = true) {
@@ -2079,15 +1944,6 @@ private fun PlatformLivePlayerScreen(
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (continuityProxy != null && playbackUrl != lineStream.url) {
-                                    Text(
-                                        text = "原始地址：${middleEllipsis(lineStream.url)}",
-                                        color = Color.White.copy(alpha = 0.6f),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                         }
@@ -2388,10 +2244,6 @@ private fun formatOnline(value: Int): String {
         else -> "${value / 10_000}.${(value % 10_000) / 1_000} 万人气"
     }
 }
-
-/** 代理 stats JSON 可能含完整上游 URL 与错误文本，日志输出前统一脱敏。 */
-private fun logSafeStats(handle: com.tvbox.app.data.live.LiveProxyHandle): String =
-    logSafeText(handle.stats())
 
 private const val PLATFORM_LIVE_BADGE_HIDE_DELAY_MS = 4_000L
 private const val PLATFORM_LIVE_LOG_TAG = "TVBoxPlatformLive"

@@ -72,6 +72,21 @@ class DanmakuProtocolTest {
         assertArrayEquals(byteArrayOf(1, 2), decoded)
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun `截断的 Tars 数据抛出异常而不是越界`() {
+        // 头声明 int32（tag 0, type 2），但后面没有任何字节。
+        TarsReader(byteArrayOf(0x02)).readStruct()
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `Tars 集合长度超上限时拒绝分配`() {
+        val writer = TarsWriter()
+        writer.writeInt(Int.MAX_VALUE.toLong(), 0)
+        // 手工构造 LIST：head(tag0,type9) + 长度字段（int32 tag0 type2）
+        val bytes = byteArrayOf(0x09, 0x02, 0x7F, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
+        TarsReader(bytes).readStruct()
+    }
+
     @Test
     fun `字符串列表按 tars LIST 编码并可还原`() {
         val writer = TarsWriter()

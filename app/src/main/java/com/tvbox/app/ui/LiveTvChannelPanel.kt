@@ -81,9 +81,6 @@ internal fun LiveChannelOverlayPanel(
     onClose: () -> Unit,
     onChannelPicked: (Int) -> Unit,
     onInteraction: () -> Unit,
-    /** 兼容保留：单层面板恒为 0，页面级 BACK 按「直接关闭」裁决。 */
-    stage: Int,
-    onStageChange: (Int) -> Unit,
 ) {
     val channels = state.liveChannels
     val groups = remember(channels) { channels.map { it.groupName }.distinct() }
@@ -754,14 +751,7 @@ internal fun LiveLineOverlay(
     onViewUrl: () -> Unit,
 ) {
     val focusRequester = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 2)
-    // 动态延迟：浮层打开期间每 10s 重测一轮，延迟数字持续反映当前网络，而不是展开时的一次性快照。
-    // testLiveChannelLines 内部按 generation 校验，重入即丢弃上一轮迟到结果，不会串频道。
-    LaunchedEffect(channel) {
-        while (true) {
-            actions.testLiveChannelLines()
-            kotlinx.coroutines.delay(10_000L)
-        }
-    }
+    // 测速只在用户点击「重新测速」时执行，不在浮层打开期间后台轮询。
     // 浮层关闭即停：取消尚未完成的测速，不在后台继续跑。
     DisposableEffect(Unit) {
         onDispose { actions.cancelLiveChannelLineTest() }

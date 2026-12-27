@@ -72,7 +72,7 @@ private val EPG_TIME_FORMATS: ThreadLocal<MutableMap<String, List<SimpleDateForm
     ThreadLocal.withInitial { mutableMapOf<String, List<SimpleDateFormat>>() }
 
 private fun epgTimeFormats(timezoneId: String): List<SimpleDateFormat> =
-    EPG_TIME_FORMATS.get().getOrPut(timezoneId) {
+    EPG_TIME_FORMATS.get()!!.getOrPut(timezoneId) {
         val zone = epgTimeZone(timezoneId)
         EPG_TIME_PATTERNS.map { pattern ->
             SimpleDateFormat(pattern, Locale.US).apply {
@@ -208,15 +208,19 @@ class EpgLookupIndex internal constructor(
 }
 
 /** 单实例缓存：epgByChannel 在两次拉取之间是同一引用，避免每次查找重建索引。 */
-@Volatile private var indexCacheMap: Map<String, List<EpgProgram>>? = null
-@Volatile private var indexCache: EpgLookupIndex? = null
+private data class EpgIndexCache(
+    val map: Map<String, List<EpgProgram>>,
+    val index: EpgLookupIndex,
+)
+
+@Volatile private var indexCache: EpgIndexCache? = null
 
 /** 取（并按需构建）某份 EPG 映射的查找索引；同一映射引用复用上次结果。 */
 fun epgLookupIndex(map: Map<String, List<EpgProgram>>): EpgLookupIndex {
-    indexCache?.let { cached -> if (indexCacheMap === map) return cached }
+    val cached = indexCache
+    if (cached != null && cached.map === map) return cached.index
     val built = buildEpgLookupIndex(map)
-    indexCacheMap = map
-    indexCache = built
+    indexCache = EpgIndexCache(map, built)
     return built
 }
 

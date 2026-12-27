@@ -128,17 +128,11 @@ object NetdiskAuth {
     }
 
     private fun aliyunHeaders(account: NetdiskAccount): Map<String, String> {
-        // 优先用缓存的 access_token：进程内缓存 > 持久化字段，未过期直接用。
+        // 只使用已缓存的 access_token；绝不在播放器数据源工厂（主线程）里同步换 token，
+        // 也绝不把长期 refresh_token 当作 Bearer 发给 CDN。
         val cached = tokenCache.get(account.refreshToken)
             ?: account.accessToken.takeIf { it.isNotBlank() && !isExpired(account.accessTokenExpiresAtMs) }
-        if (cached != null) return mapOf("Authorization" to "Bearer $cached")
-        // 无可用 token：用 refresh_token 同步换取一次；失败则回退原始 refresh_token 头（放行，成败由播放结果决定）。
-        val token = refreshAliyunAccessTokenSync(account.refreshToken)
-        if (token != null) {
-            tokenCache.set(account.refreshToken, token)
-            return mapOf("Authorization" to "Bearer $token")
-        }
-        return mapOf("Authorization" to "Bearer ${account.refreshToken}")
+        return if (cached != null) mapOf("Authorization" to "Bearer $cached") else emptyMap()
     }
 
     private fun isExpired(expiresAtMs: Long): Boolean =

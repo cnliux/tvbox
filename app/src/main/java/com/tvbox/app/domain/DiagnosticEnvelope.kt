@@ -41,13 +41,17 @@ object DiagnosticRedactor {
     fun redactLine(line: String): String {
         var safe = logSafeText(line)
         for (key in TOKEN_KEYS) {
-            val idx = safe.indexOf(key, ignoreCase = true)
-            if (idx < 0) continue
-            val valueStart = idx + key.length
-            val valueEnd = safe.indexOfAny(charArrayOf('&', ' ', '"')).let { end ->
-                if (end >= valueStart) end else safe.length
+            var searchFrom = 0
+            while (true) {
+                val idx = safe.indexOf(key, searchFrom, ignoreCase = true)
+                if (idx < 0) break
+                val valueStart = idx + key.length
+                val valueEnd = safe.indexOfAny(charArrayOf('&', ' ', '"'), valueStart).let { end ->
+                    if (end >= valueStart) end else safe.length
+                }
+                safe = safe.replaceRange(valueStart, valueEnd, "***")
+                searchFrom = valueStart + 3
             }
-            safe = safe.replaceRange(valueStart, valueEnd, "***")
         }
         return safe
     }

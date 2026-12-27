@@ -222,7 +222,7 @@ object SubscriptionNetworkOverrides {
         val dohTemplates = mutableListOf<String>()
         dohObjects.forEach { obj ->
             stringField(obj, "url")?.let { url ->
-                if (url.startsWith("http://", true) || url.startsWith("https://", true)) dohTemplates += url
+                if (url.startsWith("https://", true)) dohTemplates += url
             }
         }
         val policy = if (dohTemplates.isEmpty() && hostsMap.isEmpty()) {
@@ -263,16 +263,15 @@ object SubscriptionNetworkOverrides {
         installed = false
     }
 
-    /** FongMi host 匹配口径：支持 `||domain^`、通配 `*domain`、纯子串与正则。 */
+    /** FongMi host 匹配口径：支持 `||domain^` 与通配 `*domain`；不做子串/正则匹配，避免过宽命中与 ReDoS。 */
     internal fun hostMatches(host: String, rawPattern: String): Boolean {
         val pattern = normalizePattern(rawPattern) ?: return false
         if (host == pattern || host.endsWith(".$pattern")) return true
         if (pattern.startsWith("*")) {
             val suffix = pattern.removePrefix("*")
-            if (suffix.isNotEmpty() && host.endsWith(suffix)) return true
+            if (suffix.isNotEmpty() && (host == suffix || host.endsWith(".$suffix"))) return true
         }
-        if (host.contains(pattern)) return true
-        return runCatching { Regex(pattern, RegexOption.IGNORE_CASE).matches(host) }.getOrDefault(false)
+        return false
     }
 
     private fun normalizePattern(raw: String): String? {
@@ -437,19 +436,47 @@ object SubscriptionNetworkOverrides {
         }
     }
 
-    private fun isValidIp(value: String): Boolean =
-        runCatching { java.net.InetAddress.getByName(value) }.isSuccess
+    private fun isValidIp(value: String): Boolean {
+        val v = value.trim()
+        if (v.isEmpty()) return false
+        if (v.contains(':')) {
+            if (!v.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' || it == '%' }) return false
+            return runCatching { java.net.InetAddress.getByName(v) }.isSuccess
+        }
+        val parts = v.split('.')
+        return parts.size == 4 && parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 && part.all(Char::isDigit) && part.toInt() in 0..255
+        }
+    }
 
-    /** 独立客户端拉取外部数组，不经过订阅代理/DNS/拦截，避免 install 重入。 */
-    private val DEFAULT_FETCH_EXTERNAL: (String) -> String? = { url ->
-        val client = OkHttpClient.Builder()
+    /** 外部数组拉取：复用主链路客户端（明文守卫/跳转追踪/连接池），并限制响应体大小。 */
+    private val externalFetchClient: OkHttpClient by lazy {
+        HttpClients.default.newBuilder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.SECONDS)
             .build()
+    }
+
+    private val DEFAULT_FETCH_EXTERNAL: (String) -> String? = { url ->
         val request = okhttp3.Request.Builder().url(url).get().build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) null else response.body?.string()
+        externalFetchClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            val body = response.body
+            val stream = body.byteStream()
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16_384)
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_EXTERNAL_FETCH_BYTES) throw IOException("外部配置超过大小上限")
+                out.write(buffer, 0, read)
+            }
+            String(out.toByteArray(), Charsets.UTF_8)
         }
     }
+
+    private const val MAX_EXTERNAL_FETCH_BYTES = 4 * 1024 * 1024
 }

@@ -112,14 +112,6 @@ import kotlinx.coroutines.sync.withLock
 fun PlayerScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    /**
-     * 是否以内嵌竖屏方式嵌在详情页顶部（手机端）。
-     * 为真时：不做全屏（不强制横屏、不隐藏系统栏、不进画中画），
-     * ⛶ 按钮改由 [onExitFullscreen] 切到全屏 Player 屏，[exitPlayer] 只存进度不返回。
-     */
-    embedded: Boolean = false,
-    /** 内嵌模式下点 ⛶ 触发：切到全屏 Player 屏（如 actions.openPlayer(...)）。 */
-    onExitFullscreen: (() -> Unit)? = null,
 ) {
     KeepScreenOnWhileVisible()
     val movie = state.detailMovie
@@ -141,14 +133,12 @@ fun PlayerScreen(
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-    // 内嵌模式不做全屏：系统栏由详情页控制，避免内嵌播放器把整页系统栏吸走。
-    if (!embedded) FullscreenWhilePlayingPageVisible(activity)
+    FullscreenWhilePlayingPageVisible(activity)
     val isTelevision = state.effectiveDeviceMode == DeviceMode.Television
     val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
     // 播放器相关偏好：统一在本页取值，避免每个回调各读一份 state 造成口径漂移。
     val playbackSettings = state.appSettings
     val gesturesEnabled = playbackSettings.playerGesturesEnabled
-    val autoNextEnabled = playbackSettings.autoNextEpisodeEnabled
     val reconnectAttempts = playbackSettings.reconnectAttempts
     val firstPacketTimeoutMs = playbackSettings.firstPacketTimeoutMs.coerceAtLeast(1_000L)
     val seekCoolingMs = playbackSettings.seekCoolingMs.coerceAtLeast(0L)
@@ -210,7 +200,7 @@ fun PlayerScreen(
     val session = rememberPlaybackSession()
     // 首次进入播放页强制起播：openPlayer 已把播放意图置为 true，但播放器初始化时的
     // onPlayWhenReadyChanged(false) 可能先把 state.playerPlayWhenReady 覆盖成 false。
-    var initialPlayHandled by remember(player) { mutableStateOf(false) }
+    var initialPlayHandled by remember { mutableStateOf(false) }
     // 画面比例按"影片 + 集"记忆；未记忆时回退设置里的全局默认值。
     val videoScaleContentKey = vodVideoScaleKey(
         apiLineId = movie.apiLineId,
@@ -219,7 +209,7 @@ fun PlayerScreen(
     )
     val videoScaleMode = state.appSettings.resolveVideoScaleMode(videoScaleContentKey)
     // 字幕轨道按"影片 + 集"记忆：首次轨道就绪时应用一次，用户手动切换后不再覆盖。
-    var subtitleMemoryApplied by remember(movie.apiLineId, movie.id) { mutableStateOf(false) }
+    var subtitleMemoryApplied by remember(movie.apiLineId, movie.id, videoScaleContentKey, player) { mutableStateOf(false) }
     LaunchedEffect(player, videoScaleContentKey, playerTracks.subtitleTracks) {
         if (!subtitleMemoryApplied && playerTracks.subtitleTracks.isNotEmpty()) {
             val remembered = state.appSettings.contentSubtitleTracks[videoScaleContentKey]
@@ -238,18 +228,19 @@ fun PlayerScreen(
     fun isCurrentPlayback(): Boolean = player.currentMediaItem?.mediaId?.let {
         it == actions.state.value.currentPlaybackKey()
     } == true
+    fun currentDurationMs(): Long = player.duration.takeIf { it > 0L } ?: 0L
     fun saveCurrentProgress(positionMs: Long, durationMs: Long) {
         val position = if (player.playbackState == Player.STATE_READY) positionMs
             else resumeAnchor.positionForFailure(positionMs)
+        val currentIndex = player.currentMediaItemIndex.takeIf { it >= 0 } ?: loadedState.playerEpisodeIndex
         actions.savePlaybackProgress(position, durationMs,
-            loadedState.copy(playerEpisodeIndex = player.currentMediaItemIndex.coerceAtLeast(0)))
+            loadedState.copy(playerEpisodeIndex = currentIndex))
     }
     // 退出播放页的统一出口：先保存当前进度，再返回详情页。
     // 屏幕上的「返回」按钮与硬件返回键（控件已隐藏时）共用同一逻辑，避免分散保存/返回路径。
     fun exitPlayer() {
         saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0)
-        // 内嵌模式下留在详情页内，不返回（详情页就是承载它的容器）。
-        if (!embedded) actions.goBack()
+        actions.goBack()
     }
     BindPlaybackSession(
         session = session,
@@ -275,8 +266,6 @@ fun PlayerScreen(
         onExit = {
             // 控件已隐藏时单次返回直接退出；退出前统一保存进度，避免少一次确认后漏存。
             exitPlayer()
-            // 内嵌模式 exitPlayer 只存进度不导航，返回仍应按详情页语义回退（回来源页）。
-            if (embedded) actions.goBack()
         },
         onLockedHint = {
             android.widget.Toast.makeText(
@@ -287,13 +276,11 @@ fun PlayerScreen(
         },
     )
     val lifecycleOwner = LocalLifecycleOwner.current
-    val uiPosition = playbackHost.progress.positionMs
-    val uiDuration = playbackHost.progress.durationMs
     val uiPlaying = playbackHost.wantsToPlay
     // AB 循环：播放会话级状态（不持久化）；换片/换源时复位，避免跨集误用旧时间点。
     // 声明必须早于下方轮询协程：currentAbLoop 直接读取该变量，后置声明会构成前向引用。
     var abLoopState by remember { mutableStateOf(AbLoopState()) }
-    LaunchedEffect(movie.apiLineId, movie.id, state.playerSourceIndex) {
+    LaunchedEffect(movie.apiLineId, movie.id, state.playerSourceIndex, state.playerEpisodeIndex, player.currentMediaItemIndex) {
         abLoopState = AbLoopState()
     }
     // 轮询协程只启动一次，用 rememberUpdatedState 读取最新 AB 状态，避免每次设点都重建协程。
@@ -310,8 +297,8 @@ fun PlayerScreen(
                 // 1 秒冷却避免 seek 期间 position 尚未回落造成连续触发（低端盒子尤其重要）。
                 val loopBack = AbLoopPolicy.loopBackTo(currentAbLoop, player.currentPosition)
                 val nowMs = System.currentTimeMillis()
-                if (loopBack != null && player.playbackState == Player.STATE_READY &&
-                    nowMs - lastLoopBackAtMs >= 1_000L
+                if (loopBack != null && isCurrentPlayback() && player.playWhenReady &&
+                    player.playbackState == Player.STATE_READY && nowMs - lastLoopBackAtMs >= 1_000L
                 ) {
                     lastLoopBackAtMs = nowMs
                     player.seekTo(loopBack)
@@ -409,8 +396,15 @@ fun PlayerScreen(
     var vodResolveRetryNonce by remember(movie.apiLineId, movie.id, state.playerSourceIndex) {
         mutableIntStateOf(0)
     }
-    // 嗅探进行中的 playbackKey：非空时首帧看门狗挂起，避免把嗅探耗时误判为源故障触发换线。
-    var vodSniffingKey by remember { mutableStateOf<String?>(null) }
+    // 解析失败重试时的续播位置：避免重跑起播解析后回到页面最初起点。
+    var retryStartPositionMs by remember(movie.apiLineId, movie.id, state.playerSourceIndex) {
+        mutableStateOf<Long?>(null)
+    }
+    // 嗅探进行中的 playbackKey 集合：非空时首帧看门狗挂起，避免把嗅探耗时误判为源故障触发换线。
+    var vodSniffingKeys by remember { mutableStateOf(emptySet<String>()) }
+    // 监听器只随 player 重建，但嗅探缓存会随线路切换重建：用最新引用避免读到旧线路的缓存。
+    val currentVodSniffedTargets by rememberUpdatedState(vodSniffedTargets)
+    val currentVodSniffFailedIndexes by rememberUpdatedState(vodSniffFailedIndexes)
 
     /**
      * 把集地址解析为可播放目标：
@@ -420,42 +414,52 @@ fun PlayerScreen(
     suspend fun resolveVodVariants(index: Int, rawUrl: String): PlaybackVariants? {
         if (rawUrl.isBlank()) return null
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
-        // FongMi 口径：jar 站点占位 id 在起播/切到该集时才调 playerContent。
-        // 解析结果仍走统一 resolvePlaybackVariants（可继续处理 header / parse / 代理 / 多清晰度）。
-        if (decoded?.needsPlayerContent == true) {
-            val lineId = decoded.lineId.ifBlank {
-                state.detailMovie?.playSources?.getOrNull(state.playerSourceIndex)?.lineId.orEmpty()
-            }
-            val resolved = actions.resolvePlayback(lineId, decoded.flag, decoded.url)
-            if (resolved.isNullOrBlank() || resolved == rawUrl) return null
-            val variants = resolvePlaybackVariants(context, resolved, allowSniff = true) ?: return null
-            vodEpisodeVariants[index] = variants
-            vodSniffedTargets[index] = variants.selected.target
-            return variants
-        }
-        // 未包装的 jar 占位 id（历史缓存/旧版本写入的裸 id）：直接当 URL 交给播放器只会报
-        // 2001/3003。这里按当前线路的 flag 调一次 playerContent，拿不到就判失败，绝不硬播。
-        if (decoded == null && !com.tvbox.app.spider.isDirectPlayableUrl(rawUrl)) {
-            val source = state.detailMovie?.playSources?.getOrNull(state.playerSourceIndex)
-            val resolved = actions.resolvePlayback(source?.lineId.orEmpty(), source?.name.orEmpty(), rawUrl)
-            if (resolved.isNullOrBlank() || resolved == rawUrl) return null
-            val variants = resolvePlaybackVariants(context, resolved, allowSniff = true) ?: return null
-            vodEpisodeVariants[index] = variants
-            vodSniffedTargets[index] = variants.selected.target
-            return variants
-        }
-        val needsSniff = decoded?.needsSniff == true
-        // 直链/带 header 直链与嗅探目标共用目标缓存：起播不重复探测容器类型。
-        vodEpisodeVariants[index]?.let { return it }
-        vodSniffedTargets[index]?.let { cached ->
-            val single = PlaybackVariants(listOf(PlaybackVariant("默认", cached)), 0)
-            vodEpisodeVariants[index] = single
-            return single
-        }
-        if (needsSniff && index in vodSniffFailedIndexes.value) return null
         val key = state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()
-        if (needsSniff) vodSniffingKey = key
+        // 任何需要网络/WebView 的解析都挂起首帧看门狗：playerContent、嗅探、播放页静态提取
+        // 都可能耗时数秒，不能把它们误判成线路首帧超时。
+        val needsAsyncResolve = decoded?.needsSniff == true ||
+            decoded?.needsPlayerContent == true ||
+            (decoded != null && looksLikePlayPage(decoded.url)) ||
+            (decoded == null && (looksLikePlayPage(rawUrl) || !com.tvbox.app.spider.isDirectPlayableUrl(rawUrl))) ||
+            (decoded == null && com.tvbox.app.spider.isDirectPlayableUrl(rawUrl) &&
+                rawUrl.startsWith("http", ignoreCase = true) && !com.tvbox.app.domain.hasKnownMediaExtension(rawUrl))
+        if (needsAsyncResolve) vodSniffingKeys = vodSniffingKeys + key
         try {
+            // 同一集已解析过（含 jar 占位集/多清晰度）直接复用，避免重复 playerContent/嗅探。
+            vodEpisodeVariants[index]?.let { return it }
+            // FongMi 口径：jar 站点占位 id 在起播/切到该集时才调 playerContent。
+            // 解析结果仍走统一 resolvePlaybackVariants（可继续处理 header / parse / 代理 / 多清晰度）。
+            if (decoded?.needsPlayerContent == true) {
+                val lineId = decoded.lineId.ifBlank {
+                    state.detailMovie?.playSources?.getOrNull(state.playerSourceIndex)?.lineId.orEmpty()
+                }
+                val resolved = actions.resolvePlayback(lineId, decoded.flag, decoded.url)
+                if (resolved.isNullOrBlank() || resolved == rawUrl) return null
+                val variants = resolvePlaybackVariants(context, resolved, allowSniff = true) ?: return null
+                vodEpisodeVariants[index] = variants
+                vodSniffedTargets[index] = variants.selected.target
+                return variants
+            }
+            // 未包装的 jar 占位 id（历史缓存/旧版本写入的裸 id）：直接当 URL 交给播放器只会报
+            // 2001/3003。这里按当前线路的 flag 调一次 playerContent，拿不到就判失败，绝不硬播。
+            if (decoded == null && !com.tvbox.app.spider.isDirectPlayableUrl(rawUrl)) {
+                val source = state.detailMovie?.playSources?.getOrNull(state.playerSourceIndex)
+                val resolved = actions.resolvePlayback(source?.lineId.orEmpty(), source?.name.orEmpty(), rawUrl)
+                if (resolved.isNullOrBlank() || resolved == rawUrl) return null
+                val variants = resolvePlaybackVariants(context, resolved, allowSniff = true) ?: return null
+                vodEpisodeVariants[index] = variants
+                vodSniffedTargets[index] = variants.selected.target
+                return variants
+            }
+            val needsSniff = decoded?.needsSniff == true
+            // 直链/带 header 直链与嗅探目标共用目标缓存：起播不重复探测容器类型。
+            vodEpisodeVariants[index]?.let { return it }
+            vodSniffedTargets[index]?.let { cached ->
+                val single = PlaybackVariants(listOf(PlaybackVariant("默认", cached)), 0)
+                vodEpisodeVariants[index] = single
+                return single
+            }
+            if (needsSniff && index in vodSniffFailedIndexes.value) return null
             return vodSniffMutex.withLock {
                 vodEpisodeVariants[index]?.let { return@withLock it }
                 vodSniffedTargets[index]?.let { cached ->
@@ -476,7 +480,7 @@ fun PlayerScreen(
                 variants
             }
         } finally {
-            if (needsSniff && vodSniffingKey == key) vodSniffingKey = null
+            if (needsAsyncResolve) vodSniffingKeys = vodSniffingKeys - key
         }
     }
 
@@ -576,9 +580,9 @@ fun PlayerScreen(
                 )
                 skipCreditsState = newState
                 if (decision?.action != SkipCreditsAction.PlayNextEpisode) continue
-                if (!settingsNow.autoNextEpisodeEnabled) continue
+                if (!settingsNow.autoNextEpisodeEnabled || !player.isPlaying) continue
                 val nextIndex = player.currentMediaItemIndex + 1
-                if (player.isPlaying && playbackKey != null && nextIndex < player.mediaItemCount) {
+                if (playbackKey != null && nextIndex < player.mediaItemCount) {
                     val countdownSeconds = settingsNow.autoNextCountdownSeconds.coerceAtLeast(0)
                     if (countdownSeconds > 0 && autoNextCountdownUntilMs == 0L) {
                         // 数字倒计时：到点后由独立协程执行切集，期间仍在片尾区间内。
@@ -586,9 +590,18 @@ fun PlayerScreen(
                         continue
                     }
                     if (autoNextCountdownUntilMs == 0L) {
-                        saveCurrentProgress(player.currentPosition, duration)
-                        player.seekTo(nextIndex, 0L)
-                        session.play(player)
+                        val nextRaw = loadedState.detailMovie?.playSources?.getOrNull(loadedState.playerSourceIndex)?.episodes?.getOrNull(nextIndex)?.url.orEmpty()
+                        val nextP2p = P2pLink.of(nextRaw)
+                        if (nextP2p != null) {
+                            p2pLink = nextP2p
+                            actions.syncPlayerEpisode(nextIndex)
+                            player.stop()
+                            player.clearMediaItems()
+                        } else {
+                            saveCurrentProgress(player.currentPosition, duration)
+                            player.seekTo(nextIndex, 0L)
+                            session.play(player)
+                        }
                     }
                 }
             }
@@ -606,9 +619,21 @@ fun PlayerScreen(
         if (autoNextCountdownUntilMs != deadline) return@LaunchedEffect
         autoNextCountdownUntilMs = 0L
         autoNextCountdownRemaining = 0
-        if (!autoNextEnabled || !isCurrentPlayback() || !player.playWhenReady) return@LaunchedEffect
+        if (!actions.state.value.appSettings.autoNextEpisodeEnabled || !isCurrentPlayback() || !player.playWhenReady) {
+            skipCreditsState = resetSkipCreditsRuntime()
+            return@LaunchedEffect
+        }
         val nextIndex = player.currentMediaItemIndex + 1
         if (nextIndex >= player.mediaItemCount) return@LaunchedEffect
+        val nextRaw = loadedState.detailMovie?.playSources?.getOrNull(loadedState.playerSourceIndex)?.episodes?.getOrNull(nextIndex)?.url.orEmpty()
+        val nextP2p = P2pLink.of(nextRaw)
+        if (nextP2p != null) {
+            p2pLink = nextP2p
+            actions.syncPlayerEpisode(nextIndex)
+            player.stop()
+            player.clearMediaItems()
+            return@LaunchedEffect
+        }
         saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0L)
         episodeFadeActive = true
         player.seekTo(nextIndex, 0L)
@@ -641,7 +666,15 @@ fun PlayerScreen(
             castError = null
             // 投屏地址必须直链：解包 tvbox-play 包装（嗅探占位集现场解析，失败保留原地址由 DLNA 侧报错）。
             val castTarget = runCatching { resolveVodTarget(state.playerEpisodeIndex, episode.url) }.getOrNull()
-            val castUrl = castTarget?.url ?: episode.url
+            val castUrl = castTarget?.url?.takeIf { it.isNotBlank() }
+            if (castUrl == null) {
+                castError = if (com.tvbox.app.spider.PlaybackPlayUrl.isWrapped(episode.url)) {
+                    "当前线路尚未解析出可投屏直链，请稍后重试或切换线路"
+                } else {
+                    "当前播放地址无法投屏"
+                }
+                return@launch
+            }
             dlnaCaster.play(device, castUrl, "${movie.name} · ${episode.title}")
                 .onSuccess {
                     castingDevice = device
@@ -683,6 +716,7 @@ fun PlayerScreen(
         finalPrefix: String,
         message: String,
         persistent: Boolean = true,
+        markFailureCard: Boolean = false,
     ) {
         val currentState = actions.state.value
         if (!session.canPlay || !isCurrentPlayback()) return
@@ -736,6 +770,7 @@ fun PlayerScreen(
                         playbackNotice = null
                         playbackIssue = PlaybackIssueNotice(issueType, errorMessage)
                         playbackIssueNonce++
+                        if (markFailureCard) firstFrameFailure = PlaybackFailureKind.SourceFailed
                     } else {
                         // 轻提示路径：失败卡已常驻提供重试/换线操作，底部文字到时自动消失。
                         playbackNotice = errorMessage
@@ -745,6 +780,7 @@ fun PlayerScreen(
             } else if (persistent) {
                 playbackIssue = PlaybackIssueNotice(issueType, errorMessage)
                 playbackIssueNonce++
+                if (markFailureCard) firstFrameFailure = PlaybackFailureKind.SourceFailed
             } else {
                 playbackNotice = errorMessage
                 playbackNoticeNonce++
@@ -765,7 +801,7 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, movie.apiLineId, movie.id) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (player.playerError != error) return
@@ -774,26 +810,68 @@ fun PlayerScreen(
                 val pendingUri = runCatching {
                     player.currentMediaItem?.localConfiguration?.uri?.toString()
                 }.getOrNull()
-                val pendingDecoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(pendingUri.orEmpty())
+                val pendingIndex = player.currentMediaItemIndex
+                // 占位集在 buildVodMediaItem 里把 URI 换成了内层地址/占位 id，不能从 pendingUri
+                // 反推包装类型；回查当前集原始 episode.url 才能拿到 tvbox-play 包装信息。
+                val pendingRaw = loadedState.detailMovie?.playSources
+                    ?.getOrNull(loadedState.playerSourceIndex)
+                    ?.episodes?.getOrNull(pendingIndex)?.url.orEmpty()
+                val pendingDecoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(pendingRaw.ifBlank { pendingUri.orEmpty() })
                 val pendingSniff = pendingDecoded?.takeIf { it.needsSniff }
                 if (pendingSniff != null) {
+                    if (pendingIndex in currentVodSniffFailedIndexes.value) {
+                        firstFrameFailure = PlaybackFailureKind.ParseFailed
+                        return
+                    }
+                    val cachedTarget = currentVodSniffedTargets[pendingIndex]
+                    if (cachedTarget != null) {
+                        val raw = loadedState.detailMovie?.playSources?.getOrNull(loadedState.playerSourceIndex)?.episodes?.getOrNull(pendingIndex)?.url.orEmpty()
+                        player.replaceMediaItem(pendingIndex, buildVodMediaItem(pendingIndex, raw, cachedTarget))
+                        player.prepare()
+                        session.preparePlayback(player)
+                        return
+                    }
                     CrashHandler.recordOperation("player.onPlayerError", "sniff-pending uriLen=${pendingUri?.length}")
                     vodSniffRequestNonce++
+                    return
+                }
+                // jar 占位集（needsPlayerContent）在自动续播/切集时也可能先于嗅探 effect 被 prepare：
+                // 同样按「待解析」处理，触发按需 playerContent，而不是误判为线路故障换线。
+                if (pendingDecoded?.needsPlayerContent == true) {
+                    if (pendingIndex in currentVodSniffFailedIndexes.value) {
+                        firstFrameFailure = PlaybackFailureKind.ParseFailed
+                        return
+                    }
+                    val cachedTarget = currentVodSniffedTargets[pendingIndex]
+                    if (cachedTarget == null) {
+                        CrashHandler.recordOperation("player.onPlayerError", "placeholder-pending uriLen=${pendingUri?.length}")
+                        vodSniffRequestNonce++
+                        return
+                    }
+                    val raw = loadedState.detailMovie?.playSources?.getOrNull(loadedState.playerSourceIndex)?.episodes?.getOrNull(pendingIndex)?.url.orEmpty()
+                    player.replaceMediaItem(pendingIndex, buildVodMediaItem(pendingIndex, raw, cachedTarget))
+                    player.prepare()
+                    session.preparePlayback(player)
                     return
                 }
                 // 未包装的播放网页被喂给 ExoPlayer 必报 E-301「容器/编码不支持」：
                 // 尚未解析则触发按需解析，已确认解析失败则走「解析失败」出口，不误报成线路格式错误。
                 if (pendingDecoded == null && looksLikePlayPage(pendingUri.orEmpty())) {
-                    val pendingIndex = player.currentMediaItemIndex
-                    if (pendingIndex in vodSniffFailedIndexes.value) {
+                    if (pendingIndex in currentVodSniffFailedIndexes.value) {
                         firstFrameFailure = PlaybackFailureKind.ParseFailed
                         return
                     }
-                    if (vodSniffedTargets[pendingIndex] == null) {
+                    val cachedTarget = currentVodSniffedTargets[pendingIndex]
+                    if (cachedTarget == null) {
                         CrashHandler.recordOperation("player.onPlayerError", "page-pending uriLen=${pendingUri?.length}")
                         vodSniffRequestNonce++
                         return
                     }
+                    val raw = loadedState.detailMovie?.playSources?.getOrNull(loadedState.playerSourceIndex)?.episodes?.getOrNull(pendingIndex)?.url.orEmpty()
+                    player.replaceMediaItem(pendingIndex, buildVodMediaItem(pendingIndex, raw, cachedTarget))
+                    player.prepare()
+                    session.preparePlayback(player)
+                    return
                 }
                 // 站点侧「失效/错误页面」：解析代理返回的地址过期时服务端回 200 + 网页，
                 // ExoPlayer 只能报 3003「容器不支持」；CDN 拒绝时回 403/404 网页，报 2004。
@@ -810,8 +888,12 @@ fun PlayerScreen(
                                 }.toMap()
                             }
                         }.getOrNull().orEmpty()
+                        val probeKey = actions.state.value.currentPlaybackKey()
                         sourceProbeScope.launch {
-                            if (looksLikeErrorPage(probeTarget, probeHeaders)) {
+                            if (looksLikeErrorPage(probeTarget, probeHeaders) &&
+                                isCurrentPlayback() &&
+                                actions.state.value.currentPlaybackKey() == probeKey
+                            ) {
                                 firstFrameFailure = PlaybackFailureKind.SourceInvalid
                             }
                         }
@@ -856,6 +938,7 @@ fun PlayerScreen(
                     "播放失败，播放管家已尝试所有可用线路",
                     message,
                     persistent = true,
+                    markFailureCard = true,
                 )
             }
 
@@ -920,6 +1003,7 @@ fun PlayerScreen(
                     ?.episodes
                     .orEmpty()
                 if (episodeIndex in episodes.indices && episodeIndex != currentState.playerEpisodeIndex) {
+                    val nowMs = System.currentTimeMillis()
                     playbackFinished = false
                     resumeAnchor.update(player.currentPosition)
                     failedSourceIndexes = emptySet()
@@ -931,6 +1015,14 @@ fun PlayerScreen(
                     playbackNotice = null
                     playbackNoticeNonce = 0
                     bufferingPlaybackKey = null
+                    // 切集后重新计首帧：否则上一集的 firstFrameRendered 会让新集加载态/看门狗失效。
+                    firstFrameRendered = false
+                    firstFrameFailure = null
+                    autoReconnectTried = 0
+                    lastSeekAtMs = nowMs
+                    playbackWatchdog.onSourceRequested(nowMs)
+                    val settingsNow = currentState.appSettings
+                    introSkipPending = player.currentPosition <= 0L && settingsNow.introSkipSeconds > 0
                     bufferMonitor.onMediaChanged()
                     actions.syncPlayerEpisode(episodeIndex)
                 }
@@ -1006,17 +1098,30 @@ fun PlayerScreen(
                     }
                     Player.STATE_ENDED -> {
                         bufferingPlaybackKey = null
+                        val endedDuration = player.duration.takeIf { it > 0L } ?: 0L
                         saveCurrentProgress(
-                            positionMs = player.currentPosition,
-                            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
+                            positionMs = (endedDuration - 1_000L).coerceAtLeast(0L),
+                            durationMs = endedDuration,
                         )
                         // 连续播放：有下一集时自动续播；关闭片尾自动切集时停在片尾。
                         if (player.playWhenReady) {
-                            if (autoNextEnabled && player.hasNextMediaItem()) {
-                                playbackFinished = false
-                                // #262/#50：切集时触发短暂黑场淡入淡出，复用播放器队列不重建实例。
-                                episodeFadeActive = true
-                                player.seekToNextMediaItem()
+                            if (actions.state.value.appSettings.autoNextEpisodeEnabled && player.hasNextMediaItem()) {
+                                val nextIndex = player.currentMediaItemIndex + 1
+                                val nextRaw = loadedState.detailMovie?.playSources?.getOrNull(loadedState.playerSourceIndex)?.episodes?.getOrNull(nextIndex)?.url.orEmpty()
+                                val nextP2p = P2pLink.of(nextRaw)
+                                if (nextP2p != null) {
+                                    // 下一集是磁力/电骡：不能交给 ExoPlayer，直接弹外部播放器出口。
+                                    playbackFinished = false
+                                    p2pLink = nextP2p
+                                    actions.syncPlayerEpisode(nextIndex)
+                                    player.stop()
+                                    player.clearMediaItems()
+                                } else {
+                                    playbackFinished = false
+                                    // #262/#50：切集时触发短暂黑场淡入淡出，复用播放器队列不重建实例。
+                                    episodeFadeActive = true
+                                    player.seekToNextMediaItem()
+                                }
                             } else {
                                 playbackFinished = true
                             }
@@ -1050,7 +1155,7 @@ fun PlayerScreen(
     // 内嵌模式下不强制任何方向（详情页保持竖屏），方向仅在全屏 Player 屏处理。
     // manualPortrait 声明在块外：内嵌模式「⛶」回调仍需引用（仅全屏屏内修改）。
     var manualPortrait by remember { mutableStateOf(false) }
-    if (!embedded) {
+    run {
         LaunchedEffect(activity, isTelevision, manualPortrait) {
             val requested = when {
                 isTelevision -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -1079,7 +1184,8 @@ fun PlayerScreen(
         // 重建播放器（切换解码策略）后按本地种子续播；首次进入仍沿用页面传入的起点。
         val rebuilt = rebuildSeed.consume()
         val startIndex = rebuilt?.first ?: state.playerEpisodeIndex
-        val startPositionMs = rebuilt?.second ?: state.playerStartPositionMs
+        val startPositionMs = retryStartPositionMs ?: rebuilt?.second ?: state.playerStartPositionMs
+        retryStartPositionMs = null
         resumeAnchor.update(startPositionMs)
         CrashHandler.recordOperation(
             "player.startPlayback",
@@ -1093,6 +1199,7 @@ fun PlayerScreen(
         playbackWatchdog.onSourceRequested(System.currentTimeMillis())
         firstFrameRendered = false
         firstFrameFailure = null
+        playbackFinished = false
         autoReconnectTried = 0
         lastSeekAtMs = System.currentTimeMillis()
         autoNextCountdownUntilMs = 0L
@@ -1238,8 +1345,7 @@ fun PlayerScreen(
             // 补一次 mime 探测并替换当前 MediaItem，避免 E-301「容器/编码不支持」。
             val current = player.currentMediaItem ?: return@LaunchedEffect
             if (current.localConfiguration?.mimeType != null) return@LaunchedEffect
-            val bare = decoded.url.substringBefore('?').substringBefore('#')
-            if (bare.contains('.')) return@LaunchedEffect
+            if (com.tvbox.app.domain.hasKnownMediaExtension(decoded.url)) return@LaunchedEffect
             val target = resolveVodTarget(index, raw) ?: return@LaunchedEffect
             if (target.mime.isBlank()) return@LaunchedEffect
             player.replaceMediaItem(player.currentMediaItemIndex, buildVodMediaItem(index, raw, target))
@@ -1266,7 +1372,7 @@ fun PlayerScreen(
                 if (!isCurrentPlayback() || firstFrameFailure != null) continue
                 // 嗅探（parse=1 占位集解析）进行中挂起首帧判定：嗅探耗时不是源故障，
                 // 解析完成/失败后恢复采样，失败走既有错误出口。
-                if (vodSniffingKey != null) continue
+                if (vodSniffingKeys.isNotEmpty()) continue
                 val now = System.currentTimeMillis()
                 val playIntent = player.playWhenReady && !session.interrupted
                 val failure = playbackWatchdog.checkFirstFrame(nowMs = now, playWhenReady = playIntent)
@@ -1428,8 +1534,41 @@ fun PlayerScreen(
         val currentIndex = player.currentMediaItemIndex
         val targetIndex = currentIndex + offset
         if (targetIndex in source.episodes.indices) {
-            player.seekTo(targetIndex, 0L)
-            session.play(player)
+            val targetRaw = source.episodes[targetIndex].url
+            val p2p = P2pLink.of(targetRaw)
+            if (p2p != null) {
+                p2pLink = p2p
+                actions.syncPlayerEpisode(targetIndex)
+                player.stop()
+                player.clearMediaItems()
+            } else {
+                p2pLink = null
+                val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(targetRaw)
+                val needsResolve = decoded?.needsSniff == true || decoded?.needsPlayerContent == true ||
+                    (decoded == null && looksLikePlayPage(targetRaw))
+                if (needsResolve && vodSniffedTargets[targetIndex] == null && targetIndex !in vodSniffFailedIndexes.value) {
+                    castScope.launch {
+                        resolveVodTarget(targetIndex, targetRaw)?.let { target ->
+                            if (player.mediaItemCount > 0 && player.currentMediaItemIndex == targetIndex) {
+                                player.replaceMediaItem(targetIndex, buildVodMediaItem(targetIndex, targetRaw, target))
+                            }
+                        }
+                    }
+                }
+                if (player.mediaItemCount == 0) {
+                    player.setMediaItems(
+                        source.episodes.mapIndexed { i, item ->
+                            buildVodMediaItem(i, item.url, vodSniffedTargets[i])
+                        },
+                        targetIndex,
+                        0L,
+                    )
+                    player.prepare()
+                } else {
+                    player.seekTo(targetIndex, 0L)
+                }
+                session.play(player)
+            }
             val action = if (offset < 0) "上一集" else "下一集"
             seekGesturePrompt = "$action  ${source.episodes[targetIndex].title}"
         } else {
@@ -1543,7 +1682,6 @@ fun PlayerScreen(
         longPressSpeed = gesturesEnabled && playbackSettings.gestureLongPressSpeedEnabled,
         brightness = gesturesEnabled && playbackSettings.gestureLeftBrightnessEnabled,
         volume = gesturesEnabled && playbackSettings.gestureRightVolumeEnabled,
-        lock = playbackSettings.gestureLockEnabled,
         verticalSwipeEnabled = gesturesEnabled &&
             (playbackSettings.gestureLeftBrightnessEnabled || playbackSettings.gestureRightVolumeEnabled),
         verticalSwipeLoose = false,
@@ -1674,8 +1812,7 @@ fun PlayerScreen(
 
     // 手机端退后台行为：pause 暂停；audio 继续出声；pip 尝试画中画，失败回退 audio。
     // 三种模式都不在此处 release：播放器只在离开播放页（组合销毁）时释放。
-    // 内嵌模式不做后台媒体行为：详情页自身负责生命周期，播放器跟随详情组合销毁。
-    if (!embedded) {
+    run {
         DisposableEffect(lifecycleOwner, player, activity, isTelevision, backgroundPlaybackMode) {
             val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                 if (!isTelevision && event == Lifecycle.Event.ON_STOP && player.isPlaying) {
@@ -1692,16 +1829,7 @@ fun PlayerScreen(
     }
 
     Box(
-        modifier = if (embedded) {
-            // 内嵌模式：竖屏 16:9 铺满详情页宽度，由详情页顶部承载。
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(Color.Black)
-                .focusRequester(playerFocusRequester)
-                .playerKeyInput(seekKeyMap, chrome)
-                .focusable()
-        } else {
+        modifier = run {
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
@@ -1724,8 +1852,9 @@ fun PlayerScreen(
             showBuffering = false,
             posterUrl = effectivePosterUrl,
             configure = { view ->
-                // 电视模式或关闭播放器手势时不挂触摸监听：误触/触摸板不会意外改亮度、音量或进度。
-                if (!isTelevision && gesturesEnabled) {
+                // 电视模式不挂触摸监听；手机端即使关闭手势也要保留单击唤出/收起控制栏。
+                // 手势开关只关闭拖动/双击/长按等动作，单击唤出控件始终可用。
+                if (!isTelevision) {
                     view.setOnTouchListener(touchController)
                 } else {
                     view.setOnTouchListener(null)
@@ -1786,6 +1915,7 @@ fun PlayerScreen(
                     // 解析失败重试：清掉当前集缓存/失败标记并重跑解析（静态提取/嗅探），
                     // 不能直接 prepare——队列里仍是播放网页地址，喂给 ExoPlayer 必报容器错误。
                     val index = state.playerEpisodeIndex
+                    retryStartPositionMs = player.currentPosition.coerceAtLeast(0L)
                     vodSniffedTargets.remove(index)
                     vodEpisodeVariants.remove(index)
                     vodSniffFailedIndexes.value = vodSniffFailedIndexes.value - index
@@ -1799,13 +1929,19 @@ fun PlayerScreen(
             onNext = if (movie.playSources.size > 1) {
                 {
                     val nextIndex = (state.playerSourceIndex + 1) % movie.playSources.size
-                    firstFrameFailure = null
-                    saveCurrentProgress(player.currentPosition, uiDuration)
-                    actions.switchPlayerSource(
+                    saveCurrentProgress(player.currentPosition, currentDurationMs())
+                    val switched = actions.switchPlayerSource(
                         nextIndex,
                         resumeAnchor.positionForFailure(player.currentPosition),
                         playWhenReady = true,
                     )
+                    if (switched) {
+                        firstFrameFailure = null
+                    } else {
+                        firstFrameFailure = PlaybackFailureKind.SourceFailed
+                        playbackNotice = "切换线路失败，请重试或选择其它来源"
+                        playbackNoticeNonce++
+                    }
                 }
             } else {
                 null
@@ -1836,35 +1972,65 @@ fun PlayerScreen(
             finishedBackFocusRequester = if (isTelevision) finishedBackFocus else null,
             onFinishedBack = { exitPlayer() },
         )
-        val currentEpisodeIndex = player.currentMediaItemIndex.coerceIn(0, source.episodes.lastIndex)
+        val currentEpisodeIndex = if (player.mediaItemCount == 0) {
+            state.playerEpisodeIndex.coerceIn(0, source.episodes.lastIndex)
+        } else {
+            player.currentMediaItemIndex.coerceIn(0, source.episodes.lastIndex)
+        }
         val currentEpisodeTitle = source.episodes[currentEpisodeIndex].title
         val changeEpisode = { index: Int ->
             if (index in source.episodes.indices) {
-                saveCurrentProgress(player.currentPosition, uiDuration)
+                saveCurrentProgress(player.currentPosition, currentDurationMs())
                 // 目标集若是嗅探占位（parse=1 且未解析）就直接 seekTo，ExoPlayer 拿到伪协议
                 // 会报错导致「下一集/下一首」点了无响应。这里在切换前先按需解析该集，
                 // 命中缓存时同步替换占位再 seek；未命中则先在队列上放占位、交给按需嗅探 effect
                 // 后台解析替换（与主起播路径一致），避免阻塞点击。
                 val targetRaw = source.episodes[index].url
-                val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(targetRaw)
-                val needsSniff = decoded?.needsSniff == true
-                // 未包装的播放网页集：与嗅探占位一样先按需解析再替换，避免 ExoPlayer 直接读 HTML。
-                val needsPageResolve = decoded == null && looksLikePlayPage(targetRaw)
-                if ((needsSniff || needsPageResolve) &&
-                    vodSniffedTargets[index] == null && index !in vodSniffFailedIndexes.value
-                ) {
-                    castScope.launch {
-                        resolveVodTarget(index, targetRaw)?.let { target ->
-                            if (player.currentMediaItemIndex == index) {
-                                player.replaceMediaItem(index, buildVodMediaItem(index, targetRaw, target))
+                val p2p = P2pLink.of(targetRaw)
+                if (p2p != null) {
+                    p2pLink = p2p
+                    actions.syncPlayerEpisode(index)
+                    player.stop()
+                    player.clearMediaItems()
+                } else {
+                    p2pLink = null
+                    val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(targetRaw)
+                    val needsSniff = decoded?.needsSniff == true
+                    val needsPlayerContent = decoded?.needsPlayerContent == true
+                    // 未包装的播放网页集：与嗅探占位一样先按需解析再替换，避免 ExoPlayer 直接读 HTML。
+                    val needsPageResolve = decoded == null && looksLikePlayPage(targetRaw)
+                    if ((needsSniff || needsPlayerContent || needsPageResolve) &&
+                        vodSniffedTargets[index] == null && index !in vodSniffFailedIndexes.value
+                    ) {
+                        castScope.launch {
+                            resolveVodTarget(index, targetRaw)?.let { target ->
+                                if (player.mediaItemCount > 0 && player.currentMediaItemIndex == index) {
+                                    player.replaceMediaItem(index, buildVodMediaItem(index, targetRaw, target))
+                                }
                             }
                         }
                     }
+                    val skipMs = state.appSettings.introSkipSeconds.toLong() * 1_000L
+                    if (player.mediaItemCount == 0) {
+                        // 上一集是 P2P 链接时队列已被清空：切回普通集必须重建队列，否则 seekTo 无效果。
+                        player.setMediaItems(
+                            source.episodes.mapIndexed { i, item ->
+                                buildVodMediaItem(
+                                    index = i,
+                                    rawUrl = item.url,
+                                    target = if (i == index) vodSniffedTargets[index] else vodSniffedTargets[i],
+                                )
+                            },
+                            index,
+                            skipMs,
+                        )
+                        player.prepare()
+                    } else {
+                        player.seekTo(index, skipMs)
+                    }
+                    introSkipPending = skipMs > 0L
+                    session.play(player)
                 }
-                val skipMs = state.appSettings.introSkipSeconds.toLong() * 1_000L
-                player.seekTo(index, skipMs)
-                introSkipPending = skipMs > 0L
-                session.play(player)
             }
         }
         val switchQuality = { qualityIndex: Int ->
@@ -2050,6 +2216,7 @@ fun PlayerScreen(
                 subtitleTracks = true,
                 info = true,
                 url = true,
+                settings = true,
                 cast = canCast,
                 castLabel = if (canCast) {
                     if (castingDevice != null) "停止投屏" else "投屏"
@@ -2059,8 +2226,6 @@ fun PlayerScreen(
                 castActive = castingDevice != null,
                 // 手机/平板点播提供全屏切换（与直播竖版同规则：竖屏精简只留全屏+返回）。
                 orientation = !isTelevision,
-                // 锁定按钮触摸端常显（不再跟随 gestureLockEnabled）：
-                // 用户需要「防误触」入口；gestureLockEnabled 只控制双击手势锁屏，不影响按钮。
                 lock = true,
                 // AB 循环：单按钮状态机（关闭 → 设 A → 设 B 开启 → 关闭），
                 // 竖屏精简模式会由共享层自动清空 actions，与既有裁剪规则一致。
@@ -2104,7 +2269,8 @@ fun PlayerScreen(
             )
         }
         val chromeActions = remember(
-            state, player, actions, uiDuration, currentEpisodeIndex, videoScaleContentKey, qualityTracks,
+            state, player, actions, currentEpisodeIndex, videoScaleContentKey, qualityTracks,
+            castingDevice,
         ) {
             PlayerChromeActions(
                 onToggle = { togglePlaybackByGesture() },
@@ -2113,7 +2279,7 @@ fun PlayerScreen(
                     bufferMonitor.onSeekStarted(nowMs)
                     lastSeekAtMs = nowMs
                     player.seekTo(position)
-                    saveCurrentProgress(position, uiDuration)
+                    saveCurrentProgress(position, currentDurationMs())
                 },
                 onSeekBy = { delta ->
                     seekByGesture(delta, if (delta < 0) "快退 ${-delta / 1000} 秒" else "快进 ${delta / 1000} 秒")
@@ -2123,7 +2289,7 @@ fun PlayerScreen(
                 onSelectEpisode = changeEpisode,
                 onSelectQuality = switchQuality,
                 onSelectSource = { index ->
-                    saveCurrentProgress(player.currentPosition, uiDuration)
+                    saveCurrentProgress(player.currentPosition, currentDurationMs())
                     actions.switchPlayerSource(index, resumeAnchor.positionForFailure(player.currentPosition), player.playWhenReady)
                 },
                 onSelectSpeed = { speed ->
@@ -2138,13 +2304,11 @@ fun PlayerScreen(
                     actions.updateContentSubtitleTrack(videoScaleContentKey, trackId)
                 },
                 onBack = { exitPlayer() },
-                // 内嵌模式 ⛶ 直接切到全屏 Player 屏；全屏页内 ⛶ 在横/竖之间切换。
-                onOrientation = {
-                    if (embedded) onExitFullscreen?.invoke() else manualPortrait = !manualPortrait
-                },
+                onOrientation = { manualPortrait = !manualPortrait },
                 onCast = {
                     if (castingDevice != null) stopCasting() else castDialogVisible = true
                 },
+                onSettings = { chrome.openPanel(PlayerPanel.Settings) },
                 onLockChange = { locked ->
                     // 不再跟随 gestureLockEnabled：锁屏按钮是常显入口，锁定/解锁必须始终生效。
                     chrome.interaction++
@@ -2157,6 +2321,7 @@ fun PlayerScreen(
                 onInteraction = { chrome.interaction++ },
             )
         }
+        PlaybackProgressHost(playbackHost) { progress, playing ->
         PlayerChrome(
             state = chrome,
             data = PlayerChromeData(
@@ -2166,10 +2331,10 @@ fun PlayerScreen(
                 episodeIndex = currentEpisodeIndex,
                 sourceIndex = state.playerSourceIndex,
                 sourceEnabled = chromeSourceEnabled,
-                positionMs = uiPosition,
-                durationMs = uiDuration,
-                bufferedMs = playbackHost.progress.bufferedMs,
-                playing = uiPlaying,
+                positionMs = progress.positionMs,
+                durationMs = progress.durationMs,
+                bufferedMs = progress.bufferedMs,
+                playing = playing,
                 speed = state.playerSpeed,
                 resizeMode = videoScaleMode,
                 sourceLatencies = state.sourceLatencies,
@@ -2186,6 +2351,8 @@ fun PlayerScreen(
             ),
             capabilities = chromeCapabilities,
             hiddenControls = state.appSettings.playerHiddenControls,
+            hiddenControlsBySurface = state.appSettings.playerHiddenControlsBySurface,
+            surface = com.tvbox.app.domain.PlayerSurface.Vod,
             actions = chromeActions,
             touch = isMobile,
             episodeSortReverse = state.appSettings.episodeSortReverse,
@@ -2195,6 +2362,7 @@ fun PlayerScreen(
             onIntroSkip = { actions.updateIntroSkipSeconds(it) },
             onOutroSkip = { actions.updateOutroSkipSeconds(it) },
         )
+        }
         val playbackStatus = playbackIssue?.message ?: playbackNotice
         if (playbackStatus != null) {
             GesturePrompt(

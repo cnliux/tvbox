@@ -16,8 +16,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -34,6 +34,7 @@ data class RemoteManageSession(
     val url: String,
     val host: String,
     val port: Int,
+    val token: String = "",
 )
 
 /** 视频源管理列表里的一行（包含已屏蔽的源）。 */
@@ -111,14 +112,15 @@ class RemoteManageServer(
 
     @Volatile
     private var serverSocket: ServerSocket? = null
+    @Volatile
+    private var authToken: String = ""
     private val activeClients = AtomicInteger(0)
 
     /** 在途客户端 socket，stop() 时主动关闭，让阻塞在 readLine() 的协程立即退出。 */
     private val activeSockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
 
     /** 网页遥控最后按压（down/repeat）的时间戳，用于 5 秒未续发自动松开（长按键兜底）。 */
-    @Volatile
-    private var lastKeyPressAtMs = 0L
+    private val lastKeyPressAtMs = ConcurrentHashMap<String, Long>()
 
     /**
      * 服务私有的协程作用域：acceptLoop 与每个客户端都作为它的子协程。
@@ -150,6 +152,8 @@ class RemoteManageServer(
         val scope = newServerScope()
         serverScope = scope
         val host = RemoteManagePolicy.displayHost(localIpv4Address())
+        val token = java.util.UUID.randomUUID().toString().replace("-", "")
+        authToken = token
         scope.launch {
             acceptLoop(socket, myGeneration)
         }
@@ -159,15 +163,17 @@ class RemoteManageServer(
             throw IllegalStateException("远程管理服务已停止")
         }
         RemoteManageSession(
-            url = "http://$host:${socket.localPort}/",
+            url = "http://$host:${socket.localPort}/?token=$token",
             host = host,
             port = socket.localPort,
+            token = token,
         )
     }
 
     fun stop() {
         // 先关监听 socket 让 accept() 立即抛异常退出循环，再关闭在途客户端并取消整个私有作用域。
         generation.incrementAndGet()
+        authToken = ""
         runCatching { serverSocket?.close() }
         serverSocket = null
         activeSockets.toList().forEach { socket -> runCatching { socket.close() } }
@@ -204,8 +210,13 @@ class RemoteManageServer(
             activeSockets.add(socket)
             try {
                 runCatching { socket.soTimeout = CLIENT_READ_TIMEOUT_MS }
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
-                val requestLine = reader.readLine().orEmpty()
+                val input = socket.getInputStream()
+                val requestLine = try {
+                    readLineBytes(input, MAX_REQUEST_LINE_BYTES)?.let { String(it, StandardCharsets.UTF_8) }.orEmpty()
+                } catch (_: RequestLineTooLong) {
+                    writeHtmlResponse(socket, "请求行超限，已拒绝。", status = "400 Bad Request")
+                    return
+                }
                 if (requestLine.isBlank()) return
                 val parts = requestLine.split(" ")
                 val method = parts.getOrNull(0).orEmpty()
@@ -213,21 +224,37 @@ class RemoteManageServer(
                 val headers = mutableMapOf<String, String>()
                 var headerLines = 0
                 while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) break
+                    val lineBytes = try {
+                        readLineBytes(input, RemoteManagePolicy.MAX_HEADER_LINE_CHARS)
+                    } catch (_: RequestLineTooLong) {
+                        writeHtmlResponse(socket, "请求头部超限，已拒绝。", status = "400 Bad Request")
+                        return
+                    } ?: break
+                    if (lineBytes.isEmpty()) break
                     // PF-3：单行超长或头部行数超限直接 400 并断开，防超大头部洪泛耗尽内存。
                     headerLines++
-                    if (line.length > RemoteManagePolicy.MAX_HEADER_LINE_CHARS ||
-                        headerLines > RemoteManagePolicy.MAX_HEADER_LINES
-                    ) {
+                    if (headerLines > RemoteManagePolicy.MAX_HEADER_LINES) {
                         writeHtmlResponse(socket, "请求头部超限，已拒绝。", status = "400 Bad Request")
                         return
                     }
+                    val line = String(lineBytes, StandardCharsets.UTF_8)
                     val separator = line.indexOf(':')
                     if (separator > 0) {
                         headers[line.substring(0, separator).trim().lowercase()] =
                             line.substring(separator + 1).trim()
                     }
+                }
+
+                val requestToken = queryValue(target, "token")
+                    ?: headers["x-remote-token"]
+                    ?: cookieValue(headers["cookie"], "tvbox_remote_token")
+                if (authToken.isEmpty() || requestToken != authToken) {
+                    writeSimple(client, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden".toByteArray())
+                    return
+                }
+                if (!RemoteManagePolicy.isHostAllowed(headers["host"])) {
+                    writeSimple(client, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden".toByteArray())
+                    return
                 }
 
                 when (method) {
@@ -243,12 +270,22 @@ class RemoteManageServer(
                         target.startsWith("/remote/status") ->
                             writeJsonResponse(socket, remoteStatusJson())
                         // 网页遥控：独立遥控器页面（D-pad + 数字键 + 播放控制）。
-                        target == "/remote" || target == "/remote/" ->
+                        target.substringBefore('?') == "/remote" || target.substringBefore('?') == "/remote/" ->
                             writeHtmlResponse(socket, remotePage())
                         // 网页遥控：控制指令（play/pause/seek/speed/next/prev/repeat/key）。
                         // 走 GET + JSON 响应，避免 POST 表单 303 重载整个页面；局域网工具类客户端开放。
-                        target.startsWith("/remote/") ->
+                        target.startsWith("/remote/") -> {
+                            if (!RemoteManagePolicy.isPostOriginAllowed(
+                                    origin = headers["origin"],
+                                    referer = headers["referer"],
+                                    host = headers["host"],
+                                )
+                            ) {
+                                writeSimple(client, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden".toByteArray())
+                                return
+                            }
                             handleRemoteControl(socket, target)
+                        }
                         else ->
                             writeHtmlResponse(socket, page(queryValue(target, "message")))
                     }
@@ -273,7 +310,7 @@ class RemoteManageServer(
                             writeHtmlResponse(socket, "请求体过大，已拒绝。", status = "413 Payload Too Large")
                             return
                         }
-                        val body = readBody(reader, declaredLength.toInt())
+                        val body = String(readBodyBytes(input, declaredLength.toInt()), StandardCharsets.UTF_8)
                         val form = parseForm(body)
                         val request = RemoteManageRequest(
                             action = form["action"].orEmpty(),
@@ -314,17 +351,37 @@ class RemoteManageServer(
     private fun safeSnapshot(): RemoteManageSnapshot =
         runCatching { snapshot() }.getOrDefault(RemoteManageSnapshot())
 
-    private fun readBody(reader: BufferedReader, contentLength: Int): String {
-        if (contentLength <= 0) return ""
+    private class RequestLineTooLong : Exception()
+
+    /** 按字节读取一行（CRLF/LF），超过 maxBytes 抛 [RequestLineTooLong]；EOF 返回 null。 */
+    private fun readLineBytes(input: InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (out.size() == 0) null else out.toByteArray()
+            if (b == '\n'.code) return out.toByteArray()
+            if (b == '\r'.code) continue
+            if (out.size() >= maxBytes) throw RequestLineTooLong()
+            out.write(b)
+        }
+    }
+
+    /** 按 Content-Length 字节数读取请求体，再按 UTF-8 解码，避免非 ASCII 字符读不满阻塞。 */
+    private fun readBodyBytes(input: InputStream, contentLength: Int): ByteArray {
+        if (contentLength <= 0) return ByteArray(0)
         val safeLength = contentLength.coerceAtMost(MAX_REQUEST_BODY_BYTES.toInt())
-        val bodyChars = CharArray(safeLength)
+        val body = ByteArray(safeLength)
         var readTotal = 0
         while (readTotal < safeLength) {
-            val read = reader.read(bodyChars, readTotal, safeLength - readTotal)
+            val read = input.read(body, readTotal, safeLength - readTotal)
             if (read <= 0) break
             readTotal += read
         }
-        return String(bodyChars, 0, readTotal)
+        return if (readTotal == safeLength) body else body.copyOf(readTotal)
+    }
+
+    private fun writeSimple(socket: Socket, code: Int, reason: String, contentType: String, body: ByteArray) {
+        writeHttpResponse(socket, "$code $reason", contentType, body)
     }
 
     private fun writeHtmlResponse(socket: Socket, body: String, status: String = "200 OK") {
@@ -344,10 +401,12 @@ class RemoteManageServer(
      */
     private fun writeHttpResponse(socket: Socket, status: String, contentType: String, body: ByteArray) {
         val out = java.io.BufferedOutputStream(socket.getOutputStream())
+        val cookie = if (authToken.isNotEmpty()) "Set-Cookie: tvbox_remote_token=$authToken; Path=/; HttpOnly; SameSite=Strict\r\n" else ""
         val header = (
             "HTTP/1.1 $status\r\n" +
                 "Content-Type: $contentType\r\n" +
                 "Content-Length: ${body.size}\r\n" +
+                cookie +
                 "Connection: close\r\n" +
                 "\r\n"
             ).toByteArray(StandardCharsets.UTF_8)
@@ -396,20 +455,26 @@ class RemoteManageServer(
             writeJsonResponse(socket, jsonText { put("ok", false); put("message", "未知遥控指令。") })
             return
         }
-        // 长按自动松开：repeat 会把「最后按压时间」重新武装，5 秒未续发则视作 up，避免手机断开后电视键一直按着。
+        // 长按自动松开：按「客户端 + 按键」维护最后按压时间，避免多客户端并发长按互相干扰。
+        val pressKey = "${socket.inetAddress?.hostAddress.orEmpty()}:${request.id}"
         if (request.action == "remote-key" && request.value == "down") {
-            lastKeyPressAtMs = System.currentTimeMillis()
+            lastKeyPressAtMs[pressKey] = System.currentTimeMillis()
         }
         if (request.action == "remote-key" && request.value == "repeat") {
-            if (lastKeyPressAtMs != 0L && System.currentTimeMillis() - lastKeyPressAtMs > REMOTE_KEY_AUTO_RELEASE_MS) {
+            val last = lastKeyPressAtMs[pressKey]
+            if (last != null && System.currentTimeMillis() - last > REMOTE_KEY_AUTO_RELEASE_MS) {
                 runCatching { onSubmit(request.copy(value = "up")) }
             }
-            lastKeyPressAtMs = System.currentTimeMillis()
+            lastKeyPressAtMs[pressKey] = System.currentTimeMillis()
         }
-        val message = runCatching { onSubmit(request) }
-            .getOrElse { "操作失败（${it.javaClass.simpleName}）" }
+        if (request.action == "remote-key" && request.value == "up") {
+            lastKeyPressAtMs.remove(pressKey)
+        }
+        val result = runCatching { onSubmit(request) }
+        val ok = result.isSuccess
+        val message = result.getOrElse { "操作失败（${it.javaClass.simpleName}）" }
         writeJsonResponse(socket, jsonText {
-            put("ok", true)
+            put("ok", ok)
             put("message", message)
         })
     }
@@ -451,11 +516,13 @@ class RemoteManageServer(
     private fun writeRedirect(socket: Socket, location: String) {
         // 同样不提前关闭底层输出流，交给 client.use 统一释放。
         val out = java.io.BufferedOutputStream(socket.getOutputStream())
+        val cookie = if (authToken.isNotEmpty()) "Set-Cookie: tvbox_remote_token=$authToken; Path=/; HttpOnly; SameSite=Strict\r\n" else ""
         out.write(
             (
                 "HTTP/1.1 303 See Other\r\n" +
                     "Location: $location\r\n" +
                     "Content-Length: 0\r\n" +
+                    cookie +
                     "Connection: close\r\n" +
                     "\r\n"
                 ).toByteArray(StandardCharsets.UTF_8),
@@ -1168,6 +1235,14 @@ class RemoteManageServer(
         """.trimIndent()
     }
 
+    private fun cookieValue(header: String?, name: String): String? {
+        if (header.isNullOrBlank()) return null
+        return header.split(';')
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter('=')
+    }
+
     private fun queryValue(target: String, key: String): String? {
         val queryStart = target.indexOf('?')
         if (queryStart < 0) return null
@@ -1232,6 +1307,7 @@ class RemoteManageServer(
 
     private companion object {
         const val MAX_REQUEST_BODY_BYTES = 1_000_000L
+        const val MAX_REQUEST_LINE_BYTES = 8_192
         const val MAX_CONCURRENT_CLIENTS = 8
         const val CLIENT_READ_TIMEOUT_MS = 15_000
         /** 网页遥控长按键：repeat 超过该毫秒未续发即自动补发 up，避免手机断开后电视键一直按着。 */

@@ -64,21 +64,36 @@ private val probeCache = Collections.synchronizedMap(
 /** 取出缓存命中值并刷新访问计数；未命中或已过期返回 null。 */
 private fun probeCacheGet(key: String): String? {
     val nowMs = System.currentTimeMillis()
-    return probeCache[key]?.takeIf { nowMs - it.insertedAtMs < LIVE_PROBE_CACHE_TTL_MS }
-        ?.let { probeCache[key] = it; it.mime }
+    synchronized(probeCache) {
+        val cached = probeCache[key] ?: return null
+        if (nowMs - cached.insertedAtMs >= LIVE_PROBE_CACHE_TTL_MS) return null
+        probeCache[key] = cached
+        return cached.mime
+    }
 }
 
 /** 写入缓存并按 LRU 淘汰超限条目。 */
 private fun probeCachePut(key: String, mime: String) {
-    probeCache[key] = ProbeCacheValue(mime, System.currentTimeMillis())
-    if (probeCache.size > LIVE_PROBE_CACHE_MAX_ENTRIES) {
-        probeCache.remove(probeCache.entries.firstOrNull()?.key)
+    synchronized(probeCache) {
+        probeCache[key] = ProbeCacheValue(mime, System.currentTimeMillis())
+        while (probeCache.size > LIVE_PROBE_CACHE_MAX_ENTRIES) {
+            val eldest = probeCache.entries.iterator()
+            if (!eldest.hasNext()) break
+            eldest.next()
+            eldest.remove()
+        }
     }
 }
 
 /** 清理已过期的缓存条目（在每次探测时调用）。 */
 private fun pruneStaleProbeCache(nowMs: Long) {
-    probeCache.entries.removeAll { (_, value) -> nowMs - value.insertedAtMs >= LIVE_PROBE_CACHE_TTL_MS }
+    synchronized(probeCache) {
+        val iterator = probeCache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.insertedAtMs >= LIVE_PROBE_CACHE_TTL_MS) iterator.remove()
+        }
+    }
 }
 
 private fun probeCacheKey(url: String, headers: Map<String, String>): String = buildString {
@@ -101,13 +116,9 @@ suspend fun probeLiveLineMimeType(
     headers: Map<String, String> = emptyMap(),
 ): String {
     if (!url.startsWith("http", ignoreCase = true)) return LIVE_MIME_UNKNOWN
-    // 带明确扩展名的地址交给 media3 自行判断，不浪费一次往返。
-    if (url.substringBefore('?').substringBefore('#').contains('.')) {
-        val hinted = url.substringBefore('?').substringAfterLast('.', "")
-        if (hinted.isNotBlank() && LIVE_PROBE_KNOWN_EXTENSIONS.any { hinted.equals(it, ignoreCase = true) }) {
-            return LIVE_MIME_UNKNOWN
-        }
-    }
+    // 带明确扩展名的地址交给 media3 自行判断，不浪费一次往返；只看 URL path 最后一段，
+    // 避免域名/IP 中的点被误当成媒体扩展名。
+    if (hasKnownMediaExtension(url)) return LIVE_MIME_UNKNOWN
     val cacheKey = probeCacheKey(url, headers)
     pruneStaleProbeCache(System.currentTimeMillis())
     probeCacheGet(cacheKey)?.let { return it }
@@ -213,6 +224,15 @@ internal fun mimeFromBodyHead(buffer: ByteArray, length: Int): String {
 private fun utf32Charset(name: String): Charset =
     runCatching { Charset.forName(name) }.getOrDefault(Charsets.ISO_8859_1)
 
+/** 仅检查 URL path 最后一段是否为已知媒体扩展名（域名/IP 中的点不算）。 */
+internal fun hasKnownMediaExtension(url: String): Boolean {
+    val path = runCatching { java.net.URI(url).path }.getOrNull() ?: url.substringBefore('?').substringBefore('#')
+    val lastSegment = path.substringAfterLast('/')
+    if (!lastSegment.contains('.')) return false
+    val hinted = lastSegment.substringAfterLast('.', "")
+    return hinted.isNotBlank() && LIVE_PROBE_KNOWN_EXTENSIONS.any { hinted.equals(it, ignoreCase = true) }
+}
+
 private val LIVE_PROBE_KNOWN_EXTENSIONS = listOf(
     "m3u8", "m3u", "flv", "ts", "mp4", "mkv", "mpd", "m4s", "mov", "mpeg", "mpg",
 )
@@ -260,7 +280,8 @@ suspend fun probeLiveLineLatencyWithConfidence(
                     }
                     response.code == 405 || response.code == 404 -> {
                         // 服务端不支持 HEAD，降级到 GET Range 兜底
-                        confidence = probeGetRangeFallback(url, headers)?.let(::shapeFromResponse)?.let(::durationConfidence) ?: DurationConfidence.NONE
+                        confidence = probeGetRangeFallback(url, headers, measureFirstByte = false)
+                            ?.shape?.let(::durationConfidence) ?: DurationConfidence.NONE
                     }
                     else -> return@withContext null to DurationConfidence.NONE
                 }
@@ -269,16 +290,9 @@ suspend fun probeLiveLineLatencyWithConfidence(
             if (confidence != DurationConfidence.NONE) {
                 return@withContext (System.currentTimeMillis() - headStartedAt) to confidence
             }
-            // 兜底 GET：读首字节计时
-            probeGetRangeFallback(url, headers)?.let { resp ->
-                val startedAt = System.currentTimeMillis()
-                resp.body.byteStream().use { stream ->
-                    val first = stream.read()
-                    if (first >= 0) {
-                        return@withContext (System.currentTimeMillis() - startedAt) to confidence
-                    }
-                }
-            }
+            // 兜底 GET：从发请求前开始计时，读到首字节即返回
+            val fallback = probeGetRangeFallback(url, headers, measureFirstByte = true)
+            fallback?.firstByteMs?.let { return@withContext it to confidence }
             null to confidence
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -288,18 +302,38 @@ suspend fun probeLiveLineLatencyWithConfidence(
     }
 }
 
-/** GET Range:0-65535 兜底探活：读首字节计时并解析响应形状。 */
+private data class ProbeFallbackResult(
+    val shape: ResponseShape,
+    val firstByteMs: Long?,
+)
+
+/** GET Range:0-65535 兜底探活：读首字节计时并解析响应形状；响应始终关闭。 */
 private suspend fun probeGetRangeFallback(
     url: String,
     headers: Map<String, String>,
-): Response? = withContext(Dispatchers.IO) {
-    runCatching {
+    measureFirstByte: Boolean,
+): ProbeFallbackResult? = withContext(Dispatchers.IO) {
+    try {
+        val startedAt = System.currentTimeMillis()
         val builder = Request.Builder()
             .url(url)
             .header("Range", "bytes=0-$LIVE_PROBE_FALLBACK_RANGE_END")
         headers.sanitizedForHttp().forEach { (key, value) -> builder.header(key, value) }
-        HttpClients.probe.executeCancellable(builder.build())
-    }.getOrNull()?.takeIf { it.isSuccessful }
+        HttpClients.probe.executeCancellable(builder.build()).use { response ->
+            if (!response.isSuccessful) return@use null
+            val shape = shapeFromResponse(response)
+            var firstByteMs: Long? = null
+            if (measureFirstByte) {
+                val stream = response.body.byteStream()
+                if (stream.read() >= 0) firstByteMs = System.currentTimeMillis() - startedAt
+            }
+            ProbeFallbackResult(shape, firstByteMs)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 /** 从响应中提取 [ResponseShape]，供 [DurationConfidence] 计算使用。 */

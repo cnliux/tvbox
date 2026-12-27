@@ -3,6 +3,7 @@ package com.tvbox.app.platformlive
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import com.tvbox.app.util.TLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -163,7 +164,7 @@ internal class PlHuyaSite : PlSite {
      */
     private suspend fun resolveViewerUid(): Long {
         cachedViewerUid.takeIf { it > 0 }?.let { return it }
-        val fetched = runCatching {
+        val fetched = try {
             val body = PlHttp.postJson(
                 ANONYMOUS_LOGIN_URL,
                 """{"appId":5002,"byPass":3,"context":"","version":"2.4","data":{}}""",
@@ -176,10 +177,14 @@ internal class PlHuyaSite : PlSite {
             )
             val json = Json.parseToJsonElement(body) as? JsonObject
             json?.objectOrNull("data")?.text("uid")?.toLongOrNull()
-        }.getOrNull()
-        val resolved = fetched?.takeIf { it > 0 } ?: PlSigning.fallbackViewerUid
-        cachedViewerUid = resolved
-        return resolved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+        val real = fetched?.takeIf { it > 0 }
+        if (real != null) cachedViewerUid = real
+        return real ?: PlSigning.fallbackViewerUid
     }
 
     private suspend fun loadDetail(roomId: String): PlRoomDetail {

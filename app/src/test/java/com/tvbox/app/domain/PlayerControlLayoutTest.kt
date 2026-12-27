@@ -9,14 +9,20 @@ import org.junit.Test
 class PlayerControlLayoutTest {
 
     @Test
-    fun `vod keeps episode speed and track buttons`() {
+    fun `vod defaults keep primary buttons and hide secondary buttons`() {
         val keys = PlayerControlLayout.visibleKeys(PlayerSurface.Vod)
+        assertTrue(PlayerControlButton.Cast.storageKey in keys)
         assertTrue(PlayerControlButton.Episodes.storageKey in keys)
+        assertTrue(PlayerControlButton.Sources.storageKey in keys)
         assertTrue(PlayerControlButton.Speed.storageKey in keys)
-        assertTrue(PlayerControlButton.AudioTracks.storageKey in keys)
-        assertTrue(PlayerControlButton.SubtitleTracks.storageKey in keys)
-        assertTrue(PlayerControlButton.Skip.storageKey in keys)
         assertTrue(PlayerControlButton.Quality.storageKey in keys)
+        // 次要/诊断入口默认隐藏，避免底栏堆满低频按钮。
+        assertFalse(PlayerControlButton.AudioTracks.storageKey in keys)
+        assertFalse(PlayerControlButton.SubtitleTracks.storageKey in keys)
+        assertFalse(PlayerControlButton.Resize.storageKey in keys)
+        assertFalse(PlayerControlButton.Skip.storageKey in keys)
+        assertFalse(PlayerControlButton.Info.storageKey in keys)
+        assertFalse(PlayerControlButton.Url.storageKey in keys)
         // 点播不该出现「线路(平台)」按钮，那是直播页的能力。
         assertFalse(PlayerControlButton.Lines.storageKey in keys)
     }
@@ -31,6 +37,9 @@ class PlayerControlLayoutTest {
         assertFalse(PlayerControlButton.AudioTracks.storageKey in keys)
         assertFalse(PlayerControlButton.SubtitleTracks.storageKey in keys)
         assertFalse(PlayerControlButton.Quality.storageKey in keys)
+        assertFalse(PlayerControlButton.Resize.storageKey in keys)
+        assertFalse(PlayerControlButton.Info.storageKey in keys)
+        assertFalse(PlayerControlButton.Url.storageKey in keys)
     }
 
     @Test
@@ -40,6 +49,25 @@ class PlayerControlLayoutTest {
         assertTrue(PlayerControlButton.Lines.storageKey in keys)
         assertFalse(PlayerControlButton.Episodes.storageKey in keys)
         assertFalse(PlayerControlButton.Favorite.storageKey in keys)
+        assertFalse(PlayerControlButton.Resize.storageKey in keys)
+        assertFalse(PlayerControlButton.Info.storageKey in keys)
+        assertFalse(PlayerControlButton.Url.storageKey in keys)
+    }
+
+    @Test
+    fun `default hidden buttons can be enabled and disabled per surface`() {
+        var map = emptyMap<String, Set<String>>()
+        assertFalse(PlayerControlLayout.isVisible(map, PlayerSurface.Vod, PlayerControlButton.AudioTracks))
+
+        map = PlayerControlLayout.setVisible(map, PlayerSurface.Vod, PlayerControlButton.AudioTracks, true)
+        assertTrue(PlayerControlLayout.isVisible(map, PlayerSurface.Vod, PlayerControlButton.AudioTracks))
+        assertTrue(PlayerControlButton.AudioTracks.storageKey in PlayerControlLayout.visibleKeys(PlayerSurface.Vod, hiddenForSurface = map[PlayerSurface.Vod.storageKey].orEmpty()))
+        // 其它默认隐藏按钮不受影响。
+        assertFalse(PlayerControlLayout.isVisible(map, PlayerSurface.Vod, PlayerControlButton.Info))
+
+        map = PlayerControlLayout.setVisible(map, PlayerSurface.Vod, PlayerControlButton.AudioTracks, false)
+        assertFalse(PlayerControlLayout.isVisible(map, PlayerSurface.Vod, PlayerControlButton.AudioTracks))
+        assertFalse(map.containsKey(PlayerSurface.Vod.storageKey))
     }
 
     @Test
@@ -62,20 +90,20 @@ class PlayerControlLayoutTest {
     fun `legacy global hidden still applies on top of per surface settings`() {
         val keys = PlayerControlLayout.visibleKeys(
             PlayerSurface.Vod,
-            hiddenGlobal = setOf(PlayerControlButton.Info.storageKey),
+            hiddenGlobal = setOf(PlayerControlButton.Episodes.storageKey),
         )
-        assertFalse(PlayerControlButton.Info.storageKey in keys)
-        assertTrue(PlayerControlButton.Url.storageKey in keys)
+        assertFalse(PlayerControlButton.Episodes.storageKey in keys)
+        assertFalse(PlayerControlButton.Url.storageKey in keys)
     }
 
     @Test
     fun `setVisible true removes tombstone and empty entry disappears`() {
         var map = PlayerControlLayout.setVisible(
-            emptyMap(), PlayerSurface.Vod, PlayerControlButton.Url, false,
+            emptyMap(), PlayerSurface.Vod, PlayerControlButton.Speed, false,
         )
         assertTrue(map.containsKey(PlayerSurface.Vod.storageKey))
-        map = PlayerControlLayout.setVisible(map, PlayerSurface.Vod, PlayerControlButton.Url, true)
+        map = PlayerControlLayout.setVisible(map, PlayerSurface.Vod, PlayerControlButton.Speed, true)
         assertFalse(map.containsKey(PlayerSurface.Vod.storageKey))
-        assertTrue(PlayerControlLayout.isVisible(map, PlayerSurface.Vod, PlayerControlButton.Url))
+        assertTrue(PlayerControlLayout.isVisible(map, PlayerSurface.Vod, PlayerControlButton.Speed))
     }
 }

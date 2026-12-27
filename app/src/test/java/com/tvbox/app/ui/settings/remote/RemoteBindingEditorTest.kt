@@ -38,7 +38,9 @@ class RemoteBindingEditorTest {
     fun `custom binding replaces default and flags clear entry`() {
         val custom = default.withBinding(RemoteKeyAction.Menu, KeyEvent.KEYCODE_PROG_RED)
         val row = remoteBindingRows(custom).first { it.action == RemoteKeyAction.Menu }
-        assertEquals("0x%03X".format(KeyEvent.KEYCODE_PROG_RED), row.boundKeysSummary)
+        val expected = (default.keysFor(RemoteKeyAction.Menu) + KeyEvent.KEYCODE_PROG_RED)
+            .sorted().joinToString(" / ") { "0x%03X".format(it) }
+        assertEquals(expected, row.boundKeysSummary)
         assertTrue(row.hasCustomBinding)
     }
 

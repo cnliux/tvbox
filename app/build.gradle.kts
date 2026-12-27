@@ -47,8 +47,8 @@ val hasReleaseSigning = listOf(
 ).all { it.isNotBlank() }
 
 // 版本号统一定义：defaultConfig 与 Release APK 文件名共用。
-val TVBOX_VERSION_NAME = "1.0.142"
-val TVBOX_VERSION_CODE = 20142
+val TVBOX_VERSION_NAME = "1.0.143"
+val TVBOX_VERSION_CODE = 20143
 
 android {
     namespace = "com.tvbox.app"
@@ -61,8 +61,8 @@ android {
         versionCode = TVBOX_VERSION_CODE
         versionName = TVBOX_VERSION_NAME
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // AI 找片：构建期注入，缺失为空串；UI 只读展示来源，Key 不写入偏好。
-        buildConfigField("String", "AI_API_KEY", buildConfigString(configProperty("TVBOX_AI_API_KEY")))
+        // AI 找片：长期 API Key 不再编进 BuildConfig/DEX（可被任意 APK 提取）；
+        // 仅保留可公开的 Base URL，Key 需由后端代理或运行时注入。
         buildConfigField("String", "AI_BASE_URL", buildConfigString(configProperty("TVBOX_AI_BASE_URL")))
         // ABI 按构建类型分别配置：Release 只发 arm64-v8a，Debug 可选本机 x86。
     }
@@ -143,22 +143,6 @@ android {
                 "proguard-rules.pro",
             )
         }
-        // 「非可调试的 release 优化版」：isDebuggable=false（避开第三方 jar 的防调试 System.exit），
-        // 但用 debug 签名，保证可与设备上已装的 debug 版覆盖安装、保留已导入数据；
-        // 保留 R8 优化与资源收缩以获得接近 Release 的体积。
-        create("releaseNotDebuggable") {
-            initWith(getByName("release"))
-            isDebuggable = false
-            isJniDebuggable = false
-            isMinifyEnabled = true
-            isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
-            matchingFallbacks += listOf("release", "debug")
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-debug-optimize.pro",
-            )
-        }
     }
 
     buildFeatures {
@@ -200,10 +184,6 @@ android {
             excludes += listOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "/META-INF/DEPENDENCIES",
-                "/META-INF/LICENSE*",
-                "/META-INF/NOTICE*",
-                "/META-INF/**/LICENSE*",
-                "/META-INF/**/NOTICE*",
                 "/META-INF/*.version",
                 "/META-INF/version-control-info.textproto",
                 "/META-INF/native-image/**",
@@ -317,8 +297,8 @@ tasks.matching { it.name == "preBuild" }.configureEach {
 }
 
 // 统一 TODO/FIXME/HACK 标记的域前缀 lint（P2-14）。
-// 期望格式：`TODO(<域>-<序号>)`，如 `TODO(P0-S4)`、`TODO(P2-14)`。
-// 规则：无域前缀 → warn；`P0-` 前缀 → fail（Release 分支不允许 P0- 遗留，见 §6 验收）。
+// 与 tools/pending_todo_lint.py 保持同一格式：`TODO(<域>-<序号>@<责任人>)`，
+// 域 ∈ REMOTE/OTA/LIVE/HISTORY/A11Y/PERF/SEC；不合规即 fail。
 val lintTodo = tasks.register("lintTodo") {
     group = "verification"
     description = "校验 TODO/FIXME/HACK 标记是否带统一域前缀"
@@ -329,7 +309,7 @@ val lintTodo = tasks.register("lintTodo") {
         )
         val root = rootProject.rootDir
         val markerPattern = Regex("""\b(TODO|FIXME|HACK)\b""")
-        val prefixPattern = Regex("""(?:TODO|FIXME|HACK)\s*\(\s*([A-Za-z0-9]+)-([A-Za-z0-9]+)\s*\)""")
+        val prefixPattern = Regex("""(?:TODO|FIXME|HACK)\s*\(\s*((?:REMOTE|OTA|LIVE|HISTORY|A11Y|PERF|SEC)-\d+@[A-Za-z0-9_\-]+)\s*\)""")
         val files = mutableListOf<File>()
         sourceDirs.filter { it.isDirectory }.forEach { dir ->
             dir.walkTopDown()
@@ -344,10 +324,6 @@ val lintTodo = tasks.register("lintTodo") {
             file.readLines().forEachIndexed { index, line ->
                 if (markerPattern.containsMatchIn(line)) {
                     if (!prefixPattern.containsMatchIn(line)) {
-                        warnings += "${file.relativeTo(root)}:${index + 1}: ${line.trim()}"
-                        warnCount++
-                    }
-                    if (prefixPattern.find(line)?.groupValues?.get(1)?.startsWith("P0") == true) {
                         failures += "${file.relativeTo(root)}:${index + 1}: ${line.trim()}"
                         failCount++
                     }
@@ -363,9 +339,13 @@ val lintTodo = tasks.register("lintTodo") {
             )
         }
         logger.lifecycle(
-            "lintTodo 完成：扫描 ${files.size} 个文件，$warnCount 处无域前缀标记（warn），$failCount 处 P0- 前缀（fail）",
+            "lintTodo 完成：扫描 ${files.size} 个文件，$warnCount 处警告，$failCount 处不合规 TODO",
         )
     }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(lintTodo)
 }
 
 
@@ -406,7 +386,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.okhttp.dnsoverhttps)
-    implementation(libs.okhttp.logging)
     // spider.jar 爬虫契约（com.github.catvod.*）：远端 jar 按这些签名编译，必须原样提供。
     implementation(libs.gson)
     implementation(libs.androidx.collection)

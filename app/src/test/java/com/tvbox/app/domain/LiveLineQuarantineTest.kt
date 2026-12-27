@@ -40,6 +40,9 @@ class LiveLineQuarantineTest {
         // 未隔离的频道不受影响，仍按顺序取下一条。
         assertEquals(1, q.nextUsableIndex("other", 0, 3))
         repeat(LiveLineQuarantine.QUARANTINE_FAILURE_THRESHOLD) { q.recordFailure("k", 2) }
+        // 环绕查找：从 0 出发仍可回到未隔离的 0 号线路。
+        assertEquals(0, q.nextUsableIndex("k", 0, 3))
+        repeat(LiveLineQuarantine.QUARANTINE_FAILURE_THRESHOLD) { q.recordFailure("k", 0) }
         assertEquals("全部隔离返回 -1 走线路用尽分支", -1, q.nextUsableIndex("k", 0, 3))
     }
 

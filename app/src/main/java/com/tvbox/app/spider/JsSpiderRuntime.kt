@@ -118,7 +118,6 @@ object JsSpiderRuntime {
                 bySiteKey[siteKey]
                     // 声明过但未进入过的站点：惰性创建（脚本下载+初始化较重，仅一次）。
                     ?: declared[siteKey]?.let { getSpider(it) as? SpiderJs }
-                    ?: recent
             else -> recent ?: bySiteKey.values.firstOrNull()
         }
         return target?.proxy(params)
@@ -377,46 +376,19 @@ internal class SpiderJs(
         val out = StringBuilder()
         var idx = 0
         while (true) {
-            val pos = text.indexOf("for", idx)
+            val pos = findNextForKeyword(text, idx)
             if (pos < 0) {
                 out.append(text, idx, text.length)
                 break
             }
-            val open = text.indexOf('(', pos + 3)
-            if (open < 0) {
-                out.append(text, idx, text.length)
-                break
+            var open = pos + 3
+            while (open < text.length && text[open].isWhitespace()) open++
+            if (open >= text.length || text[open] != '(') {
+                out.append(text, idx, pos + 3)
+                idx = pos + 3
+                continue
             }
-            var depth = 0
-            var close = -1
-            var inString = false
-            var quote = '\u0000'
-            var i = open
-            while (i < text.length) {
-                val c = text[i]
-                if (inString) {
-                    if (c == '\\') {
-                        i += 2
-                        continue
-                    }
-                    if (c == quote) inString = false
-                    i++
-                    continue
-                }
-                if (c == '"' || c == '\'' || c == '`') {
-                    inString = true
-                    quote = c
-                } else if (c == '(') {
-                    depth++
-                } else if (c == ')') {
-                    depth--
-                    if (depth == 0) {
-                        close = i
-                        break
-                    }
-                }
-                i++
-            }
+            val close = findMatchingParen(text, open)
             if (close < 0) {
                 out.append(text, idx, text.length)
                 break
@@ -440,9 +412,174 @@ internal class SpiderJs(
                 .append(arrayVar).append('[').append(indexVar).append("];")
             idx = close + 1
             while (idx < text.length && text[idx].isWhitespace()) idx++
-            if (idx < text.length && text[idx] == '{') idx++
+            if (idx < text.length && text[idx] == '{') {
+                idx++
+            } else {
+                val end = findStatementEnd(text, idx)
+                out.append(text, idx, end)
+                out.append('}')
+                idx = end
+            }
         }
         return out.toString()
+    }
+
+    private fun isIdentChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_' || c == '$'
+
+    private fun skipQuoted(text: String, start: Int): Int {
+        val quote = text[start]
+        var i = start + 1
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '\\') {
+                i += 2
+                continue
+            }
+            if (c == quote) return i + 1
+            i++
+        }
+        return text.length
+    }
+
+    private fun findNextForKeyword(text: String, from: Int): Int {
+        var i = from
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '"' || c == '\'' || c == '`') {
+                i = skipQuoted(text, i)
+                continue
+            }
+            if (c == '/' && i + 1 < text.length) {
+                if (text[i + 1] == '/') {
+                    val end = text.indexOf('\n', i + 2)
+                    i = if (end < 0) text.length else end + 1
+                    continue
+                }
+                if (text[i + 1] == '*') {
+                    val end = text.indexOf("*/", i + 2)
+                    i = if (end < 0) text.length else end + 2
+                    continue
+                }
+            }
+            if (text.startsWith("for", i) &&
+                (i == 0 || !isIdentChar(text[i - 1])) &&
+                (i + 3 >= text.length || !isIdentChar(text[i + 3]))
+            ) {
+                return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun findMatchingParen(text: String, open: Int): Int {
+        var depth = 0
+        var i = open
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '"' || c == '\'' || c == '`') {
+                i = skipQuoted(text, i)
+                continue
+            }
+            if (c == '/' && i + 1 < text.length) {
+                if (text[i + 1] == '/') {
+                    val end = text.indexOf('\n', i + 2)
+                    i = if (end < 0) text.length else end + 1
+                    continue
+                }
+                if (text[i + 1] == '*') {
+                    val end = text.indexOf("*/", i + 2)
+                    i = if (end < 0) text.length else end + 2
+                    continue
+                }
+            }
+            if (c == '(') depth++
+            if (c == ')') {
+                depth--
+                if (depth == 0) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun skipWs(text: String, from: Int): Int {
+        var i = from
+        while (i < text.length && text[i].isWhitespace()) i++
+        return i
+    }
+
+    private fun findStatementEnd(text: String, start: Int): Int {
+        var i = skipWs(text, start)
+        if (i >= text.length) return i
+        if (text[i] == '{') {
+            var depth = 0
+            while (i < text.length) {
+                val c = text[i]
+                if (c == '"' || c == '\'' || c == '`') {
+                    i = skipQuoted(text, i)
+                    continue
+                }
+                if (c == '{') depth++
+                if (c == '}') {
+                    depth--
+                    if (depth == 0) return i + 1
+                }
+                i++
+            }
+            return text.length
+        }
+        val keyword = listOf("if", "for", "while", "with").firstOrNull { kw ->
+            text.startsWith(kw, i) && (i + kw.length >= text.length || !isIdentChar(text[i + kw.length]))
+        }
+        if (keyword != null) {
+            val open = skipWs(text, i + keyword.length)
+            if (open < text.length && text[open] == '(') {
+                val close = findMatchingParen(text, open)
+                if (close >= 0) {
+                    val bodyEnd = findStatementEnd(text, close + 1)
+                    if (keyword == "if") {
+                        val elsePos = skipWs(text, bodyEnd)
+                        if (text.startsWith("else", elsePos) &&
+                            (elsePos + 4 >= text.length || !isIdentChar(text[elsePos + 4]))
+                        ) {
+                            return findStatementEnd(text, elsePos + 4)
+                        }
+                    }
+                    return bodyEnd
+                }
+            }
+        }
+        var depth = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '"' || c == '\'' || c == '`') {
+                i = skipQuoted(text, i)
+                continue
+            }
+            if (c == '/' && i + 1 < text.length) {
+                if (text[i + 1] == '/') {
+                    val end = text.indexOf('\n', i + 2)
+                    i = if (end < 0) text.length else end + 1
+                    continue
+                }
+                if (text[i + 1] == '*') {
+                    val end = text.indexOf("*/", i + 2)
+                    i = if (end < 0) text.length else end + 2
+                    continue
+                }
+            }
+            when (c) {
+                '(', '[', '{' -> depth++
+                ')', ']', '}' -> {
+                    if (depth == 0) return i
+                    depth--
+                }
+                ';' -> if (depth == 0) return i + 1
+            }
+            i++
+        }
+        return text.length
     }
 
     private fun splitTopLevel(source: String, separator: Char): List<String> {

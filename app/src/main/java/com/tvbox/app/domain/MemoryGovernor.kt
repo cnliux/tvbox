@@ -19,6 +19,9 @@ object MemoryGovernor {
     const val TRIM_MEMORY_RUNNING_LOW: Int = 10
     const val TRIM_MEMORY_RUNNING_CRITICAL: Int = 15
     const val TRIM_MEMORY_UI_HIDDEN: Int = 20
+    const val TRIM_MEMORY_BACKGROUND: Int = 40
+    const val TRIM_MEMORY_MODERATE: Int = 60
+    const val TRIM_MEMORY_COMPLETE: Int = 80
 
     data class Prefs(
         val posters: Int,
@@ -33,10 +36,15 @@ object MemoryGovernor {
         else -> Tier.RICH
     }
 
-    /** 只认「内存紧张」方向的 level；宽松回调返回 null，避免把 RICH 误降级。 */
+    /** 只认「内存紧张」方向的 level；UI_HIDDEN 只是退后台，不代表内存压力。 */
     fun tierFromTrimLevel(level: Int): Tier? = when {
-        level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_CRITICAL -> Tier.CRITICAL
-        level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_RUNNING_MODERATE -> Tier.TIGHT
+        level == TRIM_MEMORY_UI_HIDDEN -> null
+        level >= TRIM_MEMORY_COMPLETE -> Tier.CRITICAL
+        level >= TRIM_MEMORY_MODERATE -> Tier.TIGHT
+        level >= TRIM_MEMORY_BACKGROUND -> Tier.TIGHT
+        level >= TRIM_MEMORY_RUNNING_CRITICAL -> Tier.CRITICAL
+        level >= TRIM_MEMORY_RUNNING_LOW -> Tier.TIGHT
+        level >= TRIM_MEMORY_RUNNING_MODERATE -> Tier.TIGHT
         else -> null
     }
 

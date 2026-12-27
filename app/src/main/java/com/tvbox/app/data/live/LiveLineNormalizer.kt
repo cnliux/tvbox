@@ -44,21 +44,24 @@ object LiveLineNormalizer {
         // 协议相对地址（`//host/...`）补全 https 前缀再校验；否则下游 OkHttp/播放器解析
         // 「无 scheme」直接抛 IllegalArgumentException（见 v1.0.63 平台直播 flv.proxy.start 崩溃）。
         val trimmed = ensureHttpScheme(url.trim()).trim()
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return null
+        if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) return null
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
         if (uri.host.isNullOrBlank()) return null
         val isFlv = protocol.equals("flv", true) || uri.path.orEmpty().endsWith(".flv", true)
         if (!isFlv) return trimmed
 
-        val params = parseQuery(uri.rawQuery)
+        val params = parseRawQuery(uri.rawQuery)
         val result = ArrayList<Pair<String, String>>(params.size + 1)
+        val seen = HashSet<String>()
         for (entry in params) {
             // 去掉重复键：同名参数只保留第一次出现的值，避免下游再次拼接。
-            if (result.any { it.first == entry.first }) continue
+            val decodedKey = decode(entry.first)
+            if (!seen.add(decodedKey)) continue
             result.add(entry)
         }
         if (site.lowercase() == "huya") {
-            setParam(result, "codec", HUYA_CODEC_AVC)
+            result.removeAll { decode(it.first) == "codec" }
+            result.add("codec" to HUYA_CODEC_AVC)
         }
         return rebuild(uri, result)
     }
@@ -72,8 +75,8 @@ object LiveLineNormalizer {
     fun inferProtocol(url: String, fallback: String): String {
         val path = runCatching { URI(url.trim()).path }.getOrNull().orEmpty()
         return when {
-            path.endsWith(".m3u8", ignoreCase = true) || url.contains("m3u8", ignoreCase = true) -> "hls"
-            path.endsWith(".flv", ignoreCase = true) || url.contains(".flv", ignoreCase = true) -> "flv"
+            path.endsWith(".m3u8", ignoreCase = true) -> "hls"
+            path.endsWith(".flv", ignoreCase = true) -> "flv"
             else -> fallback.trim().ifBlank { "flv" }
         }
     }
@@ -171,6 +174,20 @@ object LiveLineNormalizer {
         target[key] = value
     }
 
+    /** 保留原始编码/顺序解析查询串（键值均保持 raw），用于只改必要参数。 */
+    private fun parseRawQuery(rawQuery: String?): MutableList<Pair<String, String>> {
+        val output = ArrayList<Pair<String, String>>()
+        if (rawQuery.isNullOrBlank()) return output
+        for (segment in rawQuery.split('&')) {
+            if (segment.isEmpty()) continue
+            val index = segment.indexOf('=')
+            val rawKey = if (index < 0) segment else segment.substring(0, index)
+            val rawValue = if (index < 0) "" else segment.substring(index + 1)
+            output.add(rawKey to rawValue)
+        }
+        return output
+    }
+
     /** 保留原始编码解析查询串；解码失败时退回原样。 */
     private fun parseQuery(rawQuery: String?): MutableList<Pair<String, String>> {
         val output = ArrayList<Pair<String, String>>()
@@ -190,10 +207,13 @@ object LiveLineNormalizer {
 
     private fun rebuild(uri: URI, params: List<Pair<String, String>>): String {
         val query = params.joinToString("&") { (key, value) ->
-            if (value.isEmpty()) encode(key) else encode(key) + "=" + encode(value)
+            if (value.isEmpty()) key else "$key=$value"
         }
         val port = if (uri.port > 0) ":${uri.port}" else ""
-        return "${uri.scheme}://${uri.host}$port${uri.rawPath.orEmpty()}" + if (query.isEmpty()) "" else "?$query"
+        val userInfo = uri.rawUserInfo?.let { "$it@" }.orEmpty()
+        val fragment = uri.rawFragment?.let { "#$it" }.orEmpty()
+        val queryPart = if (query.isEmpty()) "" else "?$query"
+        return "${uri.scheme}://$userInfo${uri.host}$port${uri.rawPath.orEmpty()}$queryPart$fragment"
     }
 
     private fun encode(value: String): String =

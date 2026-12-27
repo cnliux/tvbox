@@ -329,7 +329,6 @@ data class TvBoxUiState(
      * 空词态与无结果态用它填充页面，而不是只留一句「没有找到相关影片」。
      */
     val searchRelatedContent: List<com.tvbox.app.domain.DoubanHotItem> = emptyList(),
-    val searchRelatedLoading: Boolean = false,
     /**
      * 当前结果实际使用的搜索词：拼音首字母被扩展成中文时与 [searchQuery] 不同
      * （输入 `bz`、实际搜「宝珠」）。结果区顶部据此回显，避免用户以为搜错了。
@@ -341,6 +340,7 @@ data class TvBoxUiState(
     val detailCompletedSources: Int = 0,
     val detailTotalSources: Int = 0,
     val detailReturnScreen: TvScreen = TvScreen.Home,
+    val navigationReturnScreen: TvScreen = TvScreen.Home,
     val selectedSourceIndex: Int = 0,
     val selectedEpisodeIndex: Int = 0,
     val playerSourceIndex: Int = 0,
@@ -542,13 +542,13 @@ class TvBoxViewModel(
             _state.update { it.copy(webTvDanmakuTemplate = "") }
             com.tvbox.app.spider.ParseRegistry.install(emptyList())
             com.tvbox.app.spider.WebRuleRegistry.install(emptyList())
-            com.tvbox.app.spider.SpiderRuntime.invalidateLoaders()
-            com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(null)
+            com.tvbox.app.spider.SpiderRuntime.clear()
             return
         }
         webTvConfigStore.save(rawText)
         com.tvbox.app.data.network.SubscriptionNetworkOverrides.install(config)
         _state.update { it.copy(webTvDanmakuTemplate = config.danmaku) }
+        com.tvbox.app.spider.SpiderRuntime.clear()
         com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(config)
         com.tvbox.app.spider.SpiderRuntime.invalidateLoaders()
         com.tvbox.app.spider.ParseRegistry.install(
@@ -573,14 +573,6 @@ class TvBoxViewModel(
     private val searchHistory by lazy {
         searchHistoryStore ?: com.tvbox.app.data.SearchHistoryStore(appContext, ttlDays = _state.value.appSettings.searchHistoryTtlDays)
     }
-
-    /** 设置页当前值摘要（第 261–270 轮）：UI 可直接渲染，无需进入子页。 */
-    val settingsSummary: SettingsPageSummary
-        get() = buildSettingsPageSummary(settingsEntriesFrom(_state.value.appSettings))
-
-    /** 平台直播「上次观看」标签（第 271–280 轮）。 */
-    val lastWatchedPlatformLabel: String
-        get() = lastWatchedLabel(runCatching { platformLiveMemory.load() }.getOrNull())
 
     /** 进入房间时记住房间标识；站点/分类由调用方补齐，避免依赖易变的 UI 模型字段。 */
     fun rememberPlatformLiveMemory(roomId: String, site: String = "", categoryId: String = "") {
@@ -832,7 +824,6 @@ class TvBoxViewModel(
                                 searchResultsBySource = emission.resultsBySource,
                                 searchCompletedSources = emission.completedSources,
                                 searchTotalSources = emission.totalSources,
-                                searchLoading = false,
                                 // PD-3：按快照失败数写错误态——全部失败进错误页，
                                 // 部分失败给横幅提示且仍展示其余来源结果。
                                 searchError = searchErrorForEmission(emission),
@@ -974,6 +965,7 @@ class TvBoxViewModel(
     }
 
     fun refreshHome(forceRefresh: Boolean = false) {
+        cancelDoubanHotResolve()
         loadCategoriesOnly()
         _state.update { state ->
             if (state.homeFeedMode == HomeFeedMode.DoubanHot) {
@@ -988,6 +980,7 @@ class TvBoxViewModel(
     fun selectDoubanHot() {
         val current = _state.value
         if (current.isShowingDoubanHot && current.doubanHotMovies.isNotEmpty()) return
+        cancelDoubanHotResolve()
         _state.update {
             it.copy(
                 homeFeedMode = HomeFeedMode.DoubanHot,
@@ -1008,6 +1001,7 @@ class TvBoxViewModel(
     fun selectParentCategory(parentCategoryId: Int) {
         val current = _state.value
         if (current.selectedParentCategoryId == parentCategoryId && current.selectedCategoryId == null) return
+        cancelDoubanHotResolve()
         _state.update {
             it.copy(
                 homeFeedMode = HomeFeedMode.Catalog,
@@ -1027,6 +1021,7 @@ class TvBoxViewModel(
     fun selectChildCategory(categoryId: Int) {
         val current = _state.value
         if (current.selectedCategoryId == categoryId) return
+        cancelDoubanHotResolve()
         val parentCategoryId = current.categories
             .firstOrNull { it.id == categoryId }
             ?.parentId
@@ -1049,13 +1044,6 @@ class TvBoxViewModel(
         loadHomePage(reset = true)
     }
 
-    /** 当前选中分类声明的筛选组（无分类/无筛选时为空，UI 据此决定是否渲染筛选行）。 */
-    fun selectedCategoryFilterGroups(): List<CategoryFilterGroup> {
-        val current = _state.value
-        val categoryId = current.selectedCategoryId ?: return emptyList()
-        return current.categories.firstOrNull { it.id == categoryId }?.filters.orEmpty()
-    }
-
     /**
      * 选择一个筛选值（同组再点已选值 = 取消该组）。选中后立即重拉当前分类第 1 页，
      * extend 随 getMovies 透传给 spider/普通源。
@@ -1070,15 +1058,11 @@ class TvBoxViewModel(
         launchCatalogHomePage(reset = true)
     }
 
-    fun selectApiLine(apiLineId: String) {
-        updateHomeApiLine(apiLineId)
-    }
-
     fun updateHomeApiLine(apiLineId: String) {
         if (_state.value.apiLines.none { it.id == apiLineId }) return
         if (_state.value.selectedApiLineId == apiLineId) return
         // 切源后旧的热播解析结果归属旧源，不能继续跳详情。
-        doubanHotResolveJob?.cancel()
+        cancelDoubanHotResolve()
         val settings = _state.value.appSettings.copy(homeApiLineId = apiLineId)
         saveSettings(settings)
         _state.update {
@@ -1126,11 +1110,12 @@ class TvBoxViewModel(
 
     fun openHome() {
         // 热播解析是「点卡片后异步搜片再跳详情」，用户已主动回首页时不能再被带回详情页。
-        doubanHotResolveJob?.cancel()
+        cancelDoubanHotResolve()
         _state.update {
             it.copy(
                 screen = TvScreen.Home,
                 detailReturnScreen = TvScreen.Home,
+                navigationReturnScreen = TvScreen.Home,
                 platformLive = it.platformLive.copy(
                 destination = PlatformLiveDestination.Sites,
                 stream = null),
@@ -1152,19 +1137,19 @@ class TvBoxViewModel(
     private fun loadSearchRelatedContent(forceRefresh: Boolean = false) {
         if (!forceRefresh && _state.value.searchRelatedContent.isNotEmpty()) return
         searchRelatedJob = relaunch(searchRelatedJob) {
-            _state.update { it.copy(searchRelatedLoading = true) }
-            val items = runCatching {
+            val items = try {
                 doubanHotRepository.getRecentHot(
                     page = 1,
                     forceRefresh = forceRefresh,
                     pageSize = SEARCH_RELATED_CONTENT_LIMIT,
                 ).items
-            }.getOrDefault(emptyList())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
             _state.update {
-                it.copy(
-                    searchRelatedContent = items.take(SEARCH_RELATED_CONTENT_LIMIT),
-                    searchRelatedLoading = false,
-                )
+                it.copy(searchRelatedContent = items.take(SEARCH_RELATED_CONTENT_LIMIT))
             }
         }
     }
@@ -1179,10 +1164,18 @@ class TvBoxViewModel(
 
     /** 提交搜索后记录关键词（去重、最新在前）。 */
     private fun recordSearchHistory(keyword: String) {
-        viewModelScope.launch {
-            runCatching { searchHistory.add(keyword) }
-            loadSearchHistory()
+        val target = keyword.trim()
+        if (target.isEmpty()) return
+        _state.update { current ->
+            if (current.appSettings.guestModeActive) {
+                current
+            } else {
+                val updated = (listOf(target) + current.searchHistory.filterNot { it == target })
+                    .take(com.tvbox.app.data.SearchHistoryStore.MAX_SEARCH_HISTORY_ITEMS)
+                current.copy(searchHistory = updated)
+            }
         }
+        enqueueSearchHistoryWrite { searchHistory.add(target) }
     }
 
     /**
@@ -1274,7 +1267,13 @@ class TvBoxViewModel(
     }
 
     fun openSettings() {
-        _state.update { it.copy(screen = TvScreen.Settings, update = it.update.copy(error = null)) }
+        _state.update {
+            it.copy(
+                screen = TvScreen.Settings,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Settings } ?: TvScreen.Home,
+                update = it.update.copy(error = null),
+            )
+        }
         refreshPlaybackHealth()
     }
 
@@ -1329,6 +1328,7 @@ class TvBoxViewModel(
         _state.update {
             it.copy(
                 screen = TvScreen.AiSearch,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.AiSearch } ?: TvScreen.Home,
                 aiSearch = com.tvbox.app.ai.AiSearchUiState(
                     voiceEnabled = it.appSettings.voiceSearchEnabled,
                     keySourceLabel = aiSearchRepository.apiKeySourceLabel(),
@@ -1654,12 +1654,22 @@ class TvBoxViewModel(
     }
 
     fun openHistory() {
-        _state.update { it.copy(screen = TvScreen.History) }
+        _state.update {
+            it.copy(
+                screen = TvScreen.History,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.History } ?: TvScreen.Home,
+            )
+        }
         loadHistory(triggerUpdateCheck = true)
     }
 
     fun openFavorites() {
-        _state.update { it.copy(screen = TvScreen.Favorites) }
+        _state.update {
+            it.copy(
+                screen = TvScreen.Favorites,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Favorites } ?: TvScreen.Home,
+            )
+        }
     }
 
     /** 下拉刷新历史（#222）：仅重新加载，不切换页面。 */
@@ -1676,6 +1686,9 @@ class TvBoxViewModel(
                     .onSuccess { history ->
                         _state.update { it.copy(historyItems = history) }
                     }
+                    .onFailure { error ->
+                        TLog.w("TVBoxHistory") { "清空历史失败：${error.message}" }
+                    }
             }
         }
     }
@@ -1688,6 +1701,8 @@ class TvBoxViewModel(
                     historyRepository.removeHistoryItem(item.apiLineId, item.movieId)
                 }.onSuccess { history ->
                     _state.update { it.copy(historyItems = history) }
+                }.onFailure { error ->
+                    TLog.w("TVBoxHistory") { "删除历史失败：${error.message}" }
                 }
             }
         }
@@ -1702,13 +1717,13 @@ class TvBoxViewModel(
         if (items.isEmpty()) return
         viewModelScope.launch {
             historyWriteMutex.withLock {
-                var latest = _state.value.historyItems
-                items.forEach { item ->
-                    runCatching {
-                        historyRepository.removeHistoryItem(item.apiLineId, item.movieId)
-                    }.onSuccess { history -> latest = history }
+                runCatching {
+                    historyRepository.removeHistoryItems(items.map { it.apiLineId to it.movieId })
+                }.onSuccess { history ->
+                    _state.update { it.copy(historyItems = history) }
+                }.onFailure { error ->
+                    TLog.w("TVBoxHistory") { "批量删除历史失败：${error.message}" }
                 }
-                _state.update { it.copy(historyItems = latest) }
             }
         }
     }
@@ -1720,8 +1735,9 @@ class TvBoxViewModel(
      */
     fun removeStaleHistoryItems() {
         val current = _state.value
-        if (current.apiLines.isEmpty()) return
-        val validIds = current.apiLines.map { it.id }.toSet()
+        val validLines = current.allSourceLines.ifEmpty { current.apiLines }
+        if (validLines.isEmpty()) return
+        val validIds = validLines.map { it.id }.toSet()
         val stale = current.historyItems.filter { it.apiLineId !in validIds }
         removeHistoryItems(stale)
     }
@@ -2478,8 +2494,9 @@ class TvBoxViewModel(
         if (current.resolvingDoubanHotId == item.doubanId) return
 
         val apiLineId = current.selectedApiLineId
-        doubanHotResolveJob?.cancel()
+        cancelDoubanHotResolve()
         doubanHotResolveJob = viewModelScope.launch {
+            try {
             _state.update {
                 it.copy(
                     homeNotice = null,
@@ -2518,7 +2535,8 @@ class TvBoxViewModel(
             // 异步搜片可能持续数秒：用户已按返回/切页/切源时，不能强行把页面拉回详情页。
             ensureActive()
             val latest = _state.value
-            if (latest.screen != TvScreen.Home || latest.selectedApiLineId != apiLineId ||
+            if (latest.screen !in setOf(TvScreen.Home, TvScreen.Search) ||
+                latest.selectedApiLineId != apiLineId ||
                 latest.resolvingDoubanHotId != item.doubanId
             ) {
                 _state.update {
@@ -2534,6 +2552,19 @@ class TvBoxViewModel(
             } else {
                 openDetail(movie.id, matchedLineId ?: apiLineId)
             }
+            } finally {
+                _state.update {
+                    if (it.resolvingDoubanHotId == item.doubanId) it.copy(resolvingDoubanHotId = null) else it
+                }
+            }
+        }
+    }
+
+    private fun cancelDoubanHotResolve() {
+        doubanHotResolveJob?.cancel()
+        doubanHotResolveJob = null
+        _state.update {
+            if (it.resolvingDoubanHotId != null) it.copy(resolvingDoubanHotId = null) else it
         }
     }
 
@@ -2873,6 +2904,9 @@ class TvBoxViewModel(
         val returnScreen = when (current.screen) {
             TvScreen.Search -> TvScreen.Search
             TvScreen.History -> TvScreen.History
+            TvScreen.Favorites -> TvScreen.Favorites
+            TvScreen.Settings -> TvScreen.Settings
+            TvScreen.AiSearch -> TvScreen.AiSearch
             TvScreen.Detail -> current.detailReturnScreen
             else -> TvScreen.Home
         }
@@ -2900,6 +2934,7 @@ class TvBoxViewModel(
         }
         detailJob = viewModelScope.launch {
             var receivedPrimary = false
+            var receivedError = false
             try {
                 repository.getDetailProgressively(apiLineId = apiLineId, id = movieId).collect { update ->
                     // 渐进补线的迟到结果只属于本次请求；换片/返回后不得覆盖新详情。
@@ -2932,6 +2967,7 @@ class TvBoxViewModel(
                     if (_state.value.screen != TvScreen.Detail) return@collect
                     // 主源获取失败（repository 发出降级 error 信号）：直接展示错误，不进入正常渲染。
                     if (update.error != null) {
+                        receivedError = true
                         _state.update {
                             it.copy(
                                 detailLoading = false,
@@ -2954,19 +2990,21 @@ class TvBoxViewModel(
                         emptyList()
                     }
                     _state.update { state ->
-                        val sourceIndex = if (state.detailMovie == null) {
-                            resolveBestPlaybackSourceIndex(
+                        val selection = if (state.detailMovie == null) {
+                            resolveBestPlaybackSelection(
                                 state = state,
                                 movie = update.movie,
                                 requestedSourceIndex = update.movie.preferredSourceIndex(),
                                 episodeIndex = 0,
                             )
                         } else {
-                            state.selectedSourceIndex.coerceIn(
-                                0,
-                                update.movie.playSources.lastIndex.coerceAtLeast(0),
-                            )
+                            null
                         }
+                        val sourceIndex = selection?.sourceIndex ?: state.selectedSourceIndex.coerceIn(
+                            0,
+                            update.movie.playSources.lastIndex.coerceAtLeast(0),
+                        )
+                        val selectedEpisodeIndex = selection?.episodeIndex ?: 0
                         // 本机有这部影片的观看记录时，详情页默认停在上次看到的那条线路与那一集：
                         // 否则「播放」按钮会从第 1 集开头起播，用户得自己再找回进度。
                         val resumeHistory = if (state.historyItems.isNotEmpty()) state.historyItems else historyForResume
@@ -2996,9 +3034,9 @@ class TvBoxViewModel(
                             detailCompletedSources = update.completedSources,
                             detailTotalSources = update.totalSources,
                             selectedSourceIndex = resume?.sourceIndex ?: sourceIndex,
-                            selectedEpisodeIndex = resume?.episodeIndex ?: 0,
+                            selectedEpisodeIndex = resume?.episodeIndex ?: selectedEpisodeIndex,
                             playerSourceIndex = resume?.sourceIndex ?: sourceIndex,
-                            playerEpisodeIndex = resume?.episodeIndex ?: 0,
+                            playerEpisodeIndex = resume?.episodeIndex ?: selectedEpisodeIndex,
                             playerStartPositionMs = resume?.positionMs ?: 0L,
                             historyItems = mergedHistory,
                             historyLoaded = if (mergedHistory.isNotEmpty()) true else state.historyLoaded,
@@ -3014,7 +3052,7 @@ class TvBoxViewModel(
                         }
                     }
                 }
-                if (!receivedPrimary) {
+                if (!receivedPrimary && !receivedError) {
                     TLog.w(DETAIL_LOG_TAG) { "【详情为空】movieId=$movieId 未收到主源数据" }
                     _state.update {
                         it.copy(detailLoading = false, detailError = "影片详情不存在")
@@ -3040,39 +3078,6 @@ class TvBoxViewModel(
             ?.changeable == false
     }
 
-    fun selectPlaySource(index: Int) {
-        _state.update { state ->
-            val movie = state.detailMovie
-            val maxIndex = (movie?.playSources?.lastIndex ?: 0).coerceAtLeast(0)
-            val targetIndex = index.coerceIn(0, maxIndex)
-            if (movie != null && targetIndex != state.selectedSourceIndex &&
-                isSourceChangeForbidden(state, movie.apiLineId)
-            ) return@update state
-            val current = movie?.playSources?.getOrNull(state.selectedSourceIndex)
-            val target = movie?.playSources?.getOrNull(targetIndex)
-            // 换源必须停在**同一集**，不能回到第 1 集。
-            // 旧实现直接写 selectedEpisodeIndex = 0，用户换到另一条线路后要重新
-            // 拖动到原来那一集，正是「剧集切换不跟随」的直接原因。
-            val currentEpisode = current?.episodes?.getOrNull(state.selectedEpisodeIndex)
-            val preservedEpisodeIndex = if (currentEpisode != null && target != null) {
-                correspondingEpisodeIndex(
-                    source = target,
-                    title = currentEpisode.title,
-                    fallbackIndex = state.selectedEpisodeIndex,
-                ) ?: state.selectedEpisodeIndex.coerceIn(0, target.episodes.lastIndex.coerceAtLeast(0))
-            } else {
-                0
-            }
-            state.copy(
-                selectedSourceIndex = targetIndex,
-                selectedEpisodeIndex = preservedEpisodeIndex.coerceIn(
-                    0,
-                    (target?.episodes?.lastIndex ?: 0).coerceAtLeast(0),
-                ),
-            )
-        }
-    }
-
     fun openPlayer(sourceIndex: Int, episodeIndex: Int, startPositionMs: Long = 0L) {
         _state.update { state ->
             val movie = state.detailMovie
@@ -3083,16 +3088,17 @@ class TvBoxViewModel(
                 0,
                 (requestedSource?.episodes?.lastIndex ?: 0).coerceAtLeast(0),
             )
-            val selectedSourceIndex = movie?.let {
-                resolveBestPlaybackSourceIndex(
+            val selection = movie?.let {
+                resolveBestPlaybackSelection(
                     state = state,
                     movie = it,
                     requestedSourceIndex = requestedSourceIndex,
                     episodeIndex = requestedEpisodeIndex,
                 )
-            } ?: requestedSourceIndex
+            }
+            val selectedSourceIndex = selection?.sourceIndex ?: requestedSourceIndex
             val selectedSource = movie?.playSources?.getOrNull(selectedSourceIndex)
-            val selectedEpisodeIndex = requestedEpisodeIndex.coerceIn(
+            val selectedEpisodeIndex = (selection?.episodeIndex ?: requestedEpisodeIndex).coerceIn(
                 0,
                 (selectedSource?.episodes?.lastIndex ?: 0).coerceAtLeast(0),
             )
@@ -3631,6 +3637,14 @@ class TvBoxViewModel(
         loadSearchHistory()
     }
 
+    /** 更新观看历史存活天数（0=永不清理），与搜索历史 TTL 独立。 */
+    fun updateWatchHistoryTtlDays(days: Int) {
+        val clamped = days.coerceIn(0, 365)
+        val settings = _state.value.appSettings.copy(watchHistoryTtlDays = clamped)
+        commitSettings(settings)
+        loadHistory()
+    }
+
     /** S1-06 切换访客模式：关闭所有历史写入（观看 + 搜索），不持久化至跨会话存储。 */
     fun toggleGuestMode() {
         val settings = _state.value.appSettings.copy(guestModeActive = !_state.value.appSettings.guestModeActive)
@@ -4116,11 +4130,13 @@ class TvBoxViewModel(
                 uaForPlayback = d.uaForPlayback,
                 uaForWebView = d.uaForWebView,
                 uaExportRedacted = d.uaExportRedacted,
-                lanResolverEnabled = d.lanResolverEnabled,
-                lanResolverConfirmed = d.lanResolverConfirmed,
+                dohMode = d.dohMode,
             )
             // 直播：EPG / 平台直播清晰度 / 局域网解析。
             "Live" -> current.copy(
+                epgCardRows = d.epgCardRows,
+                lanResolverEnabled = d.lanResolverEnabled,
+                lanResolverConfirmed = d.lanResolverConfirmed,
                 epgCacheHours = d.epgCacheHours,
                 epgTimezone = d.epgTimezone,
                 epgUrl = d.epgUrl,
@@ -4139,6 +4155,7 @@ class TvBoxViewModel(
                 updateRollbackHours = d.updateRollbackHours,
                 updateStrongReminderOnly = d.updateStrongReminderOnly,
                 historyPolicy = d.historyPolicy,
+                watchHistoryTtlDays = d.watchHistoryTtlDays,
                 historyPrivacyMode = d.historyPrivacyMode,
                 historyMaxItems = d.historyMaxItems,
                 continueWatchingMaxItems = d.continueWatchingMaxItems,
@@ -4147,6 +4164,7 @@ class TvBoxViewModel(
                 historyCoverBadgeEnabled = d.historyCoverBadgeEnabled,
                 guestModeActive = d.guestModeActive,
                 kidsLockPinHash = d.kidsLockPinHash,
+                parentalLockEnabled = d.parentalLockEnabled,
                 screenTimeLimitMinutes = d.screenTimeLimitMinutes,
                 drivingMode = d.drivingMode,
             )
@@ -5450,7 +5468,7 @@ class TvBoxViewModel(
 
     fun goBack(): Boolean {
         // 热播解析会在数秒后强制跳详情页，用户主动返回时必须撤销，避免「返回了又被拉回去」。
-        doubanHotResolveJob?.cancel()
+        cancelDoubanHotResolve()
         val current = _state.value
         return when (current.screen) {
             TvScreen.Player -> {
@@ -5475,7 +5493,7 @@ class TvBoxViewModel(
                 true
             }
             TvScreen.History, TvScreen.Favorites, TvScreen.Settings, TvScreen.AiSearch -> {
-                _state.update { it.copy(screen = TvScreen.Home) }
+                _state.update { it.copy(screen = it.navigationReturnScreen) }
                 true
             }
             TvScreen.Live -> {
@@ -7270,7 +7288,7 @@ class TvBoxViewModel(
                         total = result.total,
                         homeLoading = false,
                         loadingMore = false,
-                        homeError = if (result.items.isEmpty() && reset) "当前没有热播内容" else null,
+                        homeError = null,
                         homeNotice = null,
                     )
                 }
@@ -7392,7 +7410,7 @@ class TvBoxViewModel(
                         total = result.total,
                         homeLoading = false,
                         loadingMore = false,
-                        homeError = if (result.movies.isEmpty() && reset) "当前没有影片" else null,
+                        homeError = null,
                         // 成功加载后清掉上一轮（含加载更多失败）的提示，避免常驻。
                         homeNotice = null,
                     )
@@ -7615,6 +7633,15 @@ class TvBoxViewModel(
         if (settings.dohMode != previous.dohMode) {
             // DoH 档位变化需要重装网络覆盖（install 内按新档位构造 DNS policy）。
             applyWebTvConfig(webTvConfigStore.raw().takeIf { it.isNotBlank() })
+        }
+    }
+
+    /** 恢复出厂/清空偏好后重新读取设置，避免界面继续显示旧内存态。 */
+    fun reloadSettingsAfterFactoryReset() {
+        viewModelScope.launch {
+            val settings = runCatching { appSettingsRepository.getSettings() }.getOrNull() ?: AppSettings()
+            _state.update { it.copy(appSettings = settings) }
+            syncDlnaRenderer()
         }
     }
 
@@ -8259,25 +8286,29 @@ class TvBoxViewModel(
     private fun resolveHistoryPosition(movie: Movie, item: WatchHistoryItem): Pair<Int, Int> =
         com.tvbox.app.domain.resolveHistoryPosition(movie, item)
 
-    private fun resolveBestPlaybackSourceIndex(
+    private fun resolveBestPlaybackSelection(
         state: TvBoxUiState,
         movie: Movie,
         requestedSourceIndex: Int,
         episodeIndex: Int,
-    ): Int {
+    ): com.tvbox.app.domain.PlaybackAgentSourceSelection {
         val safeRequestedSourceIndex = requestedSourceIndex.coerceIn(
             0,
             movie.playSources.lastIndex.coerceAtLeast(0),
         )
-        if (!state.appSettings.playbackAgentAutoSwitchEnabled) {
-            return safeRequestedSourceIndex
-        }
+        val fallback = com.tvbox.app.domain.PlaybackAgentSourceSelection(
+            sourceIndex = safeRequestedSourceIndex,
+            sourceName = movie.playSources.getOrNull(safeRequestedSourceIndex)?.name,
+            requestedSourceIndex = safeRequestedSourceIndex,
+            episodeIndex = episodeIndex,
+        )
+        if (!state.appSettings.playbackAgentAutoSwitchEnabled) return fallback
         return playbackAgent.selectBestSource(
             movie = movie,
             requestedSourceIndex = safeRequestedSourceIndex,
             episodeIndex = episodeIndex,
             healthSnapshot = state.playbackHealth,
-        )?.sourceIndex ?: safeRequestedSourceIndex
+        ) ?: fallback
     }
 
     override fun onCleared() {

@@ -68,6 +68,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.tvbox.app.BuildConfig
 import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DecoderStrategy
@@ -318,6 +319,7 @@ private fun TvOverviewDetail(
     onOpenSources: () -> Unit,
 ) {
     val context = LocalContext.current
+    val exportScope = androidx.compose.runtime.rememberCoroutineScope()
     var showStorageCleanup by remember { mutableStateOf(false) }
     val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
     val deviation = settingsDeviationCount(state.appSettings)
@@ -359,8 +361,10 @@ private fun TvOverviewDetail(
                 TvFocusButton(
                     text = "导出日志",
                     onClick = {
-                        exportCrashLogs(context)?.let {
-                            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+                        exportScope.launch {
+                            exportCrashLogs(context)?.let {
+                                android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+                            }
                         }
                     },
                 )
@@ -379,6 +383,7 @@ private fun TvOverviewDetail(
 @Composable
 private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
+    val exportScope = androidx.compose.runtime.rememberCoroutineScope()
     val exportContext = LocalContext.current
     TvASection("设备与外观") {
         TvAChoiceChipsRow(
@@ -454,9 +459,11 @@ private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             subtitle = "脱敏合并本地崩溃日志与面包屑，经系统分享导出",
             text = "导出",
             onClick = {
-                val result = exportCrashLogs(exportContext)
-                result?.let {
-                    android.widget.Toast.makeText(exportContext, it, android.widget.Toast.LENGTH_LONG).show()
+                exportScope.launch {
+                    val result = exportCrashLogs(exportContext)
+                    result?.let {
+                        android.widget.Toast.makeText(exportContext, it, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }
             },
         )
@@ -789,6 +796,13 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             onClick = { showShortcutHelp = true },
         )
         SettingsGroupDivider()
+        TvAButtonRow(
+            title = "远程管理",
+            subtitle = "通过浏览器或手机遥控本机，需与电视在同一网络",
+            text = "打开",
+            onClick = actions::openRemoteManageDialog,
+        )
+        SettingsGroupDivider()
         TvAChoiceChipsRow(
             title = "直播遥控方向键",
             subtitle = "直播页方向键换台 / 切线的语义（DIYP 经典为左右换台）",
@@ -1084,7 +1098,7 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             storedHash = state.appSettings.effectiveKidsLockPinHash(),
             onPinHashSaved = { hash ->
                 // PF-5：写唯一字段 kidsLockPinHash，并清空旧字段防止回退复活。
-                actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "") }
+                actions.updateAppSettings { s -> s.copy(kidsLockPinHash = hash, parentalLockPin = "", parentalLockEnabled = true) }
                 showKidsLockSetup = false
             },
             onDismiss = { showKidsLockSetup = false },
@@ -1249,6 +1263,15 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
             onSelect = actions::updateHistoryPolicy,
         )
         SettingsGroupDivider()
+        TvAChoiceChipsRow(
+            title = "观看历史保留",
+            subtitle = "到期自动清理观看记录",
+            options = listOf(0, 1, 7, 30, 90, 365),
+            selected = state.appSettings.watchHistoryTtlDays,
+            label = { searchHistoryTtlSummary(it) },
+            onSelect = actions::updateWatchHistoryTtlDays,
+        )
+        SettingsGroupDivider()
         // #318 历史隐私模式：只阻止新记录写入，不清空已有历史。
         TvASwitchRow(
             title = "历史隐私模式",
@@ -1328,6 +1351,7 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
 
 @Composable
 private fun TvAboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
+    val exportScope = androidx.compose.runtime.rememberCoroutineScope()
     val context = LocalContext.current
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showOssNotices by remember { mutableStateOf(false) }
@@ -1365,9 +1389,11 @@ private fun TvAboutDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvFocusButton(text = "导出", onClick = {
-                    val result = exportCrashLogs(context)
-                    result?.let {
-                        android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+                    exportScope.launch {
+                        val result = exportCrashLogs(context)
+                        result?.let {
+                            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+                        }
                     }
                 })
                 if (!state.updateChecking) {
