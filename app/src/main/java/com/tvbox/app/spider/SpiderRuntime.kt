@@ -59,6 +59,7 @@ object SpiderRuntime {
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
+        SpiderProxyServer.init(app)
         try {
             Init.set(app)
         } catch (t: Throwable) {

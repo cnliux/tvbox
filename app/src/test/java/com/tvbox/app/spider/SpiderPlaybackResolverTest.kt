@@ -19,6 +19,8 @@ class SpiderPlaybackResolverTest {
         assertTrue(isDirectPlayableUrl("https://cdn.example.com/e1.m3u8"))
         assertTrue(isDirectPlayableUrl("HTTP://cdn.example.com/e1.mp4"))
         assertTrue(isDirectPlayableUrl("rtsp://media.example.com/stream"))
+        assertTrue(isDirectPlayableUrl("assets://local/demo.m3u8"))
+        assertTrue(isDirectPlayableUrl("file:///storage/emulated/0/demo.mp4"))
     }
 
     @Test
@@ -61,6 +63,61 @@ class SpiderPlaybackResolverTest {
         val raw = """{"url":["原画","https://cdn.example.com/e1.m3u8"]}"""
         val result = parsePlayerContentJson(raw)
         assertEquals("https://cdn.example.com/e1.m3u8", result?.url)
+    }
+
+    @Test
+    fun `url 数组多清晰度保留候选且主地址取最后一个直链`() {
+        val raw = """{"url":["原画","https://cdn.example.com/1080.m3u8","高清","https://cdn.example.com/720.m3u8"]}"""
+        val result = parsePlayerContentJson(raw)!!
+        assertEquals("https://cdn.example.com/720.m3u8", result.url)
+        assertEquals(
+            listOf(
+                PlaybackQuality("原画", "https://cdn.example.com/1080.m3u8"),
+                PlaybackQuality("高清", "https://cdn.example.com/720.m3u8"),
+            ),
+            result.qualities,
+        )
+    }
+
+    @Test
+    fun `url 嵌套数组与对象数组解析清晰度`() {
+        val nested = parsePlayerContentJson(
+            """{"url":[["原画","https://cdn.example.com/1080.m3u8"],["高清","https://cdn.example.com/720.m3u8"]]}""",
+        )!!
+        assertEquals("https://cdn.example.com/720.m3u8", nested.url)
+        assertEquals(listOf("原画", "高清"), nested.qualities.map { it.label })
+
+        val objects = parsePlayerContentJson(
+            """{"url":[{"name":"原画","url":"https://cdn.example.com/1080.m3u8"},{"label":"高清","url":"https://cdn.example.com/720.m3u8"}]}""",
+        )!!
+        assertEquals("https://cdn.example.com/720.m3u8", objects.url)
+        assertEquals(listOf("原画", "高清"), objects.qualities.map { it.label })
+    }
+
+    @Test
+    fun `url 纯地址数组标签回退序号`() {
+        val result = parsePlayerContentJson(
+            """{"url":["https://cdn.example.com/1080.m3u8","https://cdn.example.com/720.m3u8"]}""",
+        )!!
+        assertEquals(listOf("清晰度 1", "清晰度 2"), result.qualities.map { it.label })
+    }
+
+    @Test
+    fun `缓存条目 - 多清晰度包装保留候选`() = kotlinx.coroutines.runBlocking {
+        val content = parsePlayerContentJson(
+            """{"url":["原画","https://cdn.example.com/1080.m3u8","高清","https://cdn.example.com/720.m3u8"]}""",
+        )!!
+        val entry = cacheEntryFor(content)!!
+        val decoded = PlaybackPlayUrl.decode(entry)!!
+        assertEquals("https://cdn.example.com/720.m3u8", decoded.url)
+        assertEquals(2, decoded.qualities.size)
+    }
+
+    @Test
+    fun `首个 JSON 值截取忽略尾部多余字符`() {
+        val raw = """{"class":[{"type_name":"推荐","type_id":"recm"}]}
+}"""
+        assertEquals("""{"class":[{"type_name":"推荐","type_id":"recm"}]}""", firstJsonValue(raw))
     }
 
     @Test

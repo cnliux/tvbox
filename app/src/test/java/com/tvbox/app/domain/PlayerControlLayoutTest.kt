@@ -16,6 +16,7 @@ class PlayerControlLayoutTest {
         assertTrue(PlayerControlButton.AudioTracks.storageKey in keys)
         assertTrue(PlayerControlButton.SubtitleTracks.storageKey in keys)
         assertTrue(PlayerControlButton.Skip.storageKey in keys)
+        assertTrue(PlayerControlButton.Quality.storageKey in keys)
         // 点播不该出现「线路(平台)」按钮，那是直播页的能力。
         assertFalse(PlayerControlButton.Lines.storageKey in keys)
     }
@@ -29,6 +30,7 @@ class PlayerControlLayoutTest {
         assertFalse(PlayerControlButton.Episodes.storageKey in keys)
         assertFalse(PlayerControlButton.AudioTracks.storageKey in keys)
         assertFalse(PlayerControlButton.SubtitleTracks.storageKey in keys)
+        assertFalse(PlayerControlButton.Quality.storageKey in keys)
     }
 
     @Test

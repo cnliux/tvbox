@@ -1,3 +1,29 @@
+## v1.0.140
+
+**你会感觉到**：
+
+- 手机设置页改为「订阅优先」：顶部直接显示当前订阅与源数量，可一键切换/同步订阅；分类入口更清晰，搜索命中后会定位到具体设置项。
+- 远程管理网页更好用：当前订阅卡片置顶、订阅管理不再埋在接口列表下方；遥控器数字键盘修正为 0/1–9，断线会提示并自动重连。
+- 同一集有多个清晰度时，播放页新增「清晰度」入口（TV 底栏/设置面板、手机功能行/底部面板），切换时保留当前进度与播放状态。
+- `assets://`、`file://` 本地播放地址会转成回环 HTTP 地址交给播放器，支持 Range 拖动。
+- 相声小品恢复分类与播放：修复 `Blixs.json` 尾部多余 `}` 导致整站分类为空的问题。
+- 分类巡检 round17：直链 52 / 需嗅探 3 / 需客户端模块 12 / 不可用 18（round16 为 52 / 3 / 5 / 25）；7 个站点从「不可用」归因为需网盘/BT 客户端，相声小品、爱看机器人恢复直链。
+
+### 修复
+
+- `SpiderApi.parse`：解析失败时截取首个完整 JSON 值再解析，兼容站点配置尾部杂讯（如 `Blixs.json` 多一个 `}`）。
+- `SpiderProxyServer`：新增 `/assets/`、`/file/` 回环端点（支持单段 Range），`SpiderRuntime`/`JsSpiderRuntime` 初始化上下文；`SpiderPlaybackResolver` 直链判定加入 `assets://`/`file://`。
+- `PlaybackPlayUrl` / `SpiderPlaybackResolver` / `PlaybackSniffer` / `PlayerScreen` / `PlayerChrome`：新增 `PlaybackQuality` 与多清晰度候选解析（扁平/嵌套/对象/纯 URL 数组），新增清晰度切换与面板入口；旧包装与旧缓存保持兼容。
+- `MacCmsDtos`：站点级 header 合并时保留多清晰度候选。
+- `RemoteManageServer`：订阅卡片置顶、当前订阅摘要、遥控器数字键盘与断线重连提示、海报 URL 转义、移动端 viewport 调整。
+- `SettingsMobileScreen` / `SettingsTvSplitScreen` / `RemoteManageScreen`：手机设置页订阅优先主页与分类详情、搜索定位、订阅切换面板、远程管理入口；新增 `MobileSettingsComponents.kt`。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 通过。
+- 真机 192.168.1.37：release 覆盖安装并完成 85 站分类巡检；`/file/` 200/Range 206、`/assets/` 200 验证通过；logcat 无 `com.tvbox.app` 崩溃。
+- FongMi 5.9.4 对照 33 站、jar 反编译缺口核对、round17 巡检对比完成；amns 6 站因 FongMi 加载 amns jar 崩溃未取得有效对照结果。
+
 ## v1.0.139
 
 **你会感觉到**：

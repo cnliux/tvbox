@@ -1,5 +1,7 @@
   package com.tvbox.app.spider
 
+import android.content.Context
+import android.net.Uri
 import com.tvbox.app.util.TLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -9,9 +11,11 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -45,6 +49,8 @@ internal object SpiderProxyServer {
     // 去广告已移除：端点仅保留为 302 回源兜底（旧版本链接 / spider 直接吐出的地址）。
     private const val M3U8_PATH = "/ads.m3u8"
     private const val LEGACY_M3U8_PATH = "/m3u8"
+    private const val ASSETS_PATH = "/assets/"
+    private const val FILE_PATH = "/file/"
 
     // 用 SupervisorJob + 显式异常处理器兜底：单个客户端处理协程的未捕获异常
     // 只记录不崩溃，避免拖垮整个进程。
@@ -53,6 +59,13 @@ internal object SpiderProxyServer {
             CoroutineExceptionHandler { _, e -> TLog.w(TAG) { "spider 代理客户端协程异常：${e.message}" } },
     )
     private val activeClients = AtomicInteger(0)
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -111,15 +124,39 @@ internal object SpiderProxyServer {
      * 其他地址原样返回，避免非代理链路产生额外开销。
      */
     fun resolveIfProxy(url: String): String {
-        if (!url.trim().startsWith("proxy://", ignoreCase = true)) return url
-        return toLocalProxyUrl(url, baseUrl())
+        val trimmed = url.trim()
+        if (trimmed.startsWith("proxy://", ignoreCase = true)) {
+            return toLocalProxyUrl(trimmed, baseUrl())
+        }
+        return resolveLocalScheme(trimmed)
+    }
+
+    /**
+     * 对齐 FongMi `UrlUtil.convert`：`assets://` / `file://` 交给本地回环 HTTP 服务，
+     * 让 ExoPlayer 与 WebView 都能按普通 http 地址读取，而不是把自定义 scheme 直接丢给播放器。
+     */
+    private fun resolveLocalScheme(url: String): String {
+        val lower = url.lowercase()
+        val isAssets = lower.startsWith("assets://")
+        val isFile = lower.startsWith("file://")
+        if (!isAssets && !isFile) return url
+        val port = ensureStarted()
+        if (port <= 0) return url
+        val rawPath = if (isAssets) url.substring(9) else url.substring(7)
+        val path = rawPath.trimStart('/')
+        val encoded = Uri.encode(path, "/")
+        return if (isAssets) {
+            "http://$HOST:$port$ASSETS_PATH$encoded"
+        } else {
+            "http://$HOST:$port$FILE_PATH$encoded"
+        }
     }
 
     /** 供 JsEnv.getProxyUrl 等调用：返回不带问号的本地代理地址前缀。 */
     fun jsProxyUrl(): String = baseUrl()
 
     /**
-     * 播放直链统一规范化：仅解 `proxy://`，其余原样返回。
+     * 播放直链统一规范化：解 `proxy://`，并把 `assets://` / `file://` 转成本地回环 HTTP。
      * 已移除 m3u8 去广告包装：贴片剔除的启发式会误伤个别线路（重写后的播放列表
      * 播放器解析失败，表现为 E-301「容器/编码不支持」），直链交由播放器按源站原始内容播放。
      */
@@ -151,14 +188,6 @@ internal object SpiderProxyServer {
         val parts = requestLine.split(" ")
         if (parts.size < 2) return
         val target = parts[1]
-        if (target.startsWith(M3U8_PATH) || target.startsWith(LEGACY_M3U8_PATH)) {
-            handleM3u8(client, target)
-            return
-        }
-        if (!target.startsWith("/proxy")) {
-            writeSimple(client, 404, "Not Found", "text/plain; charset=utf-8", "Not Found".toByteArray())
-            return
-        }
         val headers = LinkedHashMap<String, String>()
         var headerCount = 0
         while (true) {
@@ -174,6 +203,22 @@ internal object SpiderProxyServer {
             val name = line.substring(0, separator).trim()
             val value = line.substring(separator + 1).trim()
             if (name.isNotEmpty()) headers[name] = value
+        }
+        if (target.startsWith(M3U8_PATH) || target.startsWith(LEGACY_M3U8_PATH)) {
+            handleM3u8(client, target)
+            return
+        }
+        if (target.startsWith(ASSETS_PATH)) {
+            handleLocalFile(client, target, headers, assets = true)
+            return
+        }
+        if (target.startsWith(FILE_PATH)) {
+            handleLocalFile(client, target, headers, assets = false)
+            return
+        }
+        if (!target.startsWith("/proxy")) {
+            writeSimple(client, 404, "Not Found", "text/plain; charset=utf-8", "Not Found".toByteArray())
+            return
         }
 
         val params = LinkedHashMap<String, String>()
@@ -214,6 +259,115 @@ internal object SpiderProxyServer {
             return
         }
         writeRedirect(client, source)
+    }
+
+    /**
+     * 本地回环文件端点：`/assets/<path>` 读 APK assets，`/file/<path>` 读设备文件。
+     * 支持单段 Range，供 ExoPlayer 拖动；仅监听 127.0.0.1，与 `/proxy` 同一威胁面。
+     */
+    private fun handleLocalFile(
+        client: Socket,
+        target: String,
+        headers: Map<String, String>,
+        assets: Boolean,
+    ) {
+        val prefix = if (assets) ASSETS_PATH else FILE_PATH
+        val rawPath = target.substringAfter(prefix).substringBefore('?')
+        val path = Uri.decode(rawPath).trimStart('/')
+        if (path.isEmpty()) {
+            writeSimple(client, 404, "Not Found", "text/plain; charset=utf-8", "Not Found".toByteArray())
+            return
+        }
+        val assetBytes = if (assets) {
+            appContext?.assets?.open(path)?.use { it.readBytes() }
+        } else {
+            null
+        }
+        val file = if (!assets) File("/" + path).takeIf { it.isFile } else null
+        val total = when {
+            assets -> assetBytes?.size?.toLong() ?: -1L
+            else -> file?.length() ?: -1L
+        }
+        if (total < 0L) {
+            writeSimple(client, 404, "Not Found", "text/plain; charset=utf-8", "Not Found".toByteArray())
+            return
+        }
+        val rangeHeader = headers.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
+        val range = parseByteRange(rangeHeader, total)
+        val start = range?.first ?: 0L
+        val end = range?.second ?: (total - 1L)
+        val length = end - start + 1L
+        val status = if (range != null) "206 Partial Content" else "200 OK"
+        val contentType = guessContentType(path)
+        runCatching {
+            val out = BufferedOutputStream(client.getOutputStream())
+            val head = buildString {
+                append("HTTP/1.1 $status\r\n")
+                append("Content-Type: $contentType\r\n")
+                append("Content-Length: $length\r\n")
+                append("Accept-Ranges: bytes\r\n")
+                if (range != null) append("Content-Range: bytes $start-$end/$total\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            out.write(head.toByteArray(StandardCharsets.UTF_8))
+            if (assets) {
+                out.write(assetBytes!!, start.toInt(), length.toInt())
+            } else {
+                RandomAccessFile(file!!, "r").use { raf ->
+                    raf.seek(start)
+                    val buffer = ByteArray(16 * 1024)
+                    var remaining = length
+                    while (remaining > 0) {
+                        val read = raf.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                        remaining -= read
+                    }
+                }
+            }
+            out.flush()
+        }.onFailure { TLog.w(TAG) { "本地文件端点写出失败：${it.message}" } }
+    }
+
+    private fun parseByteRange(header: String?, total: Long): Pair<Long, Long>? {
+        if (header.isNullOrBlank() || total <= 0L) return null
+        val spec = header.trim().removePrefix("bytes=").substringBefore(',').trim()
+        val dash = spec.indexOf('-')
+        if (dash < 0) return null
+        val left = spec.substring(0, dash).trim()
+        val right = spec.substring(dash + 1).trim()
+        return runCatching {
+            if (left.isEmpty()) {
+                val suffix = right.toLong()
+                if (suffix <= 0L) return null
+                val start = (total - suffix).coerceAtLeast(0L)
+                start to (total - 1L)
+            } else {
+                val start = left.toLong().coerceIn(0L, total - 1L)
+                val end = if (right.isEmpty()) total - 1L else right.toLong().coerceIn(start, total - 1L)
+                start to end
+            }
+        }.getOrNull()
+    }
+
+    private fun guessContentType(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
+        "m3u8" -> "application/vnd.apple.mpegurl"
+        "mpd" -> "application/dash+xml"
+        "mp4", "m4v" -> "video/mp4"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "ts" -> "video/mp2t"
+        "flv" -> "video/x-flv"
+        "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "html", "htm" -> "text/html; charset=utf-8"
+        "json" -> "application/json; charset=utf-8"
+        "js" -> "application/javascript; charset=utf-8"
+        "css" -> "text/css; charset=utf-8"
+        else -> "application/octet-stream"
     }
 
     private fun writeRedirect(client: Socket, location: String) {

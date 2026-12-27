@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -190,9 +192,10 @@ private fun TvSettingsRail(
     // 左侧分类栏：固定宽侧栏（9 个分类含概览），图标 + 标题横排，遥控上下聚焦切换。
     Column(
         modifier = Modifier
-            .width(148.dp)
+            .width(168.dp)
             .fillMaxHeight()
             .background(TvColors.SurfaceRaised)
+            .verticalScroll(rememberScrollState())
             .padding(vertical = 28.dp, horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -254,7 +257,7 @@ private fun TvCategoryRailItem(
             color = if (selected) TvColors.TextPrimary else TvColors.TextSecondary,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )

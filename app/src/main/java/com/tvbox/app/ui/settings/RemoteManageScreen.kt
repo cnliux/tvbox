@@ -9,13 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +49,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -134,13 +140,13 @@ private fun TvRemoteManageContent(state: TvBoxUiState, actions: TvBoxViewModel) 
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "手机远程管理",
+                    text = "远程管理",
                     fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
                     color = TvColors.TextPrimary,
                 )
                 Text(
-                    text = "同一局域网内的手机扫码，或浏览器直接输入地址管理本机",
+                    text = "同一局域网内的手机或电脑扫码/输入地址管理本机",
                     fontSize = 15.sp,
                     color = TvColors.TextSecondary,
                 )
@@ -213,10 +219,13 @@ private fun MobileRemoteManageContent(state: TvBoxUiState, actions: TvBoxViewMod
     val url = state.remoteManageServerUrl
     val error = state.remoteManageServerError
     val status = serviceStatus(url, error)
+    val uriHandler = LocalUriHandler.current
+    var showQr by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TvColors.Background),
+            .background(TvColors.Background)
+            .windowInsetsPadding(WindowInsets.statusBars),
     ) {
         Row(
             modifier = Modifier
@@ -238,7 +247,7 @@ private fun MobileRemoteManageContent(state: TvBoxUiState, actions: TvBoxViewMod
                 )
             }
             Text(
-                text = "手机远程管理",
+                text = "远程管理",
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 color = TvColors.TextPrimary,
@@ -251,16 +260,73 @@ private fun MobileRemoteManageContent(state: TvBoxUiState, actions: TvBoxViewMod
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
+                .padding(
+                    bottom = 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            QrCard(
-                url = url,
-                error = error,
-                qrSizeDp = 240,
-                onRetry = actions::openRemoteManageDialog,
-            )
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = TvColors.SurfaceRaised,
+                border = androidx.compose.foundation.BorderStroke(1.dp, TvColors.Border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(TvColors.AccentSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Phone,
+                                contentDescription = null,
+                                tint = TvColors.Accent,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "远程管理服务",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TvColors.TextPrimary,
+                            )
+                            Text(
+                                text = when (status) {
+                                    ServiceStatus.Running -> "服务运行中，局域网设备可访问"
+                                    ServiceStatus.Starting -> "正在启动服务…"
+                                    ServiceStatus.Failed -> "服务启动失败，请重试"
+                                },
+                                fontSize = 13.sp,
+                                color = TvColors.TextSecondary,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "用电脑或另一台手机的浏览器打开下面的地址，即可管理本机视频源、订阅、直播源与遥控播放。",
+                        fontSize = 13.sp,
+                        color = TvColors.TextSecondary,
+                    )
+                }
+            }
+            if (url != null) {
+                RemoteActionButton(
+                    text = "在浏览器打开管理页",
+                    icon = Icons.Default.Phone,
+                    onClick = { runCatching { uriHandler.openUri(url) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             AddressCard(url = url, isMobile = true)
             if (error != null) {
                 BannerCard(
@@ -283,6 +349,20 @@ private fun MobileRemoteManageContent(state: TvBoxUiState, actions: TvBoxViewMod
                     background = TvColors.AccentSoft,
                     borderColor = TvColors.Accent.copy(alpha = 0.5f),
                     textColor = TvColors.Accent,
+                )
+            }
+            RemoteActionButton(
+                text = if (showQr) "收起二维码" else "显示二维码（给另一台设备扫）",
+                icon = Icons.Default.Phone,
+                onClick = { showQr = !showQr },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (showQr) {
+                QrCard(
+                    url = url,
+                    error = error,
+                    qrSizeDp = 220,
+                    onRetry = actions::openRemoteManageDialog,
                 )
             }
             FeaturesCard(twoColumns = false)

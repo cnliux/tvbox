@@ -560,6 +560,12 @@ class RemoteManageServer(
                 footer { color:var(--faint); font-size:12px; margin-top:26px; text-align:center; }
                 .divider { height:1px; background:var(--line); margin:16px 0; }
                 .sub { color:var(--dim); font-size:13px; font-weight:700; margin:14px 2px 2px; }
+                .subcard { margin:12px 0 4px; padding:14px 16px; border-radius:16px;
+                  background:linear-gradient(135deg, rgba(46,230,189,.16), rgba(46,230,189,.04));
+                  border:1px solid rgba(46,230,189,.35); }
+                .subcard-label { color:var(--accent); font-size:12px; font-weight:700; letter-spacing:1px; }
+                .subcard-name { color:var(--ink); font-size:18px; font-weight:800; margin-top:3px; word-break:break-all; }
+                .subcard-meta { color:var(--dim); font-size:12px; margin-top:4px; }
                 pre.tpl { margin:6px 0 10px; padding:10px 12px; background:#0e1524; border:1px solid var(--line);
                   border-radius:11px; color:var(--dim); font-size:12px; font-family:ui-monospace,Consolas,monospace;
                   overflow-x:auto; white-space:pre; }
@@ -646,6 +652,7 @@ class RemoteManageServer(
                   <h2>视频源 <span class="count">${data.videoSources.size} 个 · 点播接口</span></h2>
                   <p class="lead">上方填写订阅地址或接口信息，下方管理已添加的视频源接口；
                     点击某一源的“分类”即可在该源下方展开分类，点击分类进行屏蔽/恢复。</p>
+                  ${subscriptionBlock(data)}
                   <p class="url">通过订阅地址导入（支持 JSON 与 TVBox 格式）</p>
                   <form method="post">
                     <input type="hidden" name="action" value="source-import" />
@@ -657,8 +664,6 @@ class RemoteManageServer(
                   <div class="form-row">
                     ${toggleForm("source-test", "", "全部测速并排序")}
                   </div>
-                  ${subscriptionBlock(data)}
-                  // 已屏蔽分类汇总放在接口列表（源1）上方，一眼可见当前屏蔽了哪些分类。
                   ${blockedCategoryBlock(data)}
                   <p class="sub">视频源接口（${data.videoSources.size} 个）</p>
                   ${if (data.videoSources.isEmpty()) {
@@ -859,7 +864,7 @@ class RemoteManageServer(
         <html lang="zh-CN">
         <head>
           <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
           <title>电视遥控器</title>
           <style>
             *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -952,11 +957,11 @@ class RemoteManageServer(
               <div class="btn" data-key="1">1</div><div class="btn" data-key="2">2</div><div class="btn" data-key="3">3</div>
               <div class="btn" data-key="4">4</div><div class="btn" data-key="5">5</div><div class="btn" data-key="6">6</div>
               <div class="btn" data-key="7">7</div><div class="btn" data-key="8">8</div><div class="btn" data-key="9">9</div>
-              <div class="btn" data-key="0">0</div><div class="btn" data-key="0">10</div><div class="btn" data-key="0">0</div>
+              <div></div><div class="btn" data-key="0">0</div><div></div>
             </div>
           </div>
 
-          <div class="footer">长按方向键在播放页连续快进快退，5 秒不续发自动松开<br>遥控器基于本机 9527 服务，退出页面即断连</div>
+          <div class="footer">长按方向键在播放页连续快进快退，5 秒不续发自动松开<br>直播中数字 0 等同频道 10；遥控器基于本机 9527 服务，退出页面即断连</div>
           <div class="toast" id="toast"></div>
 
           <script>
@@ -1027,8 +1032,10 @@ class RemoteManageServer(
               cmd('seek', target);
               seeking = false;
             });
+            var pollFailed = false;
             function poll() {
               fetch('/remote/status').then(function(r){ return r.json(); }).then(function(d){
+                if (pollFailed) { pollFailed = false; toast('已重新连接电视'); }
                 var card = document.getElementById('nowCard');
                 if (!d.active) {
                   card.style.display = 'none';
@@ -1041,7 +1048,13 @@ class RemoteManageServer(
                 document.getElementById('mediaTitle').textContent = d.title || '—';
                 document.getElementById('mediaSubtitle').textContent = d.subtitle || '';
                 var cover = document.getElementById('cover');
-                if (d.poster) { cover.textContent = ''; cover.style.backgroundImage = "url('" + d.poster + "')"; cover.style.backgroundSize='cover'; cover.style.backgroundPosition='center'; }
+                if (d.poster) {
+                  var poster = String(d.poster).replace(/'/g, '%27').replace(/\)/g, '%29');
+                  cover.textContent = '';
+                  cover.style.backgroundImage = "url('" + poster + "')";
+                  cover.style.backgroundSize='cover';
+                  cover.style.backgroundPosition='center';
+                }
                 else { cover.textContent = '▦'; cover.style.backgroundImage = ''; }
                 document.getElementById('speedBadge').textContent = d.speed.toFixed(2).replace(/(\.0)0$/, '$1') + 'x';
                 var pb = document.getElementById('playPause');
@@ -1055,7 +1068,9 @@ class RemoteManageServer(
                 if (!seeking) seekEl.value = Math.min(d.positionMs, dur);
                 document.getElementById('curTime').textContent = fmt(d.positionMs);
                 document.getElementById('durTime').textContent = dur > 0 ? fmt(dur) : 'LIVE';
-              }).catch(function(){});
+              }).catch(function(){
+                if (!pollFailed) { pollFailed = true; toast('连接中断，正在重试…'); }
+              });
             }
             poll();
             setInterval(poll, 1000);
@@ -1066,21 +1081,30 @@ class RemoteManageServer(
 
     /** 订阅源管理块：列出已登记订阅，支持切换（设为当前订阅并重新拉取）、重新同步与删除。 */
     private fun subscriptionBlock(data: RemoteManageSnapshot): String {
-        if (data.subscriptions.isEmpty()) return ""
+        val active = data.subscriptions.firstOrNull { it.id == data.activeSubscriptionId }
+        val summary = "<div class=\"subcard\">" +
+            "<div class=\"subcard-label\">当前订阅</div>" +
+            "<div class=\"subcard-name\">${active?.name?.htmlEscape() ?: "未选择订阅"}</div>" +
+            "<div class=\"subcard-meta\">共 ${data.subscriptions.size} 个订阅" +
+            (active?.let { " · 视频 ${it.videoCount} · 直播 ${it.liveCount}" } ?: "") +
+            "</div></div>"
+        if (data.subscriptions.isEmpty()) {
+            return summary + "<p class=\"empty\">暂无订阅，请在下方粘贴订阅地址导入。</p>"
+        }
         val rows = data.subscriptions.joinToString("") { entry ->
-            val active = entry.id == data.activeSubscriptionId
+            val isActive = entry.id == data.activeSubscriptionId
             itemRow(
-                title = if (active) "${entry.name} · 使用中" else entry.name,
+                title = if (isActive) "${entry.name} · 使用中" else entry.name,
                 subtitle = entry.url.ifBlank { "粘贴配置导入（无地址）" },
                 tag = "视频 ${entry.videoCount} · 直播 ${entry.liveCount}",
                 actions = buildString {
-                    append(hiddenForm("subscription-switch", entry.id, if (active) "重新切换" else "切换"))
+                    append(hiddenForm("subscription-switch", entry.id, if (isActive) "重新切换" else "切换"))
                     if (entry.url.isNotBlank()) append(hiddenForm("subscription-sync", entry.id, "同步"))
                     append(hiddenForm("subscription-delete", entry.id, "删除"))
                 },
             )
         }
-        return "<div class=\"divider\"></div>" +
+        return summary +
             "<p class=\"sub\">订阅源（${data.subscriptions.size} 条，切换=设为当前订阅并重新拉取；删除会撤下该订阅导入的源）</p>" +
             rows
     }

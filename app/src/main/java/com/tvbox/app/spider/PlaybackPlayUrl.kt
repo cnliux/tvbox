@@ -20,6 +20,12 @@ import kotlinx.serialization.json.Json
  * JVM 单测注入 JvmBase64），避开 Android 7.x 无 java.util.Base64 的坑。
  */
 @Serializable
+data class PlaybackQuality(
+    @kotlinx.serialization.SerialName("n") val label: String = "",
+    @kotlinx.serialization.SerialName("u") val url: String = "",
+)
+
+@Serializable
 private data class PlaybackPayload(
     val u: String,
     val h: Map<String, String> = emptyMap(),
@@ -38,6 +44,8 @@ private data class PlaybackPayload(
     val li: String = "",
     /** playerContent 的 format（如 `application/dash+xml`）：显式容器类型，避免无扩展名直链被误探测。 */
     val m: String = "",
+    /** 多清晰度候选；旧包装无此字段时默认空列表。 */
+    val q: List<PlaybackQuality> = emptyList(),
 )
 
 /** 解码结果：直链或嗅探页地址 + 需要随请求下发的 header。 */
@@ -60,6 +68,8 @@ data class WrappedPlayback(
     val lineId: String = "",
     /** playerContent 声明的容器 MIME（`format` 字段，如 `application/dash+xml`）。 */
     val mime: String = "",
+    /** 当前集可选清晰度；空列表表示单地址/旧包装。 */
+    val qualities: List<PlaybackQuality> = emptyList(),
 )
 
 object PlaybackPlayUrl {
@@ -84,13 +94,18 @@ object PlaybackPlayUrl {
         needsPlayerContent: Boolean = false,
         lineId: String = "",
         mime: String = "",
+        qualities: List<PlaybackQuality> = emptyList(),
     ): String {
-        // flag/parseDirective/clickScript/timeoutSec 只在嗅探包装里有意义；直链无 header/mime 时不产生任何包装。
-        if (!needsSniff && !needsPlayerContent && headers.isEmpty() && mime.isBlank()) return url
+        val normalizedQualities = qualities
+            .filter { it.url.isNotBlank() }
+            .distinctBy { it.url }
+        // flag/parseDirective/clickScript/timeoutSec 只在嗅探包装里有意义；直链无 header/mime 且单清晰度时不产生任何包装。
+        if (!needsSniff && !needsPlayerContent && headers.isEmpty() && mime.isBlank() && normalizedQualities.size <= 1) return url
         if (url.contains('#')) return url
         val payload = PlaybackPayload(
             u = url, h = headers, sniff = needsSniff, f = flag, p = parseDirective,
             ck = clickScript, to = timeoutSec, pr = needsPlayerContent, li = lineId, m = mime,
+            q = normalizedQualities,
         )
         val encoded = SpiderSourceCodec.base64Encode(json.encodeToString(payload).toByteArray(Charsets.UTF_8))
         return SCHEME + encoded + "/" + url
@@ -117,6 +132,7 @@ object PlaybackPlayUrl {
                 needsPlayerContent = payload.pr,
                 lineId = payload.li,
                 mime = payload.m,
+                qualities = payload.q.filter { it.url.isNotBlank() },
             )
         }.getOrNull()
     }

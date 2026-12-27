@@ -83,6 +83,19 @@ internal data class PlaybackTarget(
     val mime: String = "",
 )
 
+internal data class PlaybackVariant(
+    val label: String,
+    val target: PlaybackTarget,
+)
+
+internal data class PlaybackVariants(
+    val variants: List<PlaybackVariant>,
+    val selectedIndex: Int,
+) {
+    val selected: PlaybackVariant
+        get() = variants[selectedIndex.coerceIn(0, variants.lastIndex)]
+}
+
 /** 当前播放请求的兜底 UA：播放作用域 UA 优先，其次全局 UA，空则内置默认（保留域强制内置）。 */
 internal fun playbackFallbackUserAgent(host: String): String =
     com.tvbox.app.data.network.GlobalUserAgent.playbackForHost(host)
@@ -336,6 +349,48 @@ internal suspend fun resolvePlaybackTarget(
         timeoutSec = decoded.timeoutSec,
         mime = decoded.mime,
     )
+}
+
+/**
+ * 解析当前集的可选清晰度：多候选包装逐个解析为可播放目标，失败候选跳过；
+ * 单地址/旧包装/嗅探包装保持原 [resolvePlaybackTarget] 行为并返回单候选。
+ */
+internal suspend fun resolvePlaybackVariants(
+    context: Context,
+    rawUrl: String,
+    allowSniff: Boolean,
+): PlaybackVariants? {
+    if (rawUrl.isBlank()) return null
+    val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
+    if (decoded != null && decoded.qualities.size > 1 && !decoded.needsSniff) {
+        val mainIndex = decoded.qualities.indexOfFirst { it.url == decoded.url }
+            .takeIf { it >= 0 } ?: decoded.qualities.lastIndex
+        val variants = mutableListOf<PlaybackVariant>()
+        var selectedIndex = -1
+        decoded.qualities.forEachIndexed { index, quality ->
+            val single = com.tvbox.app.spider.PlaybackPlayUrl.encode(
+                url = quality.url,
+                headers = decoded.headers,
+                needsSniff = false,
+                flag = decoded.flag,
+                parseDirective = decoded.parseDirective,
+                clickScript = decoded.clickScript,
+                timeoutSec = decoded.timeoutSec,
+                lineId = decoded.lineId,
+                mime = decoded.mime,
+            )
+            val target = resolvePlaybackTarget(context, single, allowSniff) ?: return@forEachIndexed
+            if (index == mainIndex) selectedIndex = variants.size
+            variants.add(PlaybackVariant(quality.label.ifBlank { "清晰度 ${index + 1}" }, target))
+        }
+        if (variants.isEmpty()) return null
+        return PlaybackVariants(
+            variants = variants,
+            selectedIndex = if (selectedIndex >= 0) selectedIndex else variants.lastIndex,
+        )
+    }
+    val target = resolvePlaybackTarget(context, rawUrl, allowSniff) ?: return null
+    return PlaybackVariants(listOf(PlaybackVariant("默认", target)), 0)
 }
 
 /**

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -177,6 +178,46 @@ class RemoteManageServerTest {
             val parsed = Json.parseToJsonElement(response.substringAfter("\r\n\r\n")).jsonObject
             assertTrue((parsed["categories"] as JsonArray).isEmpty())
             assertTrue(parsed.containsKey("updatedAtMs"))
+        }
+    }
+
+    // ── 远程管理网页回归 ──
+
+    @Test
+    fun `远程管理页不把源码注释渲染成正文`() {
+        withServer { port, _ ->
+            val response = roundTrip(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+            assertTrue(response.startsWith("HTTP/1.1 200"))
+            assertFalse(response.contains("// 已屏蔽分类汇总"))
+        }
+    }
+
+    @Test
+    fun `远程管理页突出当前订阅并列出切换入口`() {
+        val snapshot = RemoteManageSnapshot(
+            subscriptions = listOf(
+                RemoteManageSubscription("sub_a", "主力订阅", "https://example.com/a.json", 12, 3),
+                RemoteManageSubscription("sub_b", "备用订阅", "https://example.com/b.json", 4, 1),
+            ),
+            activeSubscriptionId = "sub_a",
+        )
+        withServer(snapshot = snapshot) { port, _ ->
+            val response = roundTrip(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+            assertTrue(response.contains("当前订阅"))
+            assertTrue(response.contains("主力订阅"))
+            assertTrue(response.contains("subscription-switch"))
+            assertTrue(response.contains("subcard"))
+        }
+    }
+
+    @Test
+    fun `手机遥控页数字键不重复且不锁缩放`() {
+        withServer { port, _ ->
+            val response = roundTrip(port, "GET /remote HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+            assertTrue(response.startsWith("HTTP/1.1 200"))
+            assertFalse(response.contains("user-scalable=no"))
+            assertFalse(response.contains("data-key=\"0\">10"))
+            assertTrue(response.contains("<div></div><div class=\"btn\" data-key=\"0\">0</div><div></div>"))
         }
     }
 }

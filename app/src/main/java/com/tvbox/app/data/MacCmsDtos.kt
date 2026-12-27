@@ -345,6 +345,7 @@ private fun Movie.withPlaybackHeaders(headers: Map<String, String>): Movie {
                                 needsPlayerContent = wrapped.needsPlayerContent,
                                 lineId = wrapped.lineId,
                                 mime = wrapped.mime,
+                                qualities = wrapped.qualities,
                             ),
                         )
                     } else {

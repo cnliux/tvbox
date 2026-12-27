@@ -257,6 +257,17 @@ class PlayerChromeStateTest {
     }
 
     @Test
+    fun qualityCapabilityFollowsHiddenAndSurfaceRules() {
+        val caps = PlayerChromeCapabilities(qualities = true, orientation = true)
+        assertTrue(caps.forHiddenControls(emptySet()).qualities)
+        assertFalse(caps.forHiddenControls(setOf("quality")).qualities)
+        assertTrue(caps.forSurface(com.tvbox.app.domain.PlayerSurface.Vod).qualities)
+        assertFalse(caps.forSurface(com.tvbox.app.domain.PlayerSurface.LiveTv).qualities)
+        assertFalse(caps.forOrientation(portrait = true, surface = com.tvbox.app.domain.PlayerSurface.Vod).qualities)
+        assertTrue(caps.forOrientation(portrait = false).qualities)
+    }
+
+    @Test
     fun landscapeAndPagesWithoutFullscreenKeepCapabilities() {
         val live = PlayerChromeCapabilities(seek = false, orientation = true, channel = true)
         assertEquals(live, live.forOrientation(portrait = false))

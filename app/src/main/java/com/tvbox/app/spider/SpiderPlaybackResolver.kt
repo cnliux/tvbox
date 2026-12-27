@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -35,7 +37,7 @@ internal fun isDirectPlayableUrl(url: String): Boolean =
 // 进而 ExoPlayer 报"容器/编码不支持"。放行后交给播放器按其内置协议处理（或不支持则明确报错）。
 // magnet 特例：magnet 是 `magnet:?xt=`（无 `//`）且 ExoPlayer 无法直接播放，保持"占位符"语义
 // 交给 playerContent/BT 解析处理，不放行。
-private val DIRECT_URL_REGEX = Regex("^(https?|ftps?|rtmps?|rtsps?|udp|concat|magnet|proxy|pan|aliyun|quark|baidu|xunlei|123)://", RegexOption.IGNORE_CASE)
+private val DIRECT_URL_REGEX = Regex("^(https?|ftps?|rtmps?|rtsps?|udp|concat|magnet|proxy|assets?|file|pan|aliyun|quark|baidu|xunlei|123)://", RegexOption.IGNORE_CASE)
 
 /** playerContent 返回 JSON 里我们关心的字段。 */
 internal data class SpiderPlayerContent(
@@ -49,6 +51,8 @@ internal data class SpiderPlayerContent(
     val format: String = "",
     /** 站点自述提示（FongMi `Result.msg`）：如「未扫码登录无法观看」。 */
     val msg: String = "",
+    /** 同一集的可选清晰度候选；空列表表示单地址。 */
+    val qualities: List<PlaybackQuality> = emptyList(),
 )
 
 /** 常见直链媒体扩展名：用于识别「parse=1 但 url 本身就是媒体直链」的生态返回（如酷狗 MP3）。 */
@@ -170,6 +174,77 @@ internal fun stripPlayMarker(url: String): String {
     return if (MEDIA_FILE_REGEX.containsMatchIn(base)) base else url
 }
 
+private fun isPlayableCandidate(url: String, playUrl: String): Boolean =
+    isDirectPlayableUrl(url) || playUrl.isNotBlank()
+
+private fun firstStringField(obj: JsonObject, keys: List<String>): String {
+    for (key in keys) {
+        val value = (obj[key] as? JsonPrimitive)?.content?.trim().orEmpty()
+        if (value.isNotEmpty()) return value
+    }
+    return ""
+}
+
+/**
+ * 从 playerContent 的 `url` 字段提取多清晰度候选，兼容生态常见形态：
+ * 扁平 `[标签, 地址, ...]`、嵌套 `[[标签, 地址], ...]`、对象 `[{name, url}, ...]`、纯地址数组。
+ * 每个地址都经 [firstPlayableUrl] 清理；按 URL 去重并保持出现顺序。
+ */
+internal fun parseQualityCandidates(urlEl: JsonElement?, playUrl: String): List<PlaybackQuality> {
+    if (urlEl == null) return emptyList()
+    val raw = mutableListOf<Pair<String, String>>()
+    fun add(label: String, rawUrl: String) {
+        val url = firstPlayableUrl(rawUrl.trim())
+        if (url.isNotBlank() && isPlayableCandidate(url, playUrl)) raw.add(label.trim() to url)
+    }
+    when (urlEl) {
+        is JsonPrimitive -> add("", urlEl.content)
+        is JsonArray -> {
+            val allPrimitive = urlEl.isNotEmpty() && urlEl.all { it is JsonPrimitive }
+            if (allPrimitive) {
+                val strings = urlEl.mapNotNull { (it as? JsonPrimitive)?.content?.trim() }.filter { it.isNotEmpty() }
+                var i = 0
+                while (i < strings.size) {
+                    val current = strings[i]
+                    if (isPlayableCandidate(firstPlayableUrl(current), playUrl)) {
+                        add("", current)
+                        i++
+                    } else if (i + 1 < strings.size && isPlayableCandidate(firstPlayableUrl(strings[i + 1]), playUrl)) {
+                        add(current, strings[i + 1])
+                        i += 2
+                    } else {
+                        i++
+                    }
+                }
+            } else {
+                for (element in urlEl) {
+                    when (element) {
+                        is JsonArray -> {
+                            val strings = element.mapNotNull { (it as? JsonPrimitive)?.content?.trim() }.filter { it.isNotEmpty() }
+                            val url = strings.firstOrNull { isPlayableCandidate(firstPlayableUrl(it), playUrl) }
+                            val label = strings.firstOrNull { it != url }.orEmpty()
+                            if (url != null) add(label, url)
+                        }
+                        is JsonObject -> {
+                            val label = firstStringField(element, listOf("name", "label", "title", "quality", "text", "desc"))
+                            val url = firstStringField(element, listOf("url", "playUrl", "src", "link"))
+                            if (url.isNotEmpty()) add(label, url)
+                        }
+                        is JsonPrimitive -> add("", element.content)
+                        else -> Unit
+                    }
+                }
+            }
+        }
+        else -> Unit
+    }
+    return raw
+        .distinctBy { it.second }
+        .mapIndexed { index, (label, url) ->
+            PlaybackQuality(label = label.ifBlank { "清晰度 ${index + 1}" }, url = url)
+        }
+}
+
 internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     if (raw.isNullOrBlank()) return null
     val trimmed = raw.trim()
@@ -190,11 +265,13 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     val playUrl = (root["playUrl"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val format = (root["format"] as? JsonPrimitive)?.content?.trim().orEmpty()
     val msg = (root["msg"] as? JsonPrimitive)?.content?.trim().orEmpty()
-    val rawUrl = when (val urlEl = root["url"]) {
+    val urlEl = root["url"]
+    val qualities = parseQualityCandidates(urlEl, playUrl)
+    val rawUrl = when (urlEl) {
         is JsonPrimitive -> firstPlayableUrl(urlEl.content.trim())
-        is JsonArray -> urlEl
-            .mapNotNull { el -> (el as? JsonPrimitive)?.content?.trim()?.let(::firstPlayableUrl) }
-            .lastOrNull { isDirectPlayableUrl(it) || playUrl.isNotBlank() }
+        is JsonArray -> qualities
+            .lastOrNull { isDirectPlayableUrl(it.url) || playUrl.isNotBlank() }
+            ?.url
             .orEmpty()
         else -> ""
     }
@@ -210,7 +287,15 @@ internal fun parsePlayerContentJson(raw: String?): SpiderPlayerContent? {
     val needsParse = parseFlag(root["parse"]) || parseFlag(root["jx"]) || webView
     if (url.isBlank()) return null
     if (!needsParse && playUrl.isBlank() && !isDirectPlayableUrl(url)) return null
-    return SpiderPlayerContent(url = url, needsParse = needsParse, headers = headers, playUrl = playUrl, format = format, msg = msg)
+    return SpiderPlayerContent(
+        url = url,
+        needsParse = needsParse,
+        headers = headers,
+        playUrl = playUrl,
+        format = format,
+        msg = msg,
+        qualities = qualities,
+    )
 }
 
 /** `parse`/`jx` 既可能是布尔也可能是 0/1 数字（各 jar 写法不一）。 */
@@ -255,6 +340,7 @@ internal suspend fun cacheEntryFor(
             headers = content.headers,
             needsSniff = false,
             mime = format,
+            qualities = content.qualities,
         )
     }
     // 全局 parses 接口在播放前解析（json: 已在上面同步解析掉）；这里保留 playUrl 前缀作为嗅探页，

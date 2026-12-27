@@ -18,6 +18,13 @@ class SettingsCatalogTest {
     }
 
     @Test
+    fun mobileGroupsCoverEveryNavigableCategoryExactlyOnce() {
+        val grouped = mobileSettingsGroups.flatMap { it.categories }
+        assertEquals(settingsNavigableCategories.toSet(), grouped.toSet())
+        assertEquals(grouped.size, grouped.distinct().size)
+    }
+
+    @Test
     fun everyCategoryResolvesItsGradientPalette() {
         SettingsCategory.entries.forEach { category ->
             assertEquals(

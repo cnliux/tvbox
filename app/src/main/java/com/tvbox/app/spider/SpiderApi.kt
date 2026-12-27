@@ -90,6 +90,12 @@ internal class SpiderApi(
         if (raw.isNullOrBlank()) return MacCmsResponse()
         val payload = normalizeSpiderPayload(raw)
         val parsed = runCatching { json.decodeFromString<MacCmsResponse>(payload) }
+            .recoverCatching { error ->
+                // 部分站点配置（如 Blixs.json）在合法 JSON 后多带一个 `}`；FongMi 的解析器忽略尾部杂讯，
+                // kotlinx.serialization 会报 Extra data。截取首个完整 JSON 值再解析，避免整站分类为空。
+                val first = firstJsonValue(payload) ?: throw error
+                json.decodeFromString<MacCmsResponse>(first)
+            }
             .onFailure { TLog.w("SpiderApi") { "解析 spider 响应失败: ${it.message} raw=${payload.take(200)}" } }
             .getOrDefault(MacCmsResponse())
         // 空结果是最常见的「源能显示、没有数据」形态：把原始响应的开头带进日志，
@@ -379,6 +385,36 @@ internal fun fillMissingVodIds(list: List<VodDto>, ids: List<String>): List<VodD
  * `*Amns` 壳 jar 的 `detailContent` 常直接返回 vod 数组或单个 vod 对象（FongMi 的 `Result` 两种都吃），
  * 只认 `{list:[...]}` 会把它们当成空详情，用户看到的是「主线路获取失败，请稍后重试或切换线路」。
  */
+internal fun firstJsonValue(text: String): String? {
+    val start = text.indexOfFirst { it == '{' || it == '[' }
+    if (start < 0) return null
+    val open = text[start]
+    val close = if (open == '{') '}' else ']'
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for (i in start until text.length) {
+        val c = text[i]
+        if (inString) {
+            when {
+                escaped -> escaped = false
+                c == '\\' -> escaped = true
+                c == '"' -> inString = false
+            }
+        } else {
+            when (c) {
+                '"' -> inString = true
+                open -> depth++
+                close -> {
+                    depth--
+                    if (depth == 0) return text.substring(start, i + 1)
+                }
+            }
+        }
+    }
+    return null
+}
+
 internal fun normalizeSpiderPayload(raw: String): String {
     val text = raw.trim()
     if (text.isEmpty()) return text

@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -98,7 +100,6 @@ import com.tvbox.app.domain.DangerousAction
 import com.tvbox.app.domain.DecoderStrategy
 import com.tvbox.app.domain.NetdiskAuth
 import com.tvbox.app.domain.SubscriptionSource
-import com.tvbox.app.domain.SubscriptionHealth
 import com.tvbox.app.domain.SubscriptionSourceStore
 import com.tvbox.app.domain.NetdiskKind
 import com.tvbox.app.domain.dangerousActionConfirmation
@@ -146,9 +147,10 @@ import com.tvbox.app.ui.components.TextValueEditor
 import com.tvbox.app.ui.theme.TvColors
 
 /**
- * 手机端设置页 —— 扁平分组列表结构（对照 mobile-settings-preview.html 参考稿）：
- * 顶部栏含「N 项已偏离默认」；分类筛选 chips；所有分组直接铺开，
- * 每组带图标标题、偏离计数与「重置本组」。不再进入二级详情页。
+ * 手机端设置页 —— 订阅优先的分区主页 + 分类详情：
+ * 主页顶部是当前订阅主卡（切换/同步/健康/源数），下方是图标快捷入口与按
+ * 「内容与源 / 播放与体验 / 系统与数据」分组的分类卡片；点击分类进入详情页，
+ * 详情页复用统一分组卡片与行组件，搜索命中后显示定位提示。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +162,8 @@ fun SettingsMobileScreen(
     var confirmClearPlaybackStats by remember { mutableStateOf(false) }
     var confirmResetCategory by remember { mutableStateOf<MobileSettingCategory?>(null) }
     var selectedCategory by remember { mutableStateOf<MobileSettingCategory?>(null) }
+    var showSubscriptionSwitcher by remember { mutableStateOf(false) }
+    var highlightSettingTitle by remember { mutableStateOf<String?>(null) }
 
     // 网盘登录全屏详情：非空时覆盖整个设置页（WebView 登录）。
     var netdiskLoginFor by remember { mutableStateOf<NetdiskKind?>(null) }
@@ -240,6 +244,12 @@ fun SettingsMobileScreen(
                 state = state,
                 actions = actions,
                 onOpenCategory = { selectedCategory = it },
+                onOpenSearchResult = { entry ->
+                    highlightSettingTitle = entry.title
+                    selectedCategory = entry.category
+                },
+                onOpenSubscriptionSwitcher = { showSubscriptionSwitcher = true },
+                onOpenRemoteManage = actions::openRemoteManageDialog,
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
                 onOpenNetdiskAccounts = { showNetdiskAccounts = true },
             )
@@ -248,8 +258,14 @@ fun SettingsMobileScreen(
                 category = currentCategory,
                 state = state,
                 actions = actions,
-                onBack = { selectedCategory = null },
+                highlightTitle = highlightSettingTitle,
+                onClearHighlight = { highlightSettingTitle = null },
+                onBack = {
+                    selectedCategory = null
+                    highlightSettingTitle = null
+                },
                 onResetCategory = { confirmResetCategory = it },
+                onOpenSubscriptionSwitcher = { showSubscriptionSwitcher = true },
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
                 onOpenNetdiskAccounts = { showNetdiskAccounts = true },
                 onClearPlaybackStats = { confirmClearPlaybackStats = true },
@@ -257,16 +273,26 @@ fun SettingsMobileScreen(
             )
         }
     }
+    if (showSubscriptionSwitcher) {
+        MobileSubscriptionSwitcherSheet(
+            state = state,
+            actions = actions,
+            onDismiss = { showSubscriptionSwitcher = false },
+        )
+    }
 }
 
 // ─────────────────────────── 分区块式主页：分区卡片流 ───────────────────────────
 
-/** 设置主页（重新设计）：顶部标题 + 设置搜索框 + 运行概览 + 快捷入口 + 分类列表。 */
+/** 设置主页（重新设计）：顶部标题 + 搜索 + 当前订阅主卡 + 快捷入口 + 分组分类。 */
 @Composable
 private fun MobileSettingsHome(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onOpenCategory: (SettingsCategory) -> Unit,
+    onOpenSearchResult: (SettingSearchEntry) -> Unit,
+    onOpenSubscriptionSwitcher: () -> Unit,
+    onOpenRemoteManage: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
     onOpenNetdiskAccounts: () -> Unit,
 ) {
@@ -274,6 +300,10 @@ private fun MobileSettingsHome(
     var showStorageCleanup by remember { mutableStateOf(false) }
     val deviation = settingsDeviationCount(state.appSettings)
     val results = remember(query) { searchSettingsIndex(query) }
+    val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
+    val activeSubscription = state.appSettings.subscriptionSources.firstOrNull {
+        it.id == state.appSettings.activeSubscriptionId
+    } ?: state.appSettings.subscriptionSources.firstOrNull()
 
     Column(
         modifier = Modifier
@@ -298,43 +328,50 @@ private fun MobileSettingsHome(
                 SettingsSearchField(query = query, onQueryChange = { query = it })
             }
             if (query.isBlank()) {
-                item(key = "settings-overview") {
-                    SettingsHeroCard(state = state)
+                item(key = "settings-subscription-hero") {
+                    MobileSubscriptionHeroCard(
+                        state = state,
+                        onSwitch = onOpenSubscriptionSwitcher,
+                        onSync = {
+                            activeSubscription?.let { actions.syncSubscriptionSource(it.id) }
+                        },
+                        onAdd = onOpenSubscriptionSwitcher,
+                    )
                 }
                 item(key = "settings-quick") {
-                    MobileQuickActions(
-                        state = state,
-                        actions = actions,
+                    MobileQuickActionGrid(
+                        biliLoggedIn = biliLoggedIn,
+                        updateChecking = state.updateChecking,
+                        onOpenRemoteManage = onOpenRemoteManage,
                         onOpenBilibiliLogin = onOpenBilibiliLogin,
+                        onCheckUpdate = {
+                            if (!state.updateChecking) actions.checkForAppUpdate(showError = true)
+                        },
                         onOpenStorageCleanup = { showStorageCleanup = true },
                     )
                 }
-                item(key = "settings-categories-title") {
-                    Text(
-                        text = "设置分类",
-                        color = TvColors.TextTertiary,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                }
-                items(
-                    items = settingsNavigableCategories,
-                    key = { it.name },
-                ) { category ->
-                    MobileCategoryCard(
-                        category = category,
-                        deviation = settingsCategoryDeviationCount(category, state.appSettings),
-                        onClick = { onOpenCategory(category) },
-                    )
-                }
-                // 网盘登录与「数据源与网络」解耦：独立入口固定放在分类列表最底部，
-                // 不再埋在「数据源与网络」二级页里翻找。
-                item(key = "settings-netdisk-entry") {
-                    MobileNetdiskEntryCard(
-                        netdiskCount = state.appSettings.netdiskAccounts.values.count { it.isNotBlank() },
-                        onClick = onOpenNetdiskAccounts,
-                    )
+                mobileSettingsGroups.forEach { group ->
+                    item(key = "settings-group-${group.title}") {
+                        MobileSettingsGroupLabel(group.title)
+                    }
+                    items(
+                        items = group.categories,
+                        key = { it.name },
+                    ) { category ->
+                        MobileCategoryCard(
+                            category = category,
+                            deviation = settingsCategoryDeviationCount(category, state.appSettings),
+                            onClick = { onOpenCategory(category) },
+                        )
+                    }
+                    if (group.title == "内容与源") {
+                        item(key = "settings-netdisk-entry") {
+                            MobileNetdiskEntryCard(
+                                netdiskCount = state.appSettings.netdiskAccounts.values.count { it.isNotBlank() },
+                                onClick = onOpenNetdiskAccounts,
+                            )
+                        }
+                    }
                 }
             } else {
                 if (results.isEmpty()) {
@@ -369,7 +406,7 @@ private fun MobileSettingsHome(
                             entry = entry,
                             onClick = {
                                 query = ""
-                                onOpenCategory(entry.category)
+                                onOpenSearchResult(entry)
                             },
                         )
                     }
@@ -598,103 +635,6 @@ private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) 
     )
 }
 
-/** 快捷入口行：4 个等宽方块，直接跳到高频操作（避免进二级分类翻找）。 */
-@Composable
-private fun MobileQuickActions(
-    state: TvBoxUiState,
-    actions: TvBoxViewModel,
-    onOpenBilibiliLogin: () -> Unit,
-    onOpenStorageCleanup: () -> Unit,
-) {
-    val context = LocalContext.current
-    val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        QuickActionTile(
-            glyph = "B",
-            label = if (biliLoggedIn) "B站已登录" else "B站登录",
-            tint = Color(0xFFFB7299),
-            onClick = onOpenBilibiliLogin,
-            modifier = Modifier.weight(1f),
-        )
-        QuickActionTile(
-            glyph = "清",
-            label = "清理存储",
-            tint = TvColors.Accent,
-            onClick = onOpenStorageCleanup,
-            modifier = Modifier.weight(1f),
-        )
-        QuickActionTile(
-            glyph = "更",
-            label = if (state.updateChecking) "检查中…" else "检查更新",
-            tint = TvColors.Warning,
-            onClick = { if (!state.updateChecking) actions.checkForAppUpdate(showError = true) },
-            modifier = Modifier.weight(1f),
-        )
-        QuickActionTile(
-            glyph = "志",
-            label = "导出日志",
-            tint = Color(0xFFB39BFF),
-            onClick = {
-                exportCrashLogs(context)?.let {
-                    android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show()
-                }
-            },
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun QuickActionTile(
-    glyph: String,
-    label: String,
-    tint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(16.dp)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(TvColors.Surface)
-            .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = label }
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(tint.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = glyph,
-                color = tint,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        Text(
-            text = label,
-            color = TvColors.TextSecondary,
-            style = MaterialTheme.typography.labelSmall,
-            // 大字号/窄屏下 4 个字的按钮名此前被压成「B站…」，允许两行并居中完整显示。
-            maxLines = 2,
-            minLines = 1,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
 /** 设置搜索结果行：分类图标 + 设置名 + 所属分类，点击进入对应分类。 */
 @Composable
 private fun SettingSearchResultRow(
@@ -745,8 +685,11 @@ private fun MobileSettingsDetailPage(
     category: MobileSettingCategory,
     state: TvBoxUiState,
     actions: TvBoxViewModel,
+    highlightTitle: String?,
+    onClearHighlight: () -> Unit,
     onBack: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
+    onOpenSubscriptionSwitcher: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
     onOpenNetdiskAccounts: () -> Unit,
     onClearPlaybackStats: () -> Unit,
@@ -759,7 +702,7 @@ private fun MobileSettingsDetailPage(
             .background(TvColors.Background)
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
-        // 顶栏：返回 + 「设置」提示 + 重置本分类入口。
+        // 顶栏：返回 + 分类标题 + 重置本分类入口。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -774,9 +717,12 @@ private fun MobileSettingsDetailPage(
                 )
             }
             Text(
-                text = "设置",
-                color = TvColors.TextSecondary,
-                style = MaterialTheme.typography.titleSmall,
+                text = category.title,
+                color = TvColors.TextPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (deviation > 0) {
@@ -798,12 +744,20 @@ private fun MobileSettingsDetailPage(
             deviation = deviation,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
+        if (highlightTitle != null) {
+            MobileSearchHighlightBanner(
+                title = highlightTitle,
+                onClear = onClearHighlight,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
 
         MobileSettingsDetailBody(
             category = category,
             state = state,
             actions = actions,
             onResetCategory = onResetCategory,
+            onOpenSubscriptionSwitcher = onOpenSubscriptionSwitcher,
             onOpenBilibiliLogin = onOpenBilibiliLogin,
             onOpenNetdiskAccounts = onOpenNetdiskAccounts,
             onClearPlaybackStats = onClearPlaybackStats,
@@ -819,10 +773,11 @@ private fun MobileCategoryCard(
     onClick: () -> Unit,
 ) {
     // 列表型分类卡：分类渐变图标块 + 标题/摘要 + 自定义项胶囊 + 右侧箭头，信息更清爽。
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 72.dp)
             .clip(shape)
             .background(TvColors.Surface)
             .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
@@ -835,21 +790,21 @@ private fun MobileCategoryCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        SettingsCategoryIcon(category = category, size = 46.dp, iconSize = 24.dp, corner = 14.dp)
+        SettingsCategoryIcon(category = category, size = 50.dp, iconSize = 26.dp, corner = 15.dp)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = category.title,
                 color = TvColors.TextPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = category.subtitle,
                 color = TvColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -887,6 +842,7 @@ private fun MobileSettingsDetailBody(
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
+    onOpenSubscriptionSwitcher: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
     onOpenNetdiskAccounts: () -> Unit,
 ) {
@@ -907,7 +863,13 @@ private fun MobileSettingsDetailBody(
                 }
                 MobileSettingCategory.Controls -> ControlsDetail(state, actions)
                 MobileSettingCategory.Search -> SearchDetail(state, actions)
-                MobileSettingCategory.Sources -> SourcesDetail(state, actions, onOpenBilibiliLogin, onOpenNetdiskAccounts)
+                MobileSettingCategory.Sources -> SourcesDetail(
+                    state = state,
+                    actions = actions,
+                    onOpenSubscriptionSwitcher = onOpenSubscriptionSwitcher,
+                    onOpenBilibiliLogin = onOpenBilibiliLogin,
+                    onOpenNetdiskAccounts = onOpenNetdiskAccounts,
+                )
                 MobileSettingCategory.Live -> LiveDetail(state, actions)
                 MobileSettingCategory.Data -> DataDetail(state, actions) {
                     onClearHistory()
@@ -1494,6 +1456,7 @@ private fun ControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 private fun SourcesDetail(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
+    onOpenSubscriptionSwitcher: () -> Unit = {},
     onOpenBilibiliLogin: () -> Unit = {},
     onOpenNetdiskAccounts: () -> Unit = {},
 ) {
@@ -1507,6 +1470,17 @@ private fun SourcesDetail(
             title = active?.name?.takeIf { it.isNotBlank() } ?: "未选择订阅",
             subtitle = active?.url?.takeIf { it.isNotBlank() }
                 ?: "粘贴订阅地址导入后自动设为当前订阅",
+        )
+        SettingsGroupDivider()
+        AButtonRow(
+            title = "切换当前订阅",
+            subtitle = if (state.appSettings.subscriptionSources.size > 1) {
+                "共 ${state.appSettings.subscriptionSources.size} 个订阅，点此快速切换"
+            } else {
+                "查看订阅列表、同步或添加新订阅"
+            },
+            label = "切换",
+            onClick = onOpenSubscriptionSwitcher,
         )
         SettingsGroupDivider()
         AStackedRow(
@@ -2273,8 +2247,8 @@ private fun ARow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -2353,12 +2327,12 @@ private fun AButtonRow(
     ARow(title = title, subtitle = subtitle) {
         Box(
             modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(tint.copy(alpha = if (enabled) 0.16f else 0.06f))
                 .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
                 .semantics { contentDescription = label }
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -2661,90 +2635,127 @@ private fun ASourceQuickRow(row: SourceQuickRow, actions: TvBoxViewModel) {
     }
 }
 
-/** 订阅仓库行（详情页）：健康色点 + 标题/摘要 + 同步/删除；启用状态在摘要体现。 */
+/** 订阅仓库行（详情页）：健康色点 + 标题/摘要 + 主切换按钮 + 更多菜单，窄屏不再挤四个按钮。 */
 @Composable
 private fun SubscriptionRepoRowMobile(sub: SubscriptionSource, state: TvBoxUiState, actions: TvBoxViewModel) {
     val isActive = state.appSettings.activeSubscriptionId == sub.id
     var renameOpen by remember(sub.id) { mutableStateOf(false) }
-    val healthText = when (sub.healthState) {
-        SubscriptionHealth.Healthy -> "正常"
-        SubscriptionHealth.Partial -> "部分异常"
-        SubscriptionHealth.Down -> "异常"
-        SubscriptionHealth.Unknown -> "未体检"
-    }
-    val healthColor = when (sub.healthState) {
-        SubscriptionHealth.Healthy -> TvColors.Success
-        SubscriptionHealth.Partial -> TvColors.Warning
-        SubscriptionHealth.Down -> TvColors.Danger
-        SubscriptionHealth.Unknown -> TvColors.TextTertiary
-    }
+    var menuOpen by remember(sub.id) { mutableStateOf(false) }
+    val healthText = subscriptionHealthLabel(sub.healthState)
+    val healthColor = subscriptionHealthColor(sub.healthState)
     val fetchText = if (sub.lastFetchedAtMs > 0L) {
         "上次同步 ${java.text.DateFormat.getDateTimeInstance().format(sub.lastFetchedAtMs)}"
     } else {
         "尚未同步"
     }
     val enabledText = if (sub.enabled) "已启用" else "已禁用"
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(8.dp)
-                .height(8.dp)
-                .clip(CircleShape)
-                .background(healthColor),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = if (isActive) "★ ${sub.name}" else sub.name,
-                color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(healthColor),
             )
-            Text(
-                text = "$enabledText · $healthText · $fetchText",
-                color = TvColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (sub.url.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = sub.name,
+                        color = TvColors.TextPrimary,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isActive) {
+                        Text(
+                            text = "当前",
+                            color = TvColors.Accent,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(TvColors.Accent.copy(alpha = 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
                 Text(
-                    text = sub.url,
-                    color = TvColors.TextTertiary,
+                    text = "$enabledText · $healthText · $fetchText",
+                    color = TvColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Box {
+                TextButton(onClick = { menuOpen = true }) {
+                    Text("更多", color = TvColors.TextSecondary)
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("改名") },
+                        onClick = {
+                            menuOpen = false
+                            renameOpen = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("同步") },
+                        enabled = sub.url.isNotBlank(),
+                        onClick = {
+                            menuOpen = false
+                            actions.syncSubscriptionSource(sub.id)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("删除", color = TvColors.Danger) },
+                        onClick = {
+                            menuOpen = false
+                            actions.deleteSubscriptionSource(sub.id)
+                        },
+                    )
+                }
+            }
         }
-        // 切换当前订阅：此前只能在别处切，订阅行只有「同步 / 删除」。
+        if (sub.url.isNotBlank()) {
+            Text(
+                text = sub.url,
+                color = TvColors.TextTertiary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         TextButton(
             enabled = !isActive,
             onClick = { actions.switchSubscriptionSource(sub.id) },
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (isActive) TvColors.SurfaceRaised else TvColors.Accent.copy(alpha = 0.14f),
+                ),
         ) {
-            Text(if (isActive) "当前" else "使用", color = if (isActive) TvColors.TextTertiary else TvColors.Accent)
-        }
-        // 独立命名：此前只能改「首页源下拉」里的显示名，设置页无法重命名。
-        TextButton(onClick = { renameOpen = true }) {
-            Text("改名", color = TvColors.Accent)
-        }
-        TextButton(
-            enabled = sub.url.isNotBlank(),
-            onClick = { actions.syncSubscriptionSource(sub.id) },
-        ) {
-            Text("同步", color = TvColors.Accent)
-        }
-        TextButton(
-            onClick = { actions.deleteSubscriptionSource(sub.id) },
-        ) {
-            Text("删除", color = TvColors.Danger)
+            Text(
+                text = if (isActive) "当前订阅" else "切换到此订阅",
+                color = if (isActive) TvColors.TextTertiary else TvColors.Accent,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
     if (renameOpen) {
@@ -2886,11 +2897,11 @@ private fun SettingsGroup(
             .fillMaxWidth()
             .border(
                 width = 1.dp,
-                color = if (danger) TvColors.Danger.copy(alpha = 0.5f) else TvColors.Border.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(18.dp),
+                color = if (danger) TvColors.Danger.copy(alpha = 0.5f) else TvColors.Border.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(20.dp),
             ),
         color = TvColors.Surface,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
     ) {
         Column { content() }
     }

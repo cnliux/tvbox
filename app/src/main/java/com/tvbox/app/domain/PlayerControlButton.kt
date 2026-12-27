@@ -14,6 +14,7 @@ enum class PlayerControlButton(val storageKey: String, val displayName: String) 
     Cast("cast", "投屏"),
     Episodes("episodes", "选集"),
     Sources("sources", "线路(选源)"),
+    Quality("quality", "清晰度"),
     Lines("lines", "线路(平台)"),
     Favorite("favorite", "收藏"),
     Speed("speed", "倍速"),

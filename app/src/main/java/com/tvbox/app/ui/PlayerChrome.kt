@@ -119,7 +119,7 @@ import kotlinx.coroutines.delay
  * 倍速与画面比例已改为「按一次切下一档」的直接切换，不再有面板：
  * 这两个是高频、短反馈的操作，弹层会额外增加一次选择与一次关闭。
  */
-internal enum class PlayerPanel { None, Episodes, Sources, Skip, Audio, Subtitle, Info, Url, Settings }
+internal enum class PlayerPanel { None, Episodes, Sources, Quality, Skip, Audio, Subtitle, Info, Url, Settings }
 
 internal const val PLAYER_CHROME_AUTO_HIDE_MS = 5_000L
 internal const val PLAYER_CHROME_TOUCH_AUTO_HIDE_MS = 4_000L
@@ -332,6 +332,8 @@ internal data class PlayerChromeData(
     val buffering: Boolean = false,
     val audioTracks: List<PlayerChromeTrack> = emptyList(),
     val subtitleTracks: List<PlayerChromeTrack> = emptyList(),
+    /** 当前集可选清晰度；空或单条时共享层不显示入口。 */
+    val qualities: List<PlayerChromeTrack> = emptyList(),
     /** 播放信息面板快照；为 null 表示数据尚未就绪，面板统一显示「—」。 */
     val playbackInfo: PlayerPlaybackInfo? = null,
     /** 当前播放地址（可含原始/实际两类），空列表表示该页没有可查看地址。 */
@@ -409,6 +411,7 @@ internal data class PlayerChromeCapabilities(
     /** 点播视频的音轨/字幕选择；面板为空时由共享层给出明确提示。 */
     val audioTracks: Boolean = false,
     val subtitleTracks: Boolean = false,
+    val qualities: Boolean = false,
     /** 竖版精简：仅保留全屏与返回，其余控件不在竖版渲染。由 [forOrientation] 统一裁剪。 */
     val portraitMinimal: Boolean = false,
     /** 页面注入的自定义按钮，统一追加在内置功能按钮之后。 */
@@ -452,6 +455,7 @@ internal fun PlayerChromeCapabilities.forHiddenControls(
         speed = speed && !hiddenOf(PlayerControlButton.Speed),
         audioTracks = audioTracks && !hiddenOf(PlayerControlButton.AudioTracks),
         subtitleTracks = subtitleTracks && !hiddenOf(PlayerControlButton.SubtitleTracks),
+        qualities = qualities && !hiddenOf(PlayerControlButton.Quality),
         resize = resize && !hiddenOf(PlayerControlButton.Resize),
         skip = skip && !hiddenOf(PlayerControlButton.Skip),
         info = info && !hiddenOf(PlayerControlButton.Info),
@@ -484,6 +488,7 @@ internal fun PlayerChromeCapabilities.forSurface(
         speed = keep(PlayerControlButton.Speed, speed),
         audioTracks = keep(PlayerControlButton.AudioTracks, audioTracks),
         subtitleTracks = keep(PlayerControlButton.SubtitleTracks, subtitleTracks),
+        qualities = keep(PlayerControlButton.Quality, qualities),
         resize = keep(PlayerControlButton.Resize, resize),
         skip = keep(PlayerControlButton.Skip, skip),
         info = keep(PlayerControlButton.Info, info),
@@ -536,6 +541,7 @@ internal fun PlayerChromeCapabilities.forOrientation(
             url = false,
             audioTracks = false,
             subtitleTracks = false,
+            qualities = false,
             portraitMinimal = true,
             actions = emptyList(),
             // 竖屏只保留调试入口与重连档位（斗鱼/虎牙）：手机端靠它们现场调参，缓冲档位按钮不再下发。
@@ -557,6 +563,7 @@ internal data class PlayerChromeActions(
     val onNext: () -> Unit = {},
     val onSelectEpisode: (Int) -> Unit = {},
     val onSelectSource: (Int) -> Unit = {},
+    val onSelectQuality: (Int) -> Unit = {},
     val onSelectSpeed: (Float) -> Unit = { _ -> },
     val onSelectResize: (VideoScaleMode) -> Unit = {},
     val onOpenLinePanel: () -> Unit = {},
@@ -720,6 +727,7 @@ private fun PlayerChromeTv(
     // 按钮内部的 remember 会被回收；放顶层后引用跨开关面板保持同一，关闭时才能请求回原按钮。
     val episodesBtnFocus = remember { FocusRequester() }
     val sourcesBtnFocus = remember { FocusRequester() }
+    val qualityBtnFocus = remember { FocusRequester() }
     val audioBtnFocus = remember { FocusRequester() }
     val subtitleBtnFocus = remember { FocusRequester() }
     val skipBtnFocus = remember { FocusRequester() }
@@ -869,6 +877,8 @@ private fun PlayerChromeTv(
                         Modifier.focusRequester(episodesBtnFocus))
                     if (capabilities.sources) ControlButton("线路", { state.openPanel(PlayerPanel.Sources, sourcesBtnFocus) },
                         Modifier.focusRequester(sourcesBtnFocus))
+                    if (capabilities.qualities) ControlButton("清晰度", { state.openPanel(PlayerPanel.Quality, qualityBtnFocus) },
+                        Modifier.focusRequester(qualityBtnFocus))
                     if (capabilities.lines) ControlButton("线路", { actions.onOpenLinePanel(); state.interaction++ })
                     if (capabilities.favorite) ControlButton(capabilities.favoriteLabel ?: "收藏", { actions.onFavorite(); state.interaction++ })
                     if (capabilities.speed) ControlButton("${formatSpeedLabel(data.speed)}x", {
@@ -942,7 +952,7 @@ private fun PlayerChromeTouch(
         data.title, data.subtitle, data.episodes, data.sources, data.episodeIndex,
         data.sourceIndex, data.sourceEnabled, data.durationMs, data.playing, data.speed,
         data.resizeMode, data.sourceLatencies, data.buffering, data.audioTracks,
-        data.subtitleTracks, data.playbackInfo, data.playbackUrls, data.decoderStrategy,
+        data.subtitleTracks, data.qualities, data.playbackInfo, data.playbackUrls, data.decoderStrategy,
         data.decoderFallbackKinds, data.epgNow, data.epgNext, data.epgStale,
         data.hasEpg, data.epgUrl, data.epgSourceLabel,
     ) { data }
@@ -1099,6 +1109,9 @@ private fun PlayerChromeTouch(
                     })
                     if (capabilities.sources) add(ChromeFeature("线路", state.panel == PlayerPanel.Sources) {
                         state.openPanel(PlayerPanel.Sources)
+                    })
+                    if (capabilities.qualities) add(ChromeFeature("清晰度", state.panel == PlayerPanel.Quality) {
+                        state.openPanel(PlayerPanel.Quality)
                     })
                     if (capabilities.lines) add(ChromeFeature("线路") {
                         actions.onOpenLinePanel(); state.interaction++
@@ -1409,7 +1422,7 @@ private fun PlayerChromePanel(
     // 进度更新每 250ms 触发一次重组，但标签只依赖面板与列表引用；缓存避免重复 map。
     val labels: List<AnnotatedString> = remember(
         panel, data.episodes, episodeOrder, orderedIndexes, data.sources,
-        data.sourceLatencies, data.audioTracks, subtitleOptions, latencyColors,
+        data.sourceLatencies, data.audioTracks, subtitleOptions, data.qualities, latencyColors,
     ) {
         when (panel) {
             // 选集只显示剧集内容：源标题里的「1.」「第01集」前缀会与网格位置重复，
@@ -1418,6 +1431,7 @@ private fun PlayerChromePanel(
                 AnnotatedString(displayEpisodeTitle(data.episodes[index], index))
             }
             PlayerPanel.Sources -> orderedIndexes.map { sourceTabLabel(data.sources[it], data.sourceLatencies, latencyColors) }
+            PlayerPanel.Quality -> data.qualities.map { AnnotatedString(it.label) }
             PlayerPanel.Audio -> data.audioTracks.map { AnnotatedString(it.label) }
             PlayerPanel.Subtitle -> subtitleOptions.map { AnnotatedString(it.label) }
         }
@@ -1425,11 +1439,13 @@ private fun PlayerChromePanel(
     val selected = when (panel) {
         PlayerPanel.Episodes -> episodeOrder.indexOf(data.episodeIndex).coerceAtLeast(0)
         PlayerPanel.Sources -> orderedIndexes.indexOf(data.sourceIndex).coerceAtLeast(0)
+        PlayerPanel.Quality -> data.qualities.indexOfFirst { it.selected }.coerceAtLeast(0)
         PlayerPanel.Audio -> data.audioTracks.indexOfFirst { it.selected }.coerceAtLeast(0)
         PlayerPanel.Subtitle -> subtitleOptions.indexOfFirst { it.selected }.coerceAtLeast(0)
     }
     // 轨道面板为空时给出明确提示，而不是留下一个空面板。
     val emptyTrackHint = when (panel) {
+        PlayerPanel.Quality -> "当前视频没有可选清晰度".takeIf { data.qualities.isEmpty() }
         PlayerPanel.Audio -> "当前视频没有可用音轨".takeIf { data.audioTracks.isEmpty() }
         PlayerPanel.Subtitle -> "当前视频没有字幕轨道".takeIf { data.subtitleTracks.isEmpty() }
         else -> null
@@ -1482,6 +1498,7 @@ private fun PlayerChromePanel(
                 Text(when (panel) {
                     PlayerPanel.Episodes -> "选择集数${if (episodeSortReverse) "（倒序）" else ""}"
                     PlayerPanel.Sources -> "选择线路 · 已按延迟排序"
+                    PlayerPanel.Quality -> "选择清晰度 · 共 ${data.qualities.size} 档"
                     PlayerPanel.Audio -> "选择音轨 · 共 ${data.audioTracks.size} 条"
                     PlayerPanel.Subtitle -> "选择字幕 · 共 ${data.subtitleTracks.size} 条"
                 }, Modifier.weight(1f))
@@ -1527,6 +1544,7 @@ private fun PlayerChromePanel(
                             when (panel) {
                                 PlayerPanel.Episodes -> actions.onSelectEpisode(realIndex)
                                 PlayerPanel.Sources -> actions.onSelectSource(realIndex)
+                                PlayerPanel.Quality -> actions.onSelectQuality(realIndex)
                                 PlayerPanel.Audio -> data.audioTracks.getOrNull(realIndex)
                                     ?.let { actions.onSelectAudioTrack(it.id) }
                                 PlayerPanel.Subtitle -> subtitleOptions.getOrNull(realIndex)
@@ -1758,6 +1776,9 @@ private fun PlayerSettingsPanel(
         }
         if (capabilities.episodes) {
             add(PlayerSettingsItem("选集", "切换当前剧集的集数", PlayerPanel.Episodes))
+        }
+        if (capabilities.qualities) {
+            add(PlayerSettingsItem("清晰度", "切换当前视频清晰度", PlayerPanel.Quality))
         }
         if (capabilities.audioTracks) {
             add(PlayerSettingsItem("音轨", "选择音频轨道", PlayerPanel.Audio))
@@ -2004,6 +2025,7 @@ private fun PlayerChromeMobilePanel(
                     text = when (section) {
                         PlayerPanel.Episodes -> "选集（共 ${data.episodes.size} 集）"
                         PlayerPanel.Sources -> "线路（共 ${data.sources.size} 条 · 按延迟排序）"
+                        PlayerPanel.Quality -> "清晰度（共 ${data.qualities.size} 档）"
                         PlayerPanel.Audio -> "音轨（共 ${data.audioTracks.size} 条）"
                         PlayerPanel.Subtitle -> "字幕（共 ${data.subtitleTracks.size} 条）"
                         PlayerPanel.Skip -> "跳过片头/片尾"
@@ -2096,6 +2118,26 @@ private fun PlayerChromeMobilePanel(
                                     // 阈值标志：颜色 + 读屏文案，色弱用户同样能判断快慢。
                                     LatencyTierDot(tier)
                                 }
+                            }
+                        }
+                    }
+                }
+                PlayerPanel.Quality -> {
+                    if (data.qualities.isEmpty()) {
+                        Text(
+                            "当前视频没有可选清晰度。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.6f),
+                        )
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(data.qualities.size, key = { it }) { index ->
+                                val track = data.qualities[index]
+                                MobileChip(
+                                    text = track.label,
+                                    selected = track.selected,
+                                    onClick = { actions.onSelectQuality(index); onClose() },
+                                )
                             }
                         }
                     }

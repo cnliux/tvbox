@@ -75,6 +75,7 @@ object JsSpiderRuntime {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        SpiderProxyServer.init(context.applicationContext)
     }
 
     /** 与 [SpiderRuntime.apiFor] 对接：js 站点返回可用的 Spider，失败返回 SpiderNull。 */

@@ -33,6 +33,7 @@ object PlayerControlLayout {
             PlayerControlButton.Cast,
             PlayerControlButton.Episodes,
             PlayerControlButton.Sources,
+            PlayerControlButton.Quality,
             PlayerControlButton.Speed,
             PlayerControlButton.AudioTracks,
             PlayerControlButton.SubtitleTracks,

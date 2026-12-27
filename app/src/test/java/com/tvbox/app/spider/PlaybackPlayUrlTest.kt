@@ -87,4 +87,43 @@ class PlaybackPlayUrlTest {
         val url = "https://cdn.example.com/e2.m3u8"
         assertEquals(url, PlaybackPlayUrl.unwrap(url))
     }
+
+    @Test
+    fun `多清晰度编解码往返且主地址保持`() {
+        val qualities = listOf(
+            PlaybackQuality("原画", "https://cdn.example.com/1080.m3u8"),
+            PlaybackQuality("高清", "https://cdn.example.com/720.m3u8"),
+        )
+        val wrapped = PlaybackPlayUrl.encode(
+            url = "https://cdn.example.com/720.m3u8",
+            headers = emptyMap(),
+            needsSniff = false,
+            qualities = qualities,
+        )
+        assertTrue(PlaybackPlayUrl.isWrapped(wrapped))
+        val decoded = PlaybackPlayUrl.decode(wrapped)!!
+        assertEquals("https://cdn.example.com/720.m3u8", decoded.url)
+        assertEquals(qualities, decoded.qualities)
+    }
+
+    @Test
+    fun `单清晰度不额外包装`() {
+        val url = "https://cdn.example.com/720.m3u8"
+        val wrapped = PlaybackPlayUrl.encode(
+            url = url,
+            headers = emptyMap(),
+            needsSniff = false,
+            qualities = listOf(PlaybackQuality("高清", url)),
+        )
+        assertEquals(url, wrapped)
+    }
+
+    @Test
+    fun `旧包装解码后清晰度为空`() {
+        val url = "https://cdn.example.com/e1.m3u8"
+        val wrapped = PlaybackPlayUrl.encode(url, mapOf("Referer" to "x"), needsSniff = false)
+        val decoded = PlaybackPlayUrl.decode(wrapped)!!
+        assertEquals(url, decoded.url)
+        assertTrue(decoded.qualities.isEmpty())
+    }
 }
