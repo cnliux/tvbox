@@ -30,6 +30,7 @@ class PlayerControlLayoutTest {
     @Test
     fun `live tv drops speed episodes and tracks but keeps lines and favorite`() {
         val keys = PlayerControlLayout.visibleKeys(PlayerSurface.LiveTv)
+        assertTrue(PlayerControlButton.Cast.storageKey in keys)
         assertTrue(PlayerControlButton.Lines.storageKey in keys)
         assertTrue(PlayerControlButton.Favorite.storageKey in keys)
         assertFalse(PlayerControlButton.Speed.storageKey in keys)
@@ -46,9 +47,9 @@ class PlayerControlLayoutTest {
     fun `platform live keeps cast and lines but not episodes`() {
         val keys = PlayerControlLayout.visibleKeys(PlayerSurface.PlatformLive)
         assertTrue(PlayerControlButton.Cast.storageKey in keys)
+        assertTrue(PlayerControlButton.Favorite.storageKey in keys)
         assertTrue(PlayerControlButton.Lines.storageKey in keys)
         assertFalse(PlayerControlButton.Episodes.storageKey in keys)
-        assertFalse(PlayerControlButton.Favorite.storageKey in keys)
         assertFalse(PlayerControlButton.Resize.storageKey in keys)
         assertFalse(PlayerControlButton.Info.storageKey in keys)
         assertFalse(PlayerControlButton.Url.storageKey in keys)

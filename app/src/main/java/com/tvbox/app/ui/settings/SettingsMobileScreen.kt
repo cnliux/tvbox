@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,7 +67,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
@@ -125,7 +130,6 @@ import com.tvbox.app.domain.StartupPhase
 import com.tvbox.app.domain.ThemeAccent
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.LiveInfoBannerDuration
-import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.UpdateChannel
 import com.tvbox.app.domain.VideoScaleMode
@@ -133,6 +137,7 @@ import com.tvbox.app.domain.RemoteKeyAction
 import com.tvbox.app.domain.RemoteKeyBindings
 import com.tvbox.app.domain.keepOnly
 import com.tvbox.app.domain.learnKey
+import com.tvbox.app.ui.LocalTouchMode
 import com.tvbox.app.ui.settings.remote.RemoteProfileDialog
 import com.tvbox.app.ui.settings.remote.remoteBindingRows
 import com.tvbox.app.ui.EpgReminderSettingsSection
@@ -144,6 +149,8 @@ import com.tvbox.app.ui.components.DangerConfirmDialog
 import com.tvbox.app.ui.components.QuantityChoiceChips
 import com.tvbox.app.ui.components.SettingsGroupDivider
 import com.tvbox.app.ui.components.TextValueEditor
+import com.tvbox.app.ui.theme.LocalMobileTypography
+import com.tvbox.app.ui.theme.MobileDimens
 import com.tvbox.app.ui.theme.TvColors
 
 /**
@@ -282,6 +289,23 @@ fun SettingsMobileScreen(
     }
 }
 
+private val LocalSettingsHighlightTitle = compositionLocalOf<String?> { null }
+
+/** 搜索命中后把目标设置行滚入视口并加一层淡强调底色；未命中时保持原样。 */
+@Composable
+private fun Modifier.settingsHighlightAnchor(title: String): Modifier {
+    val highlightTitle = LocalSettingsHighlightTitle.current
+    if (highlightTitle != title) return this
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(highlightTitle) {
+        withFrameNanos { }
+        runCatching { requester.bringIntoView() }
+    }
+    return this
+        .bringIntoViewRequester(requester)
+        .background(TvColors.Accent.copy(alpha = 0.08f))
+}
+
 // ─────────────────────────── 分区块式主页：分区卡片流 ───────────────────────────
 
 /** 设置主页（重新设计）：顶部标题 + 搜索 + 当前订阅主卡 + 快捷入口 + 分组分类。 */
@@ -298,7 +322,7 @@ private fun MobileSettingsHome(
 ) {
     var query by remember { mutableStateOf("") }
     var showStorageCleanup by remember { mutableStateOf(false) }
-    val deviation = settingsDeviationCount(state.appSettings)
+    val deviation = settingsDeviationCount(state.appSettings, touchMode = LocalTouchMode.current)
     val results = remember(query) { searchSettingsIndex(query) }
     val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
     val activeSubscription = state.appSettings.subscriptionSources.firstOrNull {
@@ -317,7 +341,7 @@ private fun MobileSettingsHome(
                 start = 16.dp, end = 16.dp, top = 6.dp,
                 bottom = 28.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 顶部标题与自定义项统计：作为列表首项随内容滚动（此前固定在列表外，
             // 一屏只能看到 1 张分类卡，用户要求取消这种固定方式）。
@@ -360,7 +384,11 @@ private fun MobileSettingsHome(
                     ) { category ->
                         MobileCategoryCard(
                             category = category,
-                            deviation = settingsCategoryDeviationCount(category, state.appSettings),
+                            deviation = settingsCategoryDeviationCount(
+                                category,
+                                state.appSettings,
+                                touchMode = LocalTouchMode.current,
+                            ),
                             onClick = { onOpenCategory(category) },
                         )
                     }
@@ -422,6 +450,7 @@ private fun MobileSettingsHome(
 /** 主页头部：标题 + 自定义项统计。作为列表首项随内容滚动，不再固定在屏幕顶部。 */
 @Composable
 private fun MobileSettingsHeader(deviation: Int) {
+    val mobileType = LocalMobileTypography.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -432,8 +461,7 @@ private fun MobileSettingsHeader(deviation: Int) {
             Text(
                 text = "设置",
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                style = mobileType.pageTitle,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
@@ -446,7 +474,7 @@ private fun MobileSettingsHeader(deviation: Int) {
                 Text(
                     text = if (deviation > 0) "$deviation 项已自定义" else "全部默认",
                     color = if (deviation > 0) TvColors.Accent else TvColors.TextSecondary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = mobileType.caption,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
@@ -456,7 +484,7 @@ private fun MobileSettingsHeader(deviation: Int) {
         Text(
             text = "运行状态、播放偏好与内容源集中管理",
             color = TvColors.TextTertiary,
-            style = MaterialTheme.typography.bodySmall,
+            style = mobileType.secondary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -466,7 +494,8 @@ private fun MobileSettingsHeader(deviation: Int) {
 /** 设置主页底部的「网盘登录」入口卡：与分类卡同构，放在分类列表最后一项。 */
 @Composable
 private fun MobileNetdiskEntryCard(netdiskCount: Int, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val mobileType = LocalMobileTypography.current
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -491,7 +520,7 @@ private fun MobileNetdiskEntryCard(netdiskCount: Int, onClick: () -> Unit) {
             Text(
                 text = "盘",
                 color = Color(0xFF2EE6A6),
-                style = MaterialTheme.typography.titleMedium,
+                style = mobileType.sectionTitle,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -499,8 +528,7 @@ private fun MobileNetdiskEntryCard(netdiskCount: Int, onClick: () -> Unit) {
             Text(
                 text = "网盘登录",
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = mobileType.cardTitle,
                 maxLines = 1,
             )
             Text(
@@ -510,7 +538,7 @@ private fun MobileNetdiskEntryCard(netdiskCount: Int, onClick: () -> Unit) {
                     "未登录 · 夸克 / 阿里 / 百度 / 115 等，登录后支持直链播放"
                 },
                 color = TvColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
+                style = mobileType.secondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -590,19 +618,21 @@ private fun NetdiskAccountsPage(
 /** 设置搜索框：圆角、深色底，输入即过滤下方分类与设置项。 */
 @Composable
 private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) {
+    val mobileType = LocalMobileTypography.current
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
         placeholder = {
             Text(
-                text = "搜索设置：倍速、跳过片头、UA、清理…",
+                text = "搜索设置项",
                 color = TvColors.TextTertiary,
-                style = MaterialTheme.typography.bodyMedium,
+                style = mobileType.body,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
+        textStyle = mobileType.body.copy(color = TvColors.TextPrimary),
         leadingIcon = {
             Icon(
                 imageVector = Icons.Default.Search,
@@ -641,7 +671,8 @@ private fun SettingSearchResultRow(
     entry: SettingSearchEntry,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val mobileType = LocalMobileTypography.current
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -659,15 +690,14 @@ private fun SettingSearchResultRow(
             Text(
                 text = entry.title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                style = mobileType.bodyStrong,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = entry.category.title,
                 color = TvColors.TextTertiary,
-                style = MaterialTheme.typography.labelSmall,
+                style = mobileType.caption,
                 maxLines = 1,
             )
         }
@@ -695,7 +725,12 @@ private fun MobileSettingsDetailPage(
     onClearPlaybackStats: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
-    val deviation = settingsCategoryDeviationCount(category, state.appSettings)
+    val mobileType = LocalMobileTypography.current
+    val deviation = settingsCategoryDeviationCount(
+        category,
+        state.appSettings,
+        touchMode = LocalTouchMode.current,
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -719,9 +754,8 @@ private fun MobileSettingsDetailPage(
             Text(
                 text = category.title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                style = mobileType.sectionTitle,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
@@ -729,7 +763,7 @@ private fun MobileSettingsDetailPage(
                 Text(
                     text = "重置本分类",
                     color = TvColors.TextSecondary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = mobileType.chip,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(TvColors.SurfaceRaised)
@@ -762,7 +796,8 @@ private fun MobileCategoryCard(
     onClick: () -> Unit,
 ) {
     // 列表型分类卡：分类渐变图标块 + 标题/摘要 + 自定义项胶囊 + 右侧箭头，信息更清爽。
-    val shape = RoundedCornerShape(18.dp)
+    val mobileType = LocalMobileTypography.current
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -784,15 +819,14 @@ private fun MobileCategoryCard(
             Text(
                 text = category.title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                style = mobileType.cardTitle,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = category.subtitle,
                 color = TvColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
+                style = mobileType.secondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -801,7 +835,7 @@ private fun MobileCategoryCard(
             Text(
                 text = "$deviation 项",
                 color = category.gradientStart,
-                style = MaterialTheme.typography.labelSmall,
+                style = mobileType.caption,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
@@ -838,6 +872,7 @@ private fun MobileSettingsDetailBody(
     onOpenBilibiliLogin: () -> Unit,
     onOpenNetdiskAccounts: () -> Unit,
 ) {
+    CompositionLocalProvider(LocalSettingsHighlightTitle provides highlightTitle) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -884,13 +919,12 @@ private fun MobileSettingsDetailBody(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
-    val exportScope = rememberCoroutineScope()
-    val exportContext = LocalContext.current
     ASection("设备") {
         AChoiceChipsRow(
             title = "设备模式",
@@ -955,20 +989,6 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             subtitle = if (state.appSettings.crashLogLocalOnly) "崩溃日志仅保存在本地" else "崩溃日志允许上报",
             checked = state.appSettings.crashLogLocalOnly,
             onCheckedChange = actions::updateCrashLogLocalOnly,
-        )
-        SettingsGroupDivider()
-        AButtonRow(
-            title = "导出崩溃日志",
-            subtitle = "脱敏合并本地崩溃日志与面包屑，经系统分享导出",
-            label = "导出",
-            onClick = {
-                exportScope.launch {
-                    val result = exportCrashLogs(exportContext)
-                    result?.let {
-                        android.widget.Toast.makeText(exportContext, it, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
         )
     }
 }
@@ -1395,15 +1415,6 @@ private fun ControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             label = "管理",
             onClick = { showProfileDialog = true },
         )
-        SettingsGroupDivider()
-        AChoiceChipsRow(
-            title = "直播遥控方向键",
-            subtitle = "直播页方向键换台 / 切线的语义（DIYP 经典为左右换台）",
-            options = LiveRemoteDirectionMapping.entries,
-            selected = state.appSettings.liveRemoteDirectionMapping,
-            label = { if (it == LiveRemoteDirectionMapping.UP_DOWN_CHANNEL) "上下换台" else "左右换台" },
-            onSelect = { v -> actions.updateAppSettings { s -> s.copy(liveRemoteDirectionMapping = v) } },
-        )
     }
     if (showBindingEditor) {
         RemoteKeyBindingEditorDialog(
@@ -1501,7 +1512,7 @@ private fun SourcesDetail(
     ASection("账号登录") {
         val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
         AButtonRow(
-            title = "哔哩哔哩",
+            title = "哔哩哔哩登录",
             subtitle = if (biliLoggedIn) {
                 "已登录 · 演唱会/相声小品/戏曲/教育等站点可用会员解析"
             } else {
@@ -1762,7 +1773,11 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         SettingsGroupDivider()
         AChoiceChipsRow(
             title = "节目单越界处理",
-            subtitle = "当前时间不在任何节目区间时",
+            subtitle = when (state.appSettings.epgOutOfRangePolicy) {
+                "next" -> "当前时间不在任何节目区间时，显示下一档"
+                "blank" -> "当前时间不在任何节目区间时，留空"
+                else -> "当前时间不在任何节目区间时，裁剪到最近档"
+            },
             options = listOf("clip", "next", "blank"),
             selected = state.appSettings.epgOutOfRangePolicy,
             label = { when (it) { "next" -> "显示下一档"; "blank" -> "留空"; else -> "裁剪到最近档" } },
@@ -1771,10 +1786,10 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         SettingsGroupDivider()
         AChoiceChipsRow(
             title = "EPG 节目条数",
-            subtitle = "电视直播频道浮层节目单展示的后续行数",
+            subtitle = "电视直播频道浮层节目单展示的后续条数",
             options = QuantitySettings.EpgCardRows.choices,
             selected = state.appSettings.epgCardRows,
-            label = { "$it 行" },
+            label = { "$it 条" },
             onSelect = { v -> actions.updateAppSettings { it.copy(epgCardRows = QuantitySettings.EpgCardRows.clamp(v)) } },
         )
     }
@@ -2205,7 +2220,9 @@ private fun ASection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier
+                .settingsHighlightAnchor(header)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -2229,9 +2246,11 @@ private fun ARow(
     subtitle: String = "",
     trailing: @Composable () -> Unit = {},
 ) {
+    val mobileType = LocalMobileTypography.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .settingsHighlightAnchor(title)
             .heightIn(min = 52.dp)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2241,14 +2260,13 @@ private fun ARow(
             Text(
                 text = title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = mobileType.bodyStrong,
             )
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
                     color = TvColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = mobileType.secondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2261,11 +2279,12 @@ private fun ARow(
 /** 值行：display-only 右轨强调值（胶囊背景）。 */
 @Composable
 private fun AValueRow(title: String, subtitle: String = "", value: String) {
+    val mobileType = LocalMobileTypography.current
     ARow(title = title, subtitle = subtitle) {
         Text(
             text = value,
             color = TvColors.Accent,
-            style = MaterialTheme.typography.labelMedium,
+            style = mobileType.chip,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
@@ -2308,11 +2327,12 @@ private fun AButtonRow(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     val tint = if (danger) TvColors.Danger else TvColors.Accent
     ARow(title = title, subtitle = subtitle) {
         Box(
             modifier = Modifier
-                .heightIn(min = 44.dp)
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(tint.copy(alpha = if (enabled) 0.16f else 0.06f))
                 .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
@@ -2323,7 +2343,7 @@ private fun AButtonRow(
             Text(
                 text = label,
                 color = if (enabled) tint else tint.copy(alpha = 0.4f),
-                style = MaterialTheme.typography.labelMedium,
+                style = mobileType.chip,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -2337,9 +2357,11 @@ private fun AStackedRow(
     subtitle: String = "",
     trailing: @Composable () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .settingsHighlightAnchor(title)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -2347,14 +2369,13 @@ private fun AStackedRow(
             Text(
                 text = title,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = mobileType.bodyStrong,
             )
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
                     color = TvColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = mobileType.secondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2385,7 +2406,7 @@ private fun KidsLockPinRow(state: TvBoxUiState, actions: TvBoxViewModel) {
         KidsLockPolicy.isValidStoredHash(state.appSettings.effectiveKidsLockPinHash())
     AStackedRow(
         title = "少儿锁",
-        subtitle = if (enabled) "已开启 · 遥控 4/5 入口需 PIN，仅保存 PIN 摘要" else "关闭 · 设置 4 位数字 PIN 后开启",
+        subtitle = if (enabled) "已开启 · 遥控 4/5（电视直播/平台直播）入口需 PIN，仅保存 PIN 摘要" else "关闭 · 设置 4 位数字 PIN 后开启，开启后遥控 4/5 入口需 PIN",
         trailing = {
             // M-05：键盘弹起时把本行顶上来，避免「保存 PIN」被输入法遮挡。
             Column(
@@ -2465,6 +2486,7 @@ private fun AChipsRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .settingsHighlightAnchor(title)
             .padding(vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -2585,6 +2607,7 @@ private fun ASourceQuickRow(row: SourceQuickRow, actions: TvBoxViewModel) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .settingsHighlightAnchor(row.title)
             .heightIn(min = 46.dp)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,

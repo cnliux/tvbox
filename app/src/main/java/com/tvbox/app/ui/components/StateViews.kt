@@ -6,8 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -42,18 +42,18 @@ fun SkeletonGrid(
                 contentDescription = "内容加载中"
                 liveRegion = LiveRegionMode.Polite
             },
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         repeat(rows.coerceIn(1, 6)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 repeat(columns.coerceIn(1, 8)) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(140.dp)
+                            .aspectRatio(0.7f)
                             .background(PlaceholderColor, RoundedCornerShape(8.dp)),
                     )
                 }

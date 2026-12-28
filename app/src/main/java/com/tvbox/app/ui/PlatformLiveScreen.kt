@@ -117,6 +117,7 @@ import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.PageSurface
 import com.tvbox.app.ui.components.tvFocusScale
+import com.tvbox.app.ui.theme.LocalMobileTypography
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvLayout
 import com.tvbox.app.util.logSafeHeaderNames
@@ -329,7 +330,7 @@ private fun PlatformLiveRoomsScreen(
     favoritesMode: Boolean = false,
 ) {
     // 平台直播搜索：先在已加载房间里按「主播/房间名」本地过滤，避免每次输入都打接口。
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val filteredRooms = remember(state.platformLiveRooms, query) {
         filterPlatformLiveRooms(state.platformLiveRooms, query)
     }
@@ -346,9 +347,13 @@ private fun PlatformLiveRoomsScreen(
         state.platformLiveRoomIndex,
         // 仅首条数据变化（初次加载/切换分类/收藏增删）时归位；翻页追加数据时不回滚滚动位置。
         state.platformLiveRooms.firstOrNull()?.id,
+        query,
     ) {
         if (state.platformLiveRooms.isEmpty()) return@LaunchedEffect
-        gridState.scrollToItem(selectedRoomIndex)
+        val selectedRoom = state.platformLiveRooms.getOrNull(selectedRoomIndex)
+        val filteredIndex = filteredRooms.indexOfFirst { it.id == selectedRoom?.id }
+        // 网格第 0 项是搜索框，房间从下标 1 开始。
+        gridState.scrollToItem(if (filteredIndex >= 0) filteredIndex + 1 else 0)
         if (touchMode) return@LaunchedEffect
         withFrameNanos { }
         runCatching { selectedRoomFocusRequester.requestFocus() }
@@ -460,7 +465,7 @@ private fun PlatformLiveRoomsScreen(
                 isFavorite = room.id in favoriteRoomIds,
                 onToggleFavorite = { actions.togglePlatformLiveFavorite(room) },
                 favoritesMode = favoritesMode,
-                modifier = if (index == selectedRoomIndex) {
+                modifier = if (room.id == state.platformLiveRooms.getOrNull(selectedRoomIndex)?.id) {
                     Modifier.focusRequester(selectedRoomFocusRequester)
                 } else {
                     Modifier
@@ -527,10 +532,12 @@ private fun PlatformLiveBrowseSurface(
                         ) {
                             Box(
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .clip(MaterialTheme.shapes.small)
                                     .background(Color.White.copy(alpha = 0.12f))
                                     .clickable(role = Role.Button) { onBack() }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text("‹ 返回", style = MaterialTheme.typography.labelLarge)
                             }
@@ -707,6 +714,7 @@ private fun PlatformLiveTextCard(
     var focused by remember { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
     val touchMode = LocalTouchMode.current
+    val mobileType = LocalMobileTypography.current
     // 卡片内「分类 / 站名 / 描述」是三个文本节点，合并成一条播报。
     val cardLabel = buildString {
         if (label.isNotBlank()) append(label).append("，")
@@ -730,12 +738,12 @@ private fun PlatformLiveTextCard(
             Text(
                 text = label,
                 color = MaterialTheme.colorScheme.primary,
-                style = if (touchMode) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                style = if (touchMode) mobileType.chip else MaterialTheme.typography.labelLarge,
             )
         }
         Text(
             text = title,
-            style = if (touchMode) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            style = if (touchMode) mobileType.cardTitle else MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             // 触摸模式允许两行：窄屏 2–3 列时站名/分类名不至于只剩首字。
             maxLines = if (touchMode) 2 else 1,
@@ -744,7 +752,7 @@ private fun PlatformLiveTextCard(
         Text(
             text = subtitle,
             color = TvColors.TextSecondary,
-            style = if (touchMode) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            style = if (touchMode) mobileType.secondary else MaterialTheme.typography.bodyMedium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -764,6 +772,7 @@ private fun PlatformLiveImageCard(
     var focused by remember { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
     val touchMode = LocalTouchMode.current
+    val mobileType = LocalMobileTypography.current
     // 触摸模式：横向封面 + 封面右上角收藏星，文字占满卡宽。
     val hasFavorite = favorite != null && onFavoriteClick != null
     // 图片卡的封面 contentDescription 与标题/副标题是分开的节点；整卡合并播报。
@@ -823,10 +832,10 @@ private fun PlatformLiveImageCard(
                 ),
                 style = when {
                     !touchMode -> MaterialTheme.typography.titleSmall
-                    narrowCard -> MaterialTheme.typography.titleSmall
-                    else -> MaterialTheme.typography.titleMedium
+                    narrowCard -> mobileType.cardTitle
+                    else -> mobileType.sectionTitle
                 },
-                fontWeight = if (touchMode) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (touchMode) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = if (touchMode) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -839,8 +848,8 @@ private fun PlatformLiveImageCard(
                     bottom = if (touchMode) 7.dp else 12.dp,
                 ),
                 color = TvColors.TextSecondary,
-                // 12sp 的 labelSmall 在 4 列窄卡上不可读；触摸模式统一用 labelMedium(14sp) 作为下限。
-                style = if (touchMode) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
+                // 12sp 的 labelSmall 在 4 列窄卡上不可读；触摸模式统一用 13sp 次级文字作为下限。
+                style = if (touchMode) mobileType.secondary else MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -867,6 +876,7 @@ private fun PlatformLiveFavoriteStar(
 ) {
     var starFocused by remember { mutableStateOf(false) }
     val touchMode = LocalTouchMode.current
+    val mobileType = LocalMobileTypography.current
     // 触控热区至少 48dp（手机端视觉仍是 26dp），满足最小可点击尺寸。
     val touchTarget = if (size < 48.dp) 48.dp else size
     Box(
@@ -895,7 +905,7 @@ private fun PlatformLiveFavoriteStar(
             Text(
                 text = if (favorite) "★" else "☆",
                 color = if (starFocused) MaterialTheme.colorScheme.onPrimary else Color.White,
-                style = if (touchMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
+                style = if (touchMode) mobileType.cardTitle else MaterialTheme.typography.headlineSmall,
             )
         }
     }
@@ -929,7 +939,8 @@ private fun PlatformLivePlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val playbackUrl = stream?.activeCandidateOrNull?.url
     val context = androidx.compose.ui.platform.LocalContext.current
-    val isMobile = state.effectiveDeviceMode == com.tvbox.app.domain.DeviceMode.Mobile
+    val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
+    val isMobile = state.effectiveDeviceMode == com.tvbox.app.domain.DeviceMode.Mobile || hasTouch
     val activity = remember(context) { context.findActivity() }
     // 全屏按钮按「当前真实方向」切换，而不是翻转一个本地布尔量：进入页面时屏幕可能
     // 已被系统/传感器旋到横屏，本地量仍为 false，首次点击会误锁竖屏；物理旋转后同样失步。
@@ -1030,7 +1041,18 @@ private fun PlatformLivePlayerScreen(
         PlayerTouchGestureHandler(
             activity = activity,
             audioManager = audioManager,
-            capabilities = PlayerTouchCapabilities(),
+            capabilities = PlayerTouchCapabilities(
+                seekDrag = false,
+                doubleTapSeek = false,
+                longPressSpeed = false,
+                verticalSwipeEnabled = isMobile && state.appSettings.playerGesturesEnabled,
+                verticalSwipeLoose = true,
+                leftBrightnessEnabled = state.appSettings.gestureLeftBrightnessEnabled,
+                rightVolumeEnabled = state.appSettings.gestureRightVolumeEnabled,
+                sensitivity = state.appSettings.gestureSensitivity,
+                gestureLockEnabled = state.appSettings.gestureLockEnabled,
+                pinchZoomEnabled = false,
+            ),
             callbacks = PlayerTouchCallbacks(
                 isLocked = { chrome.locked },
                 currentPositionMs = { 0L },
@@ -1049,13 +1071,18 @@ private fun PlatformLivePlayerScreen(
         )
     }
     SideEffect {
-        // 手机竖屏启用竖滑（左亮度右音量），其余手势关闭；锁屏时不响应。
+        // 手机端启用竖滑（左亮度右音量），横屏全屏同样可用；其余手势关闭。
         touchHandler.capabilities = PlayerTouchCapabilities(
             seekDrag = false,
             doubleTapSeek = false,
             longPressSpeed = false,
-            verticalSwipeEnabled = isMobile && isPortraitNow,
+            verticalSwipeEnabled = isMobile && state.appSettings.playerGesturesEnabled,
             verticalSwipeLoose = true,
+            leftBrightnessEnabled = state.appSettings.gestureLeftBrightnessEnabled,
+            rightVolumeEnabled = state.appSettings.gestureRightVolumeEnabled,
+            sensitivity = state.appSettings.gestureSensitivity,
+            gestureLockEnabled = state.appSettings.gestureLockEnabled,
+            pinchZoomEnabled = false,
         )
         touchHandler.callbacks = PlayerTouchCallbacks(
             isLocked = { chrome.locked },
@@ -1529,6 +1556,7 @@ private fun PlatformLivePlayerScreen(
         )
     }
     SideEffect {
+        roomKeyMap.bindings = state.appSettings.remoteKeyBindings
         roomKeyMap.callbacks = UnifiedRemoteKeyRouter.Callbacks(
         onAction = { action ->
             when (action) {
@@ -1770,7 +1798,7 @@ private fun PlatformLivePlayerScreen(
                         activity?.requestedOrientation = if (isPortraitNow) {
                             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         } else {
-                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         }
                         chrome.bump()
                     },
@@ -1958,23 +1986,32 @@ private fun PlatformLivePlayerScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                val url = lineStream.activeCandidateOrNull?.url.orEmpty()
-                                if (url.isNotBlank()) {
-                                    val clip = android.content.ClipData.newPlainText("live_url", url)
-                                    (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
-                                    // #205：订阅/直播地址属敏感链接，复制成功后提示及时清理剪贴板。
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "URL 已复制到剪贴板，含敏感链接，注意及时清理剪贴板",
-                                        android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            }) { Text("复制 URL") }
-                            TextButton(onClick = { showUrlInPanel = !showUrlInPanel }) {
+                            TextButton(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = {
+                                    val url = lineStream.activeCandidateOrNull?.url.orEmpty()
+                                    if (url.isNotBlank()) {
+                                        val clip = android.content.ClipData.newPlainText("live_url", url)
+                                        (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
+                                        // #205：订阅/直播地址属敏感链接，复制成功后提示及时清理剪贴板。
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "URL 已复制到剪贴板，含敏感链接，注意及时清理剪贴板",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                            ) { Text("复制 URL") }
+                            TextButton(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = { showUrlInPanel = !showUrlInPanel },
+                            ) {
                                 Text(if (showUrlInPanel) "收起地址" else "查看地址")
                             }
-                            TextButton(onClick = { showLineControl = false; showUrlInPanel = false }) { Text("关闭") }
+                            TextButton(
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = { showLineControl = false; showUrlInPanel = false },
+                            ) { Text("关闭") }
                         }
                     }
                 }

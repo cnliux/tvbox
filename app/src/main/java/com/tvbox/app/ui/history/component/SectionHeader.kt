@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tvbox.app.ui.history.HistoryTokens
+import com.tvbox.app.ui.theme.LocalMobileTypography
 
 /**
  * 分组头部：今天 / 昨天 / 本周 / 更早 + 右侧计数（如「今天（3）」）。
@@ -23,6 +24,7 @@ import com.tvbox.app.ui.history.HistoryTokens
  */
 @Composable
 fun SectionHeader(label: String, count: Int, modifier: Modifier = Modifier) {
+    val mobileType = LocalMobileTypography.current
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -31,8 +33,8 @@ fun SectionHeader(label: String, count: Int, modifier: Modifier = Modifier) {
     ) {
         Text(
             text = "$label （$count）",
-            fontSize = HistoryTokens.M.MetaSz,
-            fontWeight = FontWeight.Normal,
+            style = mobileType.secondary,
+            fontWeight = FontWeight.Medium,
             letterSpacing = 0.5.sp,
             color = HistoryTokens.MetaDim,
         )

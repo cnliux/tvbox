@@ -41,6 +41,7 @@ import com.tvbox.app.ui.history.CoverBadgeState
 import com.tvbox.app.ui.history.CoverDecor
 import com.tvbox.app.ui.history.CoverTagState
 import com.tvbox.app.ui.history.HistoryTokens
+import com.tvbox.app.ui.theme.rememberReduceMotion
 
 /**
  * 书签形角标：右上圆角 + 左下圆角。
@@ -72,7 +73,7 @@ fun PosterWithDecor(
         if (itemUrl.isNotBlank() && !posterFailed) {
             PosterImage(
                 url = itemUrl,
-                kind = PosterKind.CARD,
+                kind = PosterKind.CARD_SMALL,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -83,7 +84,15 @@ fun PosterWithDecor(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Brush.linearGradient(listOf(Color(0xFF2B5876), Color(0xFF4E4376)))),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "无封面",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
 
         // 顶部 34dp 黑渐变遮罩：浅金黄封面（如《完美世界》）上白字红标的救命层。
@@ -225,7 +234,8 @@ private fun Badge(badge: CoverBadgeState, unread: Int, pulse: Boolean) {
  */
 @Composable
 private fun PulseDot(pulse: Boolean) {
-    if (!pulse) {
+    val reduceMotion = rememberReduceMotion()
+    if (!pulse || reduceMotion) {
         Canvas(
             modifier = Modifier
                 .size(HistoryTokens.M.DotSize)

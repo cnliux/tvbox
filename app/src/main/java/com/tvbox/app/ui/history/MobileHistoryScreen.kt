@@ -1,13 +1,12 @@
 package com.tvbox.app.ui.history
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,17 +23,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +65,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,11 +78,14 @@ import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.TvScreen
 import com.tvbox.app.ui.components.EmptyState
+import com.tvbox.app.ui.components.MobileSortMenuButton
 import com.tvbox.app.ui.components.PosterImage
 import com.tvbox.app.ui.components.PosterKind
 import com.tvbox.app.ui.history.component.HistoryCardRow
 import com.tvbox.app.ui.history.component.SectionHeader
 import com.tvbox.app.ui.components.TvA11y
+import com.tvbox.app.ui.theme.LocalMobileTypography
+import com.tvbox.app.ui.theme.MobileDimens
 import com.tvbox.app.ui.theme.TvColors
 import kotlinx.coroutines.launch
 
@@ -88,13 +98,13 @@ import kotlinx.coroutines.launch
  * - 顶部不显示任何说明性提示，标题与「清空」按钮共用一行，节省竖屏空间；
  * - 空态动作用 [TvBoxViewModel.openHome] 跳转首页（历史是底部 Tab，没有"返回上一页"语义）。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MobileHistoryScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
     val scope = rememberCoroutineScope()
+    val mobileType = LocalMobileTypography.current
     var confirmClear by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<WatchHistoryItem?>(null) }
     // #309：长按条目进入多选模式，选中项用稳定标识（apiLineId:movieId:episodeIndex）记录。
@@ -114,14 +124,15 @@ internal fun MobileHistoryScreen(
     }
     var confirmCleanStale by remember { mutableStateOf(false) }
     // #317：最近观看 / 添加时间排序切换（纯本地排序，不改动历史数据）。
-    var sortMode by remember { mutableStateOf(HistorySortMode.RECENT) }
+    var sortMode by rememberSaveable { mutableStateOf(HistorySortMode.RECENT) }
     // #308：历史搜索——按片名 / 来源 / 分类本地过滤，不改动历史数据本身。
-    var historyQuery by remember { mutableStateOf("") }
+    var historyQuery by rememberSaveable { mutableStateOf("") }
     val normalizedHistoryQuery = historyQuery.trim()
     // 「仅看更新」Chip：只保留有新集提示（newEpisodeHint != null）的记录。
-    var onlyUpdates by remember { mutableStateOf(false) }
+    var onlyUpdates by rememberSaveable { mutableStateOf(false) }
     // 收藏合并进历史页：顶部「全部 / ★收藏 / 观看历史」三档筛选。
-    var contentFilter by remember { mutableStateOf(HistoryContentFilter.ALL) }
+    var contentFilter by rememberSaveable { mutableStateOf(HistoryContentFilter.ALL) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     // 收藏条目键集合（apiLineId:movieId）：观看记录命中即在状态行加金色 ★ 收藏标识。
     val favoritedMediaKeys = remember(state.followEntries) {
         state.followEntries.map { it.mediaKey }.toSet()
@@ -230,11 +241,13 @@ internal fun MobileHistoryScreen(
         selectedKeys = emptySet()
     }
 
+    BackHandler(enabled = multiSelectMode) { exitMultiSelect() }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空历史") },
-            text = { Text("将清除 ${state.historyItems.size} 条 / ${formatStorageEstimate(state.historyItems)}，源与 UA 不受影响。") },
+            text = { Text("将清除 ${state.historyItems.size} 条记录，源与 UA 不受影响。") },
             confirmButton = {
                 Button(onClick = {
                     confirmClear = false
@@ -327,14 +340,13 @@ internal fun MobileHistoryScreen(
                 ) {
                     Text(
                         text = "历史",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        style = mobileType.pageTitle,
                         color = TvColors.TextPrimary,
                         modifier = Modifier.padding(top = 12.dp),
                     )
                     Text(
                         text = "观看记录与收藏",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = mobileType.secondary,
                         color = TvColors.TextSecondary,
                         modifier = Modifier.padding(top = 4.dp),
                     )
@@ -398,7 +410,7 @@ internal fun MobileHistoryScreen(
                                             if (historyQuery.isEmpty()) {
                                                 Text(
                                                     text = "搜索剧名 / 类型 / 源名",
-                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    style = mobileType.body,
                                                     color = TvColors.TextTertiary,
                                                     maxLines = 1,
                                                 )
@@ -407,7 +419,7 @@ internal fun MobileHistoryScreen(
                                                 value = historyQuery,
                                                 onValueChange = { historyQuery = it },
                                                 singleLine = true,
-                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                textStyle = mobileType.body.copy(
                                                     color = TvColors.TextPrimary,
                                                 ),
                                                 cursorBrush = androidx.compose.ui.graphics.SolidColor(TvColors.Warning),
@@ -417,7 +429,7 @@ internal fun MobileHistoryScreen(
                                         when {
                                             historyQuery.isNotEmpty() -> Text(
                                                 text = "✕",
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                style = mobileType.body,
                                                 color = TvColors.TextTertiary,
                                                 modifier = Modifier
                                                     .semantics {
@@ -441,14 +453,13 @@ internal fun MobileHistoryScreen(
                                     }
                                 }
 
-                                // 第二行：Chip 组自动换行（FlowRow），保证「清空历史」等按钮完整可见，
-                                // 不再因横向滑动被裁切；换行时用更紧凑的行距。
-                                androidx.compose.foundation.layout.FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    if (multiSelectMode) {
+                                // 第二行：筛选 / 排序 / 有更新 / 更多操作全部收进同一行，横向滚动兜底。
+                                if (multiSelectMode) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         HistoryChip(
                                             label = "全选",
                                             onClick = { selectedKeys = filteredHistoryItems.map(::historyItemKey).toSet() },
@@ -460,8 +471,15 @@ internal fun MobileHistoryScreen(
                                             onClick = { confirmBatchDelete = true },
                                         )
                                         HistoryChip(label = "取消", onClick = { exitMultiSelect() })
-                                    } else {
-                                        // 内容筛选：全部（收藏节 + 历史）/ 仅收藏 / 仅观看历史。
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         HistoryContentFilter.entries.forEach { f ->
                                             HistoryChip(
                                                 label = f.label,
@@ -470,34 +488,56 @@ internal fun MobileHistoryScreen(
                                             )
                                         }
                                         if (contentFilter != HistoryContentFilter.FAVORITES) {
-                                            HistoryChip(
-                                                label = sortMode.label,
-                                                selected = sortMode == HistorySortMode.RECENT,
-                                                onClick = {
-                                                    sortMode = if (sortMode == HistorySortMode.RECENT) {
-                                                        HistorySortMode.ADDED
-                                                    } else {
-                                                        HistorySortMode.RECENT
-                                                    }
-                                                },
+                                            MobileSortMenuButton(
+                                                currentLabel = sortMode.label,
+                                                options = HistorySortMode.entries.map { it.label },
+                                                selectedIndex = sortMode.ordinal,
+                                                onSelect = { index -> sortMode = HistorySortMode.entries[index] },
                                             )
-                                            // 琥珀 "有更新" chip（已存在的 onlyUpdates 换皮）
                                             HistoryChip(
                                                 label = "↺ 有更新 $newCount",
                                                 selected = onlyUpdates,
                                                 accent = true,
                                                 onClick = { onlyUpdates = !onlyUpdates },
                                             )
-                                            HistoryChip(
-                                                label = "清理失效源",
-                                                enabled = staleItems.isNotEmpty(),
-                                                onClick = { confirmCleanStale = true },
-                                            )
-                                            HistoryChip(
-                                                label = "清空历史",
-                                                danger = true,
-                                                onClick = { confirmClear = true },
-                                            )
+                                        }
+                                        Box {
+                                            IconButton(
+                                                onClick = { showMoreMenu = true },
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = "更多操作",
+                                                    tint = TvColors.TextSecondary,
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showMoreMenu,
+                                                onDismissRequest = { showMoreMenu = false },
+                                                containerColor = TvColors.SurfaceOverlay,
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = "清理失效源",
+                                                            color = if (staleItems.isNotEmpty()) TvColors.TextPrimary else TvColors.TextTertiary,
+                                                        )
+                                                    },
+                                                    enabled = staleItems.isNotEmpty(),
+                                                    onClick = {
+                                                        showMoreMenu = false
+                                                        confirmCleanStale = true
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("清空历史", color = TvColors.Danger) },
+                                                    onClick = {
+                                                        showMoreMenu = false
+                                                        confirmClear = true
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -517,7 +557,7 @@ internal fun MobileHistoryScreen(
                                         ) {
                                             Text(
                                                 text = "还没有收藏",
-                                                style = MaterialTheme.typography.titleMedium,
+                                                style = mobileType.sectionTitle,
                                                 color = TvColors.TextPrimary,
                                             )
                                         }
@@ -532,7 +572,7 @@ internal fun MobileHistoryScreen(
                                         ) {
                                             Text(
                                                 text = "没有匹配「$normalizedHistoryQuery」",
-                                                style = MaterialTheme.typography.titleMedium,
+                                                style = mobileType.sectionTitle,
                                                 color = TvColors.TextPrimary,
                                             )
                                         }
@@ -599,7 +639,7 @@ internal fun MobileHistoryScreen(
                                                         } else {
                                                             "没有匹配「$normalizedHistoryQuery」"
                                                         },
-                                                        style = MaterialTheme.typography.titleMedium,
+                                                        style = mobileType.sectionTitle,
                                                         color = TvColors.TextPrimary,
                                                     )
                                                     if (normalizedHistoryQuery.isNotBlank()) {
@@ -608,7 +648,7 @@ internal fun MobileHistoryScreen(
                                                             listOf("已看完", "有更新", "直播").forEach { suggest ->
                                                                 Text(
                                                                     text = suggest,
-                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    style = mobileType.secondary,
                                                                     color = TvColors.TextSecondary,
                                                                     modifier = Modifier
                                                                         // M-03：建议词原为纯 Text+clickable（约16-20dp）几乎点不中，
@@ -705,7 +745,7 @@ internal fun MobileHistoryScreen(
                         ) {
                             Text(
                                 text = "↓ $newCount",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = mobileType.caption,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.Black,
                             )
@@ -721,9 +761,6 @@ internal fun MobileHistoryScreen(
 // 工具函数（从 MobileHistoryScreen.kt 迁移过来，保持独立文件）
 // ─────────────────────────────────────────────────────────────
 
-private fun formatStorageEstimate(items: List<WatchHistoryItem>): String =
-    "${(items.size * 4).toInt()}KB" // 近似估算
-
 internal data class HistorySection(
     val label: String,
     val items: List<WatchHistoryItem>,
@@ -731,7 +768,7 @@ internal data class HistorySection(
 
 internal enum class HistorySortMode(val label: String) {
     RECENT("最近观看"),
-    ADDED("添加时间"),
+    ADDED("按添加时间"),
 }
 
 /**
@@ -767,6 +804,7 @@ private fun FavoriteRowCompact(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -782,14 +820,31 @@ private fun FavoriteRowCompact(
                 .heightIn(min = HistoryTokens.M.RowH)
                 .background(Brush.verticalGradient(listOf(HistoryTokens.DirtyAmber, Color.Transparent))),
         )
-        PosterImage(
-            url = entry.posterUrl,
-            kind = PosterKind.CARD,
-            contentDescription = null,
+        var posterFailed by remember(entry.posterUrl) { mutableStateOf(false) }
+        Box(
             modifier = Modifier
                 .size(HistoryTokens.M.PW, HistoryTokens.M.PH)
-                .clip(RoundedCornerShape(HistoryTokens.M.Radius)),
-        )
+                .clip(RoundedCornerShape(HistoryTokens.M.Radius))
+                .background(Brush.linearGradient(listOf(Color(0xFF2B5876), Color(0xFF4E4376)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (entry.posterUrl.isNotBlank() && !posterFailed) {
+                PosterImage(
+                    url = entry.posterUrl,
+                    kind = PosterKind.CARD_SMALL,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    onError = { posterFailed = true },
+                )
+            } else {
+                Text(
+                    text = "无封面",
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = mobileType.caption,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(HistoryTokens.M.Gap))
         Column(
             modifier = Modifier.weight(1f),
@@ -797,8 +852,7 @@ private fun FavoriteRowCompact(
         ) {
             Text(
                 text = entry.title.ifBlank { "未命名影片" },
-                fontSize = HistoryTokens.M.TitleSz,
-                fontWeight = FontWeight.Medium,
+                style = mobileType.cardTitle,
                 color = HistoryTokens.Title,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -809,7 +863,7 @@ private fun FavoriteRowCompact(
                 } else {
                     "★收藏 · 已记录 ${entry.latestKnownEpisode} 集"
                 },
-                fontSize = HistoryTokens.M.MetaSz,
+                style = mobileType.secondary,
                 color = HistoryTokens.DirtyAmber,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -853,19 +907,24 @@ private fun HistoryChip(
         accent || selected -> TvColors.Accent.copy(alpha = 0.18f) to TvColors.Accent
         else     -> TvColors.Surface to TvColors.TextSecondary
     }
+    val type = LocalMobileTypography.current
     Surface(
-        modifier = Modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .semantics {
+                if (selected) stateDescription = "已选中"
+            },
+        shape = RoundedCornerShape(MobileDimens.ChipRadius),
         color = bg,
         onClick = onClick,
         enabled = enabled,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
+            style = type.chip,
             color = fg,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
         )
     }
 }

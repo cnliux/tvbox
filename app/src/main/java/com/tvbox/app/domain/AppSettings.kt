@@ -92,7 +92,7 @@ data class AppSettings(
     val updateChannel: UpdateChannel = UpdateChannel.Stable,
     /** #277 直播切台频道名横幅显示时长（毫秒）；0 表示自动（电视 4000ms / 手机 2000ms）。 */
     val liveInfoBannerDurationMs: Long = LiveInfoBannerDuration.Auto,
-    /** #94 多源搜索/详情的单源超时（毫秒）；默认沿用既有 6s 预算。 */
+    /** #94 多源搜索/详情的单源超时（毫秒）；默认 8s。 */
     val perSourceTimeoutMs: Long = PerSourceTimeout.DefaultMs,
     /** #318 历史隐私模式：开启后不再写入新的观看历史，已有记录保留。 */
     val historyPrivacyMode: Boolean = false,

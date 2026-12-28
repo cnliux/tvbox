@@ -42,9 +42,6 @@ import com.tvbox.app.domain.CdnStatusRow
 import com.tvbox.app.domain.LiveInfoBannerDuration
 import com.tvbox.app.domain.DirectTuneTimeout
 import com.tvbox.app.domain.PerSourceTimeout
-import com.tvbox.app.domain.SettingsPageSummary
-import com.tvbox.app.domain.buildSettingsPageSummary
-import com.tvbox.app.domain.settingsEntriesFrom
 import com.tvbox.app.domain.SourceHealthSetting
 import com.tvbox.app.domain.UserAgentSetting
 import com.tvbox.app.domain.measureSourceLatencies
@@ -1124,7 +1121,13 @@ class TvBoxViewModel(
     }
 
     fun openSearch() {
-        _state.update { it.copy(screen = TvScreen.Search, searchError = null) }
+        _state.update {
+            it.copy(
+                screen = TvScreen.Search,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Search } ?: TvScreen.Home,
+                searchError = null,
+            )
+        }
         loadSearchHotWords()
         loadSearchHistory()
         loadSearchRelatedContent()
@@ -1243,7 +1246,13 @@ class TvBoxViewModel(
     }
 
     fun openLive() {
-        _state.update { it.copy(screen = TvScreen.Live, live = it.live.copy(error = null)) }
+        _state.update {
+            it.copy(
+                screen = TvScreen.Live,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Live } ?: TvScreen.Home,
+                live = it.live.copy(error = null),
+            )
+        }
         // 任务5 订阅每次从远程拉取最新内容：不再以「已有频道」为条件跳过刷新。
         // 仓库 getChannels() 每次都是全新 HTTP 拉取；这里无论是否有缓存都触发一次刷新，
         // 保证订阅地址每次进入都拿到最新内容。已加载的频道在刷新期间保持展示（不闪空），
@@ -1255,6 +1264,7 @@ class TvBoxViewModel(
         _state.update {
             it.copy(
                 screen = TvScreen.PlatformLive,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.PlatformLive } ?: TvScreen.Home,
                 platformLive = it.platformLive.copy(
                 destination = PlatformLiveDestination.Sites,
                 error = null,
@@ -4097,7 +4107,6 @@ class TvBoxViewModel(
                 playerHiddenControls = d.playerHiddenControls,
                 playerHiddenControlsBySurface = d.playerHiddenControlsBySurface,
                 remoteKeyBindings = d.remoteKeyBindings,
-                liveRemoteDirectionMapping = d.liveRemoteDirectionMapping,
             )
             // 找片与 AI：AI / 语音 / 脱敏 / 未命中 / 缓存（手机端 SearchDetail 展示的标量字段）。
             "Search" -> current.copy(
@@ -4140,9 +4149,6 @@ class TvBoxViewModel(
                 epgOutOfRangePolicy = d.epgOutOfRangePolicy,
                 dohMode = d.dohMode,
                 liveInfoBannerDurationMs = d.liveInfoBannerDurationMs,
-                liveNumberMatchRows = d.liveNumberMatchRows,
-                liveNumberSearchLimit = d.liveNumberSearchLimit,
-                liveNumberAutoCommitMs = d.liveNumberAutoCommitMs,
                 kidsLockPinHash = d.kidsLockPinHash,
                 parentalLockEnabled = d.parentalLockEnabled,
             )
@@ -5482,7 +5488,7 @@ class TvBoxViewModel(
             }
             TvScreen.Search -> {
                 clearSearch()
-                _state.update { it.copy(screen = TvScreen.Home) }
+                _state.update { it.copy(screen = it.navigationReturnScreen) }
                 true
             }
             TvScreen.History, TvScreen.Favorites, TvScreen.Settings, TvScreen.AiSearch -> {
@@ -5490,7 +5496,7 @@ class TvBoxViewModel(
                 true
             }
             TvScreen.Live -> {
-                _state.update { it.copy(screen = TvScreen.Home) }
+                _state.update { it.copy(screen = it.navigationReturnScreen) }
                 true
             }
             TvScreen.PlatformLive -> {
@@ -5539,7 +5545,7 @@ class TvBoxViewModel(
                             error = null),
                         )
                     }
-                    PlatformLiveDestination.Sites -> _state.update { it.copy(screen = TvScreen.Home) }
+                    PlatformLiveDestination.Sites -> _state.update { it.copy(screen = it.navigationReturnScreen) }
                 }
                 true
             }
@@ -7085,6 +7091,14 @@ class TvBoxViewModel(
     }
 
     /** 切换剧集排序顺序（正序 ↔ 倒序），持久化到 SharedPreferences。 */
+    /** 详情页切换播放线路：重置到该线路第 1 集，滚动位置按线路各自记忆。 */
+    fun selectDetailSource(index: Int) {
+        val current = _state.value
+        val movie = current.detailMovie ?: return
+        if (index !in movie.playSources.indices || index == current.selectedSourceIndex) return
+        _state.update { it.copy(selectedSourceIndex = index, selectedEpisodeIndex = 0) }
+    }
+
     /** 读取详情页选集滚动位置；没有记录返回 -1（调用方回落到"滚到选中集"）。 */
     fun detailScrollIndexFor(movieId: Int, sourceIndex: Int): Int =
         detailEpisodeScrollIndex["$movieId:$sourceIndex"] ?: -1

@@ -27,6 +27,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,12 +39,13 @@ import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.history.CoverBadgeState
 import com.tvbox.app.ui.history.CoverDecor
 import com.tvbox.app.ui.history.HistoryTokens
+import com.tvbox.app.ui.theme.LocalMobileTypography
 
 /**
- * 手机历史行卡片：定高 86dp，标题单行截断，海报四态角标。
+ * 手机历史行卡片：最小行高 86dp，标题最多两行，海报四态角标。
  *
  * 硬约束：
- * - 行高固定 86dp；标题永不缩放、永不折行、始终 maxLines=1。
+ * - 行高使用最小高度，放大字号时允许自然增高；标题最多两行。
  * - 状态行按三级顺序降级：先丢来源 badge → 再丢前缀 → 最后动标题。
  * - delete IconButton 触摸目标 ≥48dp（spec 要求）。
  */
@@ -71,12 +77,25 @@ fun HistoryCardRow(
             .fillMaxWidth()
             .heightIn(min = HistoryTokens.M.RowH)
             .combinedClickable(
+                role = Role.Button,
                 onClick = onClick,
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongClick()
                 },
-            ),
+                onLongClickLabel = if (multiSelectMode) "切换选中" else "进入多选",
+            )
+            .semantics {
+                if (multiSelectMode) {
+                    stateDescription = if (selected) "已选中" else "未选中"
+                }
+                customActions = listOf(
+                    CustomAccessibilityAction("删除记录") {
+                        onDelete()
+                        true
+                    },
+                )
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 左 2dp 竖条：hasNew 时琥珀（有更新锚点）；收藏未更新时金色（收藏标识）；
@@ -127,8 +146,7 @@ fun HistoryCardRow(
             // 超过 2 行才省略，保证卡片 UI 质量不受影响。
             Text(
                 text = item.movieName,
-                fontSize = HistoryTokens.M.TitleSz,
-                fontWeight = FontWeight.Medium,
+                style = LocalMobileTypography.current.cardTitle,
                 color = HistoryTokens.Title,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -142,9 +160,17 @@ fun HistoryCardRow(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // 进度条（<2% 且非直播时不画）
+            // 进度条（<2% 且非直播时不画；直播 0 进度显示“直播中”而非空槽）
             val prog = item.progressPercent / 100f
-            if (prog >= 0.02f || item.typeName.contains("直播", ignoreCase = true)) {
+            val isLive = item.typeName.contains("直播", ignoreCase = true)
+            if (isLive && prog < 0.02f) {
+                Text(
+                    text = "直播中",
+                    fontSize = HistoryTokens.M.MetaSz,
+                    color = HistoryTokens.DirtyAmber,
+                    maxLines = 1,
+                )
+            } else if (prog >= 0.02f) {
                 HistoryProgressBar(prog)
             }
         }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -80,6 +82,8 @@ import com.tvbox.app.domain.NewEpisodeHint
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.formatPlayerTime
 import com.tvbox.app.ui.rememberTvFocusRequest
+import com.tvbox.app.ui.theme.LocalMobileTypography
+import com.tvbox.app.ui.theme.MobileDimens
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
 
@@ -105,39 +109,44 @@ fun AppHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
+        Row(
             modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             // v1.0.86：品牌标识固定在最左，`titleContent` 只负责它右侧的内容。
             // 原先 titleContent 会整体替换标题，首页因此只剩「视频源名 ▾」，
             // 应用自身没有图标也没有名称（用户反馈「不显示 LOGO」）。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AppBrandLogo(iconSize = 40.dp)
-                Spacer(Modifier.width(14.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (titleContent != null) {
-                        titleContent()
-                    } else {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            AppBrandLogo(iconSize = 40.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                if (titleContent != null) {
+                    titleContent()
+                } else {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
+                Text(
+                    text = subtitle,
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                text = subtitle,
-                color = TvColors.TextSecondary,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 54.dp),
-            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.width(8.dp))
+        Row(
+            modifier = Modifier
+                .weight(1.1f, fill = false)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             HeaderActionButton(text = "历史(1)", onClick = onHistory, legacyStyle = true, modifier = firstActionModifier)
             HeaderActionButton(text = "收藏", onClick = onFavorites, legacyStyle = true)
             HeaderActionButton(text = "搜索(2)", onClick = onSearch, legacyStyle = true)
@@ -176,7 +185,7 @@ private fun HeaderActionButton(
         // 顶栏动作按钮的文字高度约 32dp，触摸模式下低于 48dp 最小热区；外层补足并垂直居中。
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = if (legacyStyle) 20.dp else 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
             style = if (legacyStyle) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge,
             fontWeight = if (focused || legacyStyle) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
@@ -351,6 +360,8 @@ fun CategoryPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val touchMode = LocalTouchMode.current
+    val style = if (touchMode) LocalMobileTypography.current.bodyStrong else MaterialTheme.typography.titleSmall
     TvFocusableSurface(
         shape = RoundedCornerShape(50),
         onClick = onClick,
@@ -364,14 +375,14 @@ fun CategoryPill(
         selectedContentColor = TvColors.AccentStrong,
         selectedIdleBorder = TvColors.Accent.copy(alpha = 0.7f),
         contentMinHeight = 48.dp,
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = if (touchMode) 14.dp else 16.dp),
         // S6-32：分类胶囊此前只有选中态、没有名称标签，TalkBack 无法读出是哪一类。
         descriptionText = TvA11y.label(label),
         stateText = if (selected) "已选中" else "未选中",
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.titleSmall,
+            style = style,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -419,8 +430,8 @@ fun MediaCard(
     /** v1.0.67：卡片内嵌独立操作按钮（如投屏）时设 false，避免整卡语义合并吞掉子按钮。 */
     mergeDescendants: Boolean = true,
 ) {
-    val shape = RoundedCornerShape(TvDimens.CardRadius)
     val touchMode = LocalTouchMode.current
+    val shape = RoundedCornerShape(if (touchMode) MobileDimens.CardRadius else TvDimens.CardRadius)
     var focused by remember { mutableStateOf(false) }
     // 触摸模式走 pointerInput 消费点击（避免与焦点逻辑竞争），因此拿不到 clickable 的涟漪反馈；
     // 这里用按下时整体压暗作为最基本的点击反馈，松开或手势被滚动接管后立即恢复。
@@ -492,18 +503,19 @@ fun MediaCard(
         val narrowCard = maxWidth < 150.dp
         val isMobilePortrait = touchMode && maxWidth < 400.dp
         val aspectRatio = if (isMobilePortrait) MediaCardAspectRatioMobile else MediaCardAspectRatio
+        val mobileType = LocalMobileTypography.current
         val cardTitleStyle = when {
             !touchMode -> MaterialTheme.typography.titleSmall
-            narrowCard -> MaterialTheme.typography.titleSmall
-            else -> MaterialTheme.typography.titleMedium
+            narrowCard -> mobileType.cardTitle
+            else -> mobileType.sectionTitle
         }
         // 触摸端（手机/平板）统一两行：片名常带「第几季」「年份」「别名」，单行会被截得只剩半句。
         // TV 端仍单行——遥控器焦点列表靠等高卡片对齐，两行会破坏行高节奏。
         val cardTitleLines = if (touchMode) 2 else 1
         val cardSubtitleStyle = when {
             !touchMode -> MaterialTheme.typography.labelMedium
-            narrowCard -> MaterialTheme.typography.labelMedium
-            else -> MaterialTheme.typography.bodySmall
+            narrowCard -> mobileType.secondary
+            else -> mobileType.body
         }
         val cardSubtitleLines = if (touchMode && narrowCard) 2 else 1
         // 窄卡（手机网格 / 续看卡）文字区固定高度：标题与副标题各按「行高 × 最大行数」预留空间，
@@ -628,6 +640,11 @@ fun MediaCard(
 /** 统一角标：顶右对齐、半透明底、白字单行，供豆瓣分、集数、继续观看等复用。 */
 @Composable
 private fun MediaCardBadge(text: String, modifier: Modifier = Modifier) {
+    val style = if (LocalTouchMode.current) {
+        LocalMobileTypography.current.meta
+    } else {
+        MaterialTheme.typography.labelMedium
+    }
     Text(
         text = text,
         modifier = modifier
@@ -635,7 +652,7 @@ private fun MediaCardBadge(text: String, modifier: Modifier = Modifier) {
             .background(MediaCardScrim)
             .padding(horizontal = 6.dp, vertical = 3.dp),
         color = Color.White,
-        style = MaterialTheme.typography.labelMedium,
+        style = style,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -719,7 +736,7 @@ fun MoviePosterCard(
             if (movie.posterUrl.isNotBlank() && !posterFailed) {
                 PosterImage(
                     url = movie.posterUrl,
-                    kind = PosterKind.CARD,
+                    kind = if (LocalTouchMode.current) PosterKind.CARD_SMALL else PosterKind.CARD,
                     contentDescription = movie.name,
                     contentScale = ContentScale.Crop,
                     onError = { posterFailed = true },
@@ -755,7 +772,7 @@ fun DoubanHotPosterCard(
             if (!posterFailed) {
                 PosterImage(
                     url = item.posterUrl,
-                    kind = PosterKind.CARD,
+                    kind = if (LocalTouchMode.current) PosterKind.CARD_SMALL else PosterKind.CARD,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     onError = { posterFailed = true },
@@ -866,7 +883,7 @@ fun HistoryItemCard(
             if (item.posterUrl.isNotBlank() && !posterFailed) {
                 PosterImage(
                     url = item.posterUrl,
-                    kind = PosterKind.CARD,
+                    kind = if (LocalTouchMode.current) PosterKind.CARD_SMALL else PosterKind.CARD,
                     contentDescription = item.movieName,
                     contentScale = ContentScale.Crop,
                     onError = { posterFailed = true },
@@ -951,13 +968,18 @@ fun InfoLine(label: String, value: String, modifier: Modifier = Modifier) {
 @Composable
 fun SmallMeta(text: String, modifier: Modifier = Modifier) {
     if (text.isBlank()) return
+    val style = if (LocalTouchMode.current) {
+        LocalMobileTypography.current.meta
+    } else {
+        MaterialTheme.typography.labelMedium
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(4.dp))
             .background(TvColors.SurfaceRaised)
             .padding(horizontal = 8.dp, vertical = 5.dp),
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelMedium)
+        Text(text = text, style = style)
     }
 }
 

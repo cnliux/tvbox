@@ -53,11 +53,11 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.MaterialTheme
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.ParentalLock
 import com.tvbox.app.domain.effectiveKidsLockPinHash
 import com.tvbox.app.ui.components.TvA11y
+import com.tvbox.app.ui.theme.LocalMobileTypography
 import com.tvbox.app.ui.theme.TvColors
 
 /**
@@ -121,6 +121,7 @@ fun MobileNavWrapper(
         currentTab != MobileNavScreen.Home
     // LocalTouchMode 由 TvBoxApp 根部按设备模式统一提供，这里不再硬编码 true，
     // 否则手机+外接遥控的焦点语义会与顶层覆盖层不一致。
+    val mobileType = LocalMobileTypography.current
     Column(modifier = Modifier.fillMaxSize()) {
             if (showTopBar) {
                 MobileTopBar(state = state, actions = actions)
@@ -151,7 +152,7 @@ fun MobileNavWrapper(
                             label = {
                                 Text(
                                     label,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = mobileType.navLabel,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                     color = if (isSelected) selectedColor else TvColors.TextTertiary,
                                     // F-06：大字号（1.36 倍）下强制单行会被裁切，
@@ -288,12 +289,17 @@ internal fun MobileTopBar(
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MobileSourceDropdown(state = state, actions = actions)
+            // 固定宽度：来源下拉与搜索框互不抢占，大字号下只做内部省略。
+            MobileSourceDropdown(
+                state = state,
+                actions = actions,
+                modifier = Modifier.width(160.dp),
+            )
             Spacer(modifier = Modifier.width(8.dp))
             MobileSearchEntry(
                 query = state.searchQuery,
                 onOpenSearch = actions::openSearch,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.width(110.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             // 收藏入口已合并进「历史」Tab（历史页顶部 ★收藏 筛选），顶栏不再放 ★ 图标。
@@ -321,14 +327,17 @@ internal fun MobileTopBar(
 internal fun MobileSourceDropdown(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
+    modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val mobileType = LocalMobileTypography.current
     val lines = state.apiLines
     val currentLine = state.selectedApiLine
     val shape = RoundedCornerShape(18.dp)
-    Box {
+    Box(modifier = modifier) {
         Surface(
             modifier = Modifier
+                .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(shape)
                 .clickable(enabled = lines.isNotEmpty(), role = Role.Button) { expanded = true }
@@ -354,10 +363,10 @@ internal fun MobileSourceDropdown(
                 Text(
                     text = currentLine?.name ?: "选择源",
                     color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = mobileType.bodyStrong,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 150.dp),
+                    modifier = Modifier.weight(1f),
                 )
                 Icon(
                     imageVector = Icons.Filled.ArrowDropDown,
@@ -409,6 +418,7 @@ internal fun MobileSearchEntry(
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mobileType = LocalMobileTypography.current
     val shape = RoundedCornerShape(18.dp)
     Surface(
         modifier = modifier
@@ -422,7 +432,7 @@ internal fun MobileSearchEntry(
         color = TvColors.SurfaceRaised,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -431,11 +441,11 @@ internal fun MobileSearchEntry(
                 tint = TvColors.TextSecondary,
                 modifier = Modifier.size(16.dp),
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = if (query.isNotBlank()) query else "搜索影片...",
+                text = if (query.isNotBlank()) query else "搜索",
                 color = if (query.isNotBlank()) TvColors.TextPrimary else TvColors.TextTertiary,
-                style = MaterialTheme.typography.labelMedium,
+                style = mobileType.body,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

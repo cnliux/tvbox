@@ -2,6 +2,7 @@ package com.tvbox.app.ui.settings
 
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.HistoryLayout
+import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,6 +59,22 @@ class SettingsCatalogTest {
 
         val search = AppSettings(hotWordCount = 30, searchSuggestionCount = 8)
         assertEquals(2, settingsCategoryDeviationCount(SettingsCategory.Search, search))
+    }
+
+    @Test
+    fun touchModeDeviationIgnoresTvOnlyLiveAndRemoteSettings() {
+        val settings = AppSettings(
+            liveNumberMatchRows = 9,
+            liveNumberSearchLimit = 50,
+            liveNumberAutoCommitMs = 3_000L,
+            liveRemoteDirectionMapping = LiveRemoteDirectionMapping.UP_DOWN_CHANNEL,
+        )
+        assertEquals(0, settingsCategoryDeviationCount(SettingsCategory.Live, settings, touchMode = true))
+        assertEquals(3, settingsCategoryDeviationCount(SettingsCategory.Live, settings, touchMode = false))
+        assertEquals(0, settingsCategoryDeviationCount(SettingsCategory.Controls, settings, touchMode = true))
+        assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.Controls, settings, touchMode = false))
+        assertEquals(0, settingsDeviationCount(settings, touchMode = true))
+        assertEquals(4, settingsDeviationCount(settings, touchMode = false))
     }
 
     @Test

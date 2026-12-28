@@ -9,6 +9,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.displayEpisodeTitle
 import com.tvbox.app.ui.history.HistoryTokens
+import com.tvbox.app.ui.theme.LocalMobileTypography
 
 /**
  * 状态行：显示"上次看到 第N集"。
@@ -29,12 +30,17 @@ fun StatusRow(item: WatchHistoryItem, favorited: Boolean = false) {
     }
 
     // 简化：海报底部 CoverTag 已负责"有更新/今日开播/已追平"状态标识，
-    // 右侧只显示观看进度，避免信息重复且节省横向空间（防止"上次看到..."被裁）。
+    // 右侧只显示观看进度；有来源名/进度时补在末尾，超长省略。
+    val base = if (favorited) "★收藏 · 上次看到 $epDisplay" else "上次看到 $epDisplay"
+    val suffix = listOfNotNull(
+        item.sourceName.takeIf { it.isNotBlank() },
+        item.progressPercent.takeIf { it > 0 }?.let { "$it%" },
+    ).joinToString(" · ")
     Text(
-        text = if (favorited) "★收藏 · 上次看到 $epDisplay" else "上次看到 $epDisplay",
-        fontSize = HistoryTokens.M.MetaSz,
+        text = if (suffix.isBlank()) base else "$base · $suffix",
+        style = LocalMobileTypography.current.secondary,
         color = if (favorited) HistoryTokens.DirtyAmber else HistoryTokens.Meta,
-        maxLines = 1,
+        maxLines = 3,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth(),
     )

@@ -54,11 +54,18 @@ internal val settingsNavigableCategories: List<SettingsCategory>
     get() = SettingsCategory.entries.filter { it != SettingsCategory.Overview }
 
 /** 所有分类偏离默认值的总项数（概览不计）。 */
-internal fun settingsDeviationCount(settings: AppSettings): Int =
-    SettingsCategory.entries.sumOf { settingsCategoryDeviationCount(it, settings) }
+internal fun settingsDeviationCount(
+    settings: AppSettings,
+    touchMode: Boolean = false,
+): Int =
+    SettingsCategory.entries.sumOf { settingsCategoryDeviationCount(it, settings, touchMode) }
 
 /** 单个分类内偏离默认值的设置项数量，用于主页/导航上的提示胶囊。 */
-internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings: AppSettings): Int {
+internal fun settingsCategoryDeviationCount(
+    category: SettingsCategory,
+    settings: AppSettings,
+    touchMode: Boolean = false,
+): Int {
     val d = AppSettings()
     return when (category) {
         SettingsCategory.Overview -> 0
@@ -109,7 +116,7 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.playerHiddenControls != d.playerHiddenControls,
             settings.playerHiddenControlsBySurface != d.playerHiddenControlsBySurface,
             settings.remoteKeyBindings != d.remoteKeyBindings,
-            settings.liveRemoteDirectionMapping != d.liveRemoteDirectionMapping,
+            !touchMode && settings.liveRemoteDirectionMapping != d.liveRemoteDirectionMapping,
         ).count { it }
 
         SettingsCategory.Search -> listOf(
@@ -152,9 +159,9 @@ internal fun settingsCategoryDeviationCount(category: SettingsCategory, settings
             settings.epgOutOfRangePolicy != d.epgOutOfRangePolicy,
             settings.dohMode != d.dohMode,
             settings.liveInfoBannerDurationMs != d.liveInfoBannerDurationMs,
-            settings.liveNumberMatchRows != d.liveNumberMatchRows,
-            settings.liveNumberSearchLimit != d.liveNumberSearchLimit,
-            settings.liveNumberAutoCommitMs != d.liveNumberAutoCommitMs,
+            !touchMode && settings.liveNumberMatchRows != d.liveNumberMatchRows,
+            !touchMode && settings.liveNumberSearchLimit != d.liveNumberSearchLimit,
+            !touchMode && settings.liveNumberAutoCommitMs != d.liveNumberAutoCommitMs,
             settings.kidsLockPinHash != d.kidsLockPinHash,
             settings.parentalLockEnabled != d.parentalLockEnabled,
         ).count { it }
@@ -238,7 +245,6 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Controls, "遥控器快捷键", "快捷键 遥控器 按键")
     add(SettingsCategory.Controls, "自定义键位绑定", "键位 映射 遥控 key")
     add(SettingsCategory.Controls, "遥控器预设与迁移", "预设 导入 导出 remote")
-    add(SettingsCategory.Controls, "直播遥控方向键", "直播 换台 方向键 遥控")
 
     // 搜索与 AI
     add(SettingsCategory.Search, "AI 找片", "ai 智能 搜索 描述")
@@ -254,23 +260,19 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Search, "搜索历史保留", "搜索记录 保留 天数 清理")
 
     // 数据源与网络
-    add(SettingsCategory.Sources, "账号登录", "哔哩哔哩 b站 网盘 登录 cookie")
     add(SettingsCategory.Sources, "订阅仓库", "订阅 多订阅 合并 切换 同步")
     add(SettingsCategory.Sources, "解析接口", "parse 解析 json 兜底")
-    add(SettingsCategory.Sources, "源管理", "视频源 直播源 iptv m3u 平台直播")
     add(SettingsCategory.Sources, "自定义 User-Agent", "ua user agent 请求头")
     add(SettingsCategory.Sources, "音乐封面 API", "音乐 封面 背景音乐")
     add(SettingsCategory.Sources, "源探测超时", "超时 探测 timeout")
     add(SettingsCategory.Sources, "多源并发数", "并发 线程 数量 parallel")
     add(SettingsCategory.Sources, "源失败熔断", "熔断 失败 休眠 circuit")
     add(SettingsCategory.Sources, "视频源健康管理", "体检 健康 测速")
-    add(SettingsCategory.Sources, "自动刷新订阅源", "启动 刷新 订阅 auto refresh")
+    add(SettingsCategory.Sources, "打开 App 自动刷新订阅源", "启动 刷新 订阅 auto refresh 自动刷新订阅源")
     add(SettingsCategory.Sources, "UA 作用域", "ua 统一 分工 scope")
     add(SettingsCategory.Sources, "导出 UA 脱敏", "ua 脱敏 导出")
-    add(SettingsCategory.Sources, "网络诊断", "诊断 doh hosts proxy 代理 网络 生效")
 
     // 直播
-    add(SettingsCategory.Live, "EPG 节目单", "节目单 节目指南 epg")
     add(SettingsCategory.Live, "EPG 缓存时长", "节目单 缓存 epg")
     add(SettingsCategory.Live, "EPG 时区", "时区 节目单 epg")
     add(SettingsCategory.Live, "EPG 地址", "节目单 地址 url epg")
@@ -292,7 +294,6 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Data, "历史布局", "历史 卡片 紧凑 网格 布局")
     add(SettingsCategory.Data, "封面更新角标", "历史 更新 角标 封面")
     add(SettingsCategory.Data, "访客模式", "游客模式 隐身 不记录 重启失效")
-    add(SettingsCategory.Data, "节目提醒", "预约 提醒 开播 epg")
     add(SettingsCategory.Data, "更新前自动导出设置", "备份 设置 导出 更新")
     add(SettingsCategory.Data, "回滚包保留", "回滚 旧版本 保留")
     add(SettingsCategory.Data, "强提醒仅安全/播放阻断级", "更新提醒 强提醒")
@@ -304,8 +305,6 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.About, "开源协议", "gplv3 许可 license")
     add(SettingsCategory.About, "开源许可", "第三方 依赖 许可证 oss")
     add(SettingsCategory.About, "隐私政策", "隐私 privacy")
-    add(SettingsCategory.About, "下载线路状态", "下载 cdn 线路 状态")
-    add(SettingsCategory.About, "启动耗时", "启动 耗时 性能 启动时间")
 }
 
 /** 按关键词过滤设置索引：多个关键词按空格分词后取交集，忽略大小写。 */

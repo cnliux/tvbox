@@ -2,13 +2,16 @@ package com.tvbox.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -196,13 +199,21 @@ fun EpgReminderRowAction(
     val existing = remember(state.epgReminders, channel, program) {
         actions.epgReminderFor(channel, program)
     }
-    // 轻量可点击文本：TextButton 的 48dp 最小高度会把节目单行撑高、破坏列表密度。
-    Text(
-        text = if (existing != null) "已预约" else "预约",
-        style = MaterialTheme.typography.labelSmall,
-        color = if (existing != null) TvColors.Accent else Color.White.copy(alpha = 0.75f),
+    // 轻量文本外观 + 48dp 透明热区：视觉仍紧凑，触摸/读屏都按按钮处理。
+    Box(
         modifier = Modifier
-            .clickable { actions.toggleEpgReminder(channel, program) }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                actions.toggleEpgReminder(channel, program)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (existing != null) "已预约" else "预约",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (existing != null) TvColors.Accent else Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
 }

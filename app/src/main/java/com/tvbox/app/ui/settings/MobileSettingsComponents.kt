@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -58,6 +57,8 @@ import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.components.DangerConfirmDialog
+import com.tvbox.app.ui.theme.LocalMobileTypography
+import com.tvbox.app.ui.theme.MobileDimens
 import com.tvbox.app.ui.theme.TvColors
 
 internal data class MobileSettingsGroup(
@@ -103,6 +104,7 @@ private fun subscriptionSyncLabel(ms: Long): String = if (ms <= 0L) {
 
 @Composable
 internal fun MobileSettingsGroupLabel(text: String, modifier: Modifier = Modifier) {
+    val mobileType = LocalMobileTypography.current
     Row(
         modifier = modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -118,8 +120,8 @@ internal fun MobileSettingsGroupLabel(text: String, modifier: Modifier = Modifie
         Text(
             text = text,
             color = TvColors.TextSecondary,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
+            style = mobileType.secondary,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -131,12 +133,13 @@ internal fun MobileSubscriptionHeroCard(
     onSync: () -> Unit,
     onAdd: () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     val subs = state.appSettings.subscriptionSources
     val active = subs.firstOrNull { it.id == state.appSettings.activeSubscriptionId } ?: subs.firstOrNull()
     val health = active?.healthState ?: SubscriptionHealth.Unknown
     val healthColor = subscriptionHealthColor(health)
     val busy = state.source.importing
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -151,8 +154,8 @@ internal fun MobileSubscriptionHeroCard(
                 ),
             )
             .border(1.dp, TvColors.Accent.copy(alpha = 0.24f), shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -176,13 +179,12 @@ internal fun MobileSubscriptionHeroCard(
                 Text(
                     text = "当前订阅",
                     color = TvColors.TextTertiary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = mobileType.secondary,
                 )
                 Text(
                     text = active?.name?.takeIf { it.isNotBlank() } ?: "未选择订阅",
                     color = TvColors.TextPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = mobileType.cardTitle,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -205,7 +207,7 @@ internal fun MobileSubscriptionHeroCard(
                     Text(
                         text = subscriptionHealthLabel(health),
                         color = healthColor,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = mobileType.caption,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -215,20 +217,20 @@ internal fun MobileSubscriptionHeroCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MobileHeroStat("视频源", "${active.videoCount}", Modifier.weight(1f))
                 MobileHeroStat("直播源", "${active.liveCount}", Modifier.weight(1f))
-                MobileHeroStat("上次同步", subscriptionSyncLabel(active.lastFetchedAtMs), Modifier.weight(1f))
+                MobileHeroStat("上次", subscriptionSyncLabel(active.lastFetchedAtMs), Modifier.weight(1f))
             }
             if (state.appSettings.mergeMultiSourceEnabled) {
                 Text(
                     text = "多订阅合并已开启：切换订阅会关闭合并并固定到所选订阅",
                     color = TvColors.Warning,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = mobileType.secondary,
                 )
             }
         } else {
             Text(
                 text = "粘贴订阅地址导入后自动设为当前订阅；支持 JSON / TVBox 与加密订阅",
                 color = TvColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
+                style = mobileType.secondary,
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -252,7 +254,7 @@ internal fun MobileSubscriptionHeroCard(
             Text(
                 text = message,
                 color = TvColors.TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
+                style = mobileType.secondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -262,23 +264,26 @@ internal fun MobileSubscriptionHeroCard(
 
 @Composable
 private fun MobileHeroStat(label: String, value: String, modifier: Modifier = Modifier) {
+    val mobileType = LocalMobileTypography.current
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(TvColors.SurfaceRaised.copy(alpha = 0.55f))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
         Text(
             text = label,
             color = TvColors.TextTertiary,
-            style = MaterialTheme.typography.labelSmall,
+            style = mobileType.caption,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
             color = TvColors.TextPrimary,
-            style = MaterialTheme.typography.bodySmall,
+            style = mobileType.secondary,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -294,6 +299,7 @@ private fun MobileHeroButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mobileType = LocalMobileTypography.current
     val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
@@ -326,7 +332,7 @@ private fun MobileHeroButton(
                 primary -> Color(0xFF101418)
                 else -> TvColors.TextPrimary
             },
-            style = MaterialTheme.typography.labelMedium,
+            style = mobileType.chip,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
@@ -342,8 +348,8 @@ internal fun MobileQuickActionGrid(
     onCheckUpdate: () -> Unit,
     onOpenStorageCleanup: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MobileQuickActionTile(
                 icon = Icons.Default.Phone,
                 label = "远程管理",
@@ -386,7 +392,8 @@ private fun MobileQuickActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val mobileType = LocalMobileTypography.current
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
     Row(
         modifier = modifier
             .heightIn(min = 64.dp)
@@ -394,13 +401,13 @@ private fun MobileQuickActionTile(
             .background(TvColors.Surface)
             .border(1.dp, TvColors.Border.copy(alpha = 0.4f), shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(34.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(tint.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
@@ -409,14 +416,13 @@ private fun MobileQuickActionTile(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
         Text(
             text = label,
             color = TvColors.TextPrimary,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
+            style = mobileType.chip,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -430,7 +436,8 @@ internal fun MobileSearchHighlightBanner(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val mobileType = LocalMobileTypography.current
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -450,7 +457,7 @@ internal fun MobileSearchHighlightBanner(
         Text(
             text = "已定位：$title",
             color = TvColors.TextPrimary,
-            style = MaterialTheme.typography.bodySmall,
+            style = mobileType.secondary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -458,7 +465,7 @@ internal fun MobileSearchHighlightBanner(
         Text(
             text = "关闭",
             color = TvColors.Accent,
-            style = MaterialTheme.typography.labelMedium,
+            style = mobileType.chip,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
@@ -476,6 +483,7 @@ internal fun MobileSubscriptionSwitcherSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val mobileType = LocalMobileTypography.current
     var urlDraft by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<SubscriptionSource?>(null) }
     val subs = state.appSettings.subscriptionSources
@@ -500,13 +508,12 @@ internal fun MobileSubscriptionSwitcherSheet(
                         Text(
                             text = "切换订阅",
                             color = TvColors.TextPrimary,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
+                            style = mobileType.pageTitle,
                         )
                         Text(
                             text = "选择当前使用的订阅；切换后会重新拉取并固定到该订阅",
                             color = TvColors.TextSecondary,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = mobileType.secondary,
                         )
                     }
                     TextButton(onClick = onDismiss) {
@@ -523,7 +530,7 @@ internal fun MobileSubscriptionSwitcherSheet(
                     Text(
                         text = message,
                         color = TvColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = mobileType.secondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -549,8 +556,7 @@ internal fun MobileSubscriptionSwitcherSheet(
                         Text(
                             text = "多订阅合并",
                             color = TvColors.TextPrimary,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
+                            style = mobileType.bodyStrong,
                         )
                         Text(
                             text = if (state.appSettings.mergeMultiSourceEnabled) {
@@ -559,7 +565,7 @@ internal fun MobileSubscriptionSwitcherSheet(
                                 "关闭：仅加载当前订阅的源"
                             },
                             color = TvColors.TextSecondary,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = mobileType.secondary,
                         )
                     }
                     Switch(
@@ -573,10 +579,10 @@ internal fun MobileSubscriptionSwitcherSheet(
                     Text(
                         text = "还没有订阅。在下方粘贴订阅地址或配置内容即可导入并设为当前订阅。",
                         color = TvColors.TextSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = mobileType.body,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(MobileDimens.CardRadius))
                             .background(TvColors.Surface)
                             .padding(16.dp),
                     )
@@ -607,13 +613,12 @@ internal fun MobileSubscriptionSwitcherSheet(
                     Text(
                         text = "添加 / 更换订阅地址",
                         color = TvColors.TextPrimary,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        style = mobileType.cardTitle,
                     )
                     Text(
                         text = "支持 JSON / TVBox 格式与加密订阅；同一地址重复导入不会产生副本",
                         color = TvColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = mobileType.secondary,
                     )
                     OutlinedTextField(
                         value = urlDraft,
@@ -663,7 +668,8 @@ private fun MobileSubscriptionOption(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val mobileType = LocalMobileTypography.current
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
     val healthColor = subscriptionHealthColor(sub.healthState)
     var deleteConfirm by remember(sub.id) { mutableStateOf(false) }
     Column(
@@ -692,8 +698,7 @@ private fun MobileSubscriptionOption(
             Text(
                 text = sub.name,
                 color = TvColors.TextPrimary,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = mobileType.cardTitle,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -702,7 +707,7 @@ private fun MobileSubscriptionOption(
                 Text(
                     text = "当前",
                     color = TvColors.Accent,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = mobileType.caption,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -714,7 +719,7 @@ private fun MobileSubscriptionOption(
         Text(
             text = "视频 ${sub.videoCount} · 直播 ${sub.liveCount} · ${subscriptionHealthLabel(sub.healthState)} · ${subscriptionSyncLabel(sub.lastFetchedAtMs)}",
             color = TvColors.TextSecondary,
-            style = MaterialTheme.typography.bodySmall,
+            style = mobileType.secondary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -722,7 +727,7 @@ private fun MobileSubscriptionOption(
             Text(
                 text = sub.url,
                 color = TvColors.TextTertiary,
-                style = MaterialTheme.typography.bodySmall,
+                style = mobileType.caption,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

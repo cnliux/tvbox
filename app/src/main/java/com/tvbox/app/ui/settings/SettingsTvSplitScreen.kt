@@ -106,7 +106,6 @@ import com.tvbox.app.domain.UpdateChannel
 import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.LiveInfoBannerDuration
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
-import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.CustomParseLine
 import com.tvbox.app.ui.EpgReminderSettingsSection
 import com.tvbox.app.ui.PinPadDialog
@@ -429,7 +428,7 @@ private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         // 字体缩放：由 MainActivity 的 TVBoxTheme 全局生效，手机/TV 共用同一档位。
         TvAChoiceChipsRow(
             title = "字体缩放",
-            subtitle = "整体缩放设置页文字",
+            subtitle = "全局字号与行高按比例缩放",
             options = TvFontScale.entries,
             selected = state.appSettings.fontScale,
             label = { it.displayName },
@@ -574,7 +573,7 @@ private fun TvPlaybackDetail(
         SettingsGroupDivider()
         TvATextEditorRow(
             title = "硬解设备白名单",
-            subtitle = "逗号分隔的 Build.MODEL 前缀；仅「优先硬解」策略下生效，留空不限制",
+            subtitle = "逗号分隔的 Build.MODEL 前缀；仅「优先硬解」策略下生效，留空表示不限制",
             value = state.appSettings.decoderDeviceWhitelist,
             onSave = actions::updateDecoderDeviceWhitelist,
         )
@@ -1022,7 +1021,7 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             },
             options = listOf("clip", "next", "blank"),
             selected = state.appSettings.epgOutOfRangePolicy,
-            label = { when (it) { "next" -> "下一档"; "blank" -> "留空"; else -> "裁剪" } },
+            label = { when (it) { "next" -> "显示下一档"; "blank" -> "留空"; else -> "裁剪到最近档" } },
             onSelect = { v -> actions.updateAppSettings { it.copy(epgOutOfRangePolicy = v) } },
         )
         SettingsGroupDivider()
@@ -1095,11 +1094,11 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             title = "少儿锁",
             subtitle = when {
                 state.appSettings.parentalLockEnabled && kidsLockConfigured ->
-                    "已开启 · 遥控 4/5 入口需 PIN，仅保存 PIN 摘要"
+                    "已开启 · 遥控 4/5（电视直播/平台直播）入口需 PIN，仅保存 PIN 摘要"
                 state.appSettings.parentalLockEnabled ->
                     "已开启 · PIN 尚未设置，请点「设置」"
                 else ->
-                    "关闭 · 开启后遥控 4/5（电视直播/平台直播）入口需 PIN"
+                    "关闭 · 设置 4 位数字 PIN 后开启，开启后遥控 4/5 入口需 PIN"
             },
         ) {
             Row(
@@ -1149,7 +1148,7 @@ private fun TvSourcesDetail(
     TvASection("账号登录") {
         val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
         TvAButtonRow(
-            title = "哔哩哔哩",
+            title = "哔哩哔哩登录",
             subtitle = if (biliLoggedIn) {
                 "已登录 · 演唱会/相声小品/戏曲/教育等站点可用会员解析"
             } else {
@@ -1425,13 +1424,10 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
             onCheckedChange = actions::updateHomeContinueWatching,
         )
         SettingsGroupDivider()
-        TvAChoiceChipsRow(
+        TvAValueRow(
             title = "历史布局",
             subtitle = "仅影响手机端历史页的封面展示密度",
-            options = HistoryLayout.entries,
-            selected = state.appSettings.historyLayout,
-            label = { it.displayName },
-            onSelect = actions::updateHistoryLayout,
+            value = state.appSettings.historyLayout.displayName,
         )
         SettingsGroupDivider()
         TvASwitchRow(

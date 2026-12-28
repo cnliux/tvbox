@@ -105,7 +105,7 @@ private fun FavoriteEntryRow(
     ) {
         PosterImage(
             url = entry.posterUrl,
-            kind = PosterKind.CARD,
+            kind = if (LocalTouchMode.current) PosterKind.CARD_SMALL else PosterKind.CARD,
             contentDescription = null,
             modifier = Modifier.width(80.dp).height(120.dp).clip(RoundedCornerShape(8.dp)),
         )

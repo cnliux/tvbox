@@ -43,8 +43,9 @@ object PlayerControlLayout {
             PlayerControlButton.Url,
             PlayerControlButton.Settings,
         ),
-        // 电视直播：直播不可 seek / 无倍速，重点是换台、换线、收藏；画面/信息/地址默认隐藏。
+        // 电视直播：直播不可 seek / 无倍速，重点是换台、换线、收藏、投屏；画面/信息/地址默认隐藏。
         PlayerSurface.LiveTv to listOf(
+            PlayerControlButton.Cast,
             PlayerControlButton.Favorite,
             PlayerControlButton.Lines,
             PlayerControlButton.Resize,
@@ -55,6 +56,7 @@ object PlayerControlLayout {
         // 平台直播：房间切换由核心「上一个/下一个」承担，调试/重连档位由页面 actions 注入。
         PlayerSurface.PlatformLive to listOf(
             PlayerControlButton.Cast,
+            PlayerControlButton.Favorite,
             PlayerControlButton.Lines,
             PlayerControlButton.Resize,
             PlayerControlButton.Info,

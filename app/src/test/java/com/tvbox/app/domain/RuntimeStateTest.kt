@@ -2,47 +2,20 @@ package com.tvbox.app.domain
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 设置摘要 / 频道列表运行层 / OTA CDN 状态行三组纯函数的回归。 */
+/** 危险操作 / 频道列表运行层 / OTA CDN 状态行三组纯函数的回归。 */
 class RuntimeStateTest {
 
-    // ------------------------------------------------------------ 设置页
-
-    @Test
-    fun settingsSummaryCountsEntriesAndEmptyGroups() {
-        val entries = listOf(
-            SettingEntry("speed", SettingGroup.Playback, "默认倍速", "1.0x"),
-            SettingEntry("scale", SettingGroup.Playback, "画面比例"),
-            SettingEntry("font_scale", SettingGroup.Appearance, "字号", "正常"),
-        )
-        val summary = buildSettingsPageSummary(entries)
-        assertEquals(3, summary.totalEntries)
-        assertEquals(5, summary.groups.size)
-        assertEquals(3, summary.emptyGroups.size)
-        assertEquals("默认倍速：1.0x", settingRowLabel(entries[0]))
-        assertEquals("画面比例：未设置", settingRowLabel(entries[1]))
-    }
-
-    @Test
-    fun groupSummaryReportsMissingValues() {
-        val state = buildSettingGroups(
-            listOf(
-                SettingEntry("a", SettingGroup.Playback, "A", "1"),
-                SettingEntry("b", SettingGroup.Playback, "B"),
-            ),
-        ).first()
-        assertEquals("2 项 · 1 项未设置", settingGroupSummary(state))
-    }
+    // ------------------------------------------------------------ 危险操作
 
     @Test
     fun dangerousActionRequiresConfirmation() {
-        assertNotNull(pendingDangerousConfirmation(DangerousAction.ClearSources, false))
-        assertNull(pendingDangerousConfirmation(DangerousAction.ClearHistory, true))
-        assertTrue(requiresSecondConfirmation(DangerousAction.ClearSources))
+        DangerousAction.entries.forEach { action ->
+            assertTrue(dangerousActionConfirmation(action).contains("无法"))
+        }
         assertTrue(dangerousActionConfirmation(DangerousAction.ClearHistory).contains("无法恢复"))
     }
 

@@ -44,6 +44,9 @@ enum class PosterKind(
     /** 首页/搜索/历史的列表卡片（2:3 竖版海报）。 */
     CARD("card", 240.dp, 360.dp),
 
+    /** 手机端小卡/历史列表（2:3 竖版海报），避免按 CARD 档过采样。 */
+    CARD_SMALL("card_small", 120.dp, 180.dp),
+
     /** 频道 logo（方形）。 */
     CHANNEL_LOGO("clogo", 96.dp, 96.dp),
 
@@ -80,7 +83,8 @@ fun PosterImage(
     val imageLoader = rememberTvImageLoader()
     val widthPx = with(density) { kind.widthDp.toPx() }.roundToInt().coerceAtLeast(1)
     val heightPx = with(density) { kind.heightDp.toPx() }.roundToInt().coerceAtLeast(1)
-    val request = remember(url, kind, widthPx, heightPx, configure) {
+    // configure lambda 每次重组都会新建；请求 key 只依赖稳定输入，避免同一张图反复重建请求。
+    val request = remember(url, kind, widthPx, heightPx) {
         ImageRequest.Builder(context)
             .data(url)
             .size(widthPx, heightPx)

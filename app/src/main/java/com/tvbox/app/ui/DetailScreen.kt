@@ -1,5 +1,6 @@
 ﻿package com.tvbox.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -20,16 +21,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -41,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -54,6 +63,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,18 +76,21 @@ import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.displayEpisodeTitle
 import com.tvbox.app.domain.resumePositionForEpisode
-import com.tvbox.app.ui.components.CategoryPill
 import com.tvbox.app.ui.components.CollapsibleDescription
 import com.tvbox.app.ui.components.EmptyState
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.components.InfoLine
 import com.tvbox.app.ui.components.LoadingState
+import com.tvbox.app.ui.components.MobileSortSegmented
 import com.tvbox.app.ui.components.NewEpisodeBadge
 import com.tvbox.app.ui.components.PageSurface
 import com.tvbox.app.ui.components.PosterImage
 import com.tvbox.app.ui.components.SmallMeta
+import com.tvbox.app.ui.components.TvFocusableSurface
 import com.tvbox.app.ui.components.tvFocusScale
+import com.tvbox.app.ui.theme.LocalMobileTypography
+import com.tvbox.app.ui.theme.MobileDimens
 import com.tvbox.app.ui.theme.TvLayout
 
 /** 选集网格顶部「选集/排序」行占用的 item 数，用于把选集下标换算成网格 item 下标。 */
@@ -92,12 +105,12 @@ fun DetailScreen(
     val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
     PageSurface(
         contentPadding = PaddingValues(
-            horizontal = if (isMobile) 16.dp else 28.dp,
-            vertical = 24.dp,
+            horizontal = if (isMobile) MobileDimens.PageHorizontalPadding else 24.dp,
+            vertical = if (isMobile) 8.dp else 20.dp,
         ),
     ) { padding ->
         when {
-            state.detailLoading -> LoadingState(text = "正在加载详情", modifier = Modifier.padding(padding))
+            state.detailLoading -> LoadingState(text = "正在加载详情", modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(padding))
             state.detailError != null -> ErrorState(
                 message = state.detailError,
                 onRetry = actions::retryCurrent,
@@ -105,7 +118,7 @@ fun DetailScreen(
                 title = "详情加载失败",
                 secondaryActionLabel = "返回",
                 onSecondaryAction = { actions.goBack() },
-                modifier = Modifier.padding(padding),
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(padding),
             )
             // 这里不是「可重试」的错误：详情为空时重试只会拿同一请求再查一次，
             // 正确动作是退回来源页重新选择影片，因此用空态而不是带「重试」按钮的错误态。
@@ -114,7 +127,7 @@ fun DetailScreen(
                 subtitle = "请返回列表重新选择影片",
                 actionLabel = "返回",
                 onAction = actions::goBack,
-                modifier = Modifier.padding(padding),
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(padding),
             )
             else -> {
                 val movie = state.detailMovie
@@ -126,7 +139,7 @@ fun DetailScreen(
                         .padding(padding),
                 ) {
                     val compact = isMobile || maxHeight < 560.dp
-                    val posterWidth = if (compact) 118.dp else 210.dp
+                    val posterWidth = if (compact) 104.dp else 210.dp
                     val horizontalGap = if (compact) 16.dp else 28.dp
                     val descriptionLines = if (compact) 2 else 5
                     val sectionGap = if (compact) 12.dp else 24.dp
@@ -186,6 +199,10 @@ fun DetailScreen(
                                                     SmallMeta(movie.typeName)
                                                     SmallMeta(movie.year)
                                                     SmallMeta(movie.remarks)
+                                                }
+                                                if (movie.playSources.size > 1) {
+                                                    Spacer(modifier = Modifier.height(8.dp))
+                                                    DetailSourceSelector(movie, state, actions)
                                                 }
                                             }
                                             Column(horizontalAlignment = Alignment.End) {
@@ -285,6 +302,7 @@ private fun MobileDetailContent(
     horizontalGap: Dp,
     sectionGap: Dp,
 ) {
+    val type = LocalMobileTypography.current
     val selectedSource = movie.playSources.getOrNull(state.selectedSourceIndex)
     val canPlay = selectedSource?.episodes?.isNotEmpty() == true
     val detailHint = detailNewEpisodeHint(
@@ -292,14 +310,45 @@ private fun MobileDetailContent(
         currentEpisodeTotal = selectedSource?.episodes?.size ?: 0,
         historyItems = state.historyItems,
     )
+    val resumeMs = resumePositionForEpisode(
+        movie = movie,
+        historyItems = state.historyItems,
+        sourceIndex = state.selectedSourceIndex,
+        episodeIndex = state.selectedEpisodeIndex,
+    )
     EpisodeGrid(
         source = selectedSource,
         selectedEpisodeIndex = state.selectedEpisodeIndex,
         episodeSortReverse = state.appSettings.episodeSortReverse,
         onToggleSort = { actions.toggleEpisodeSortReverse() },
-        // 头部信息作为首项参与同一次滚动，避免嵌套滚动把影片信息裁掉。
         header = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MobileDimens.MinTouchTarget),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = actions::goBack,
+                        modifier = Modifier.size(MobileDimens.MinTouchTarget),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = TvColors.TextPrimary,
+                        )
+                    }
+                    Text(
+                        text = movie.name,
+                        style = type.cardTitle,
+                        color = TvColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     PosterImage(
                         movie = movie,
@@ -311,8 +360,8 @@ private fun MobileDetailContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = movie.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
+                            style = type.heroTitle,
+                            color = TvColors.TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -325,87 +374,95 @@ private fun MobileDetailContent(
                             SmallMeta(movie.year)
                             SmallMeta(movie.remarks)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val resumeMs = resumePositionForEpisode(
-                            movie = movie,
-                            historyItems = state.historyItems,
-                            sourceIndex = state.selectedSourceIndex,
-                            episodeIndex = state.selectedEpisodeIndex,
-                        )
-                        Button(
-                            onClick = {
-                                // 详情页不内嵌播放：点击直接进全屏 Player 屏。
-                                actions.openPlayer(
-                                    state.selectedSourceIndex,
-                                    state.selectedEpisodeIndex,
-                                    resumeMs,
-                                )
-                            },
-                            enabled = canPlay,
-                        ) {
-                            Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
-                        }
                     }
                 }
+                if (movie.playSources.size > 1) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    DetailSourceSelector(movie, state, actions)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        // 详情页不内嵌播放：点击直接进全屏 Player 屏。
+                        actions.openPlayer(
+                            state.selectedSourceIndex,
+                            state.selectedEpisodeIndex,
+                            resumeMs,
+                        )
+                    },
+                    enabled = canPlay,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MobileDimens.MinTouchTarget),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放",
+                        style = type.button,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
-                // 收藏/追更/返回 从海报右侧窄列里移出，独占整行并三等分：
-                // 窄列宽度约等于屏宽减海报与间距，四个按钮同放 FlowRow 会换行，把这三个竖着排列；
-                // 放到全宽 Row 后，任意屏宽/大字号下都保持一行，按钮文字也不会被挤压省略。
+                // 返回已上移到顶部返回栏；收藏/追更改为次级描边按钮，避免与播放主按钮抢视觉。
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
+                    OutlinedButton(
                         onClick = { actions.toggleFavorite(movie) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = MobileDimens.MinTouchTarget),
+                        border = BorderStroke(1.dp, TvColors.Border),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     ) {
                         Text(
                             text = if (actions.followStateOf(movie) == FollowState.Favorite) "取消收藏" else "收藏",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Button(
-                        onClick = { actions.toggleFollowing(movie) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) {
-                        Text(
-                            text = if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更",
+                            style = type.button,
+                            color = TvColors.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     OutlinedButton(
-                        onClick = actions::goBack,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        onClick = { actions.toggleFollowing(movie) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = MobileDimens.MinTouchTarget),
+                        border = BorderStroke(1.dp, TvColors.Border),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     ) {
-                        Text("返回", maxLines = 1)
+                        Text(
+                            text = if (actions.followStateOf(movie) == FollowState.Following) "取消追更" else "追更",
+                            style = type.button,
+                            color = TvColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(sectionGap))
-                // 影片信息全宽展示，不再挤在海报右侧的窄列里被省略号截断。
-                if (movie.actor.isNotBlank()) InfoLine(label = "主演", value = movie.actor)
-                if (movie.language.isNotBlank()) InfoLine(label = "语言", value = movie.language)
-                Spacer(modifier = Modifier.height(8.dp))
-                // 简介默认折叠：长简介会把选集挤出首屏，展开后跟随整页滚动。
-                // 手机版把导演/地区一并收进这个折叠区，减少首屏占用；主演/语言保持常显。
-                val foldedMeta = buildList {
-                    if (movie.director.isNotBlank()) add("导演" to movie.director)
-                    if (movie.area.isNotBlank()) add("地区" to movie.area)
-                }
-                CollapsibleDescription(
+            }
+        },
+        footer = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "影片信息",
+                    style = type.sectionTitle,
+                    color = TvColors.TextPrimary,
+                )
+                MobileInfoGrid(movie)
+                MobileCollapsibleDescriptionCard(
+                    title = "剧情简介",
                     text = movie.description.ifBlank { "暂无简介" },
                     collapsedLines = 3,
-                    extra = if (foldedMeta.isEmpty()) null else {
-                        {
-                            foldedMeta.forEach { (label, value) ->
-                                InfoLine(label = label, value = value)
-                            }
-                        }
-                    },
                 )
             }
         },
@@ -422,6 +479,134 @@ private fun MobileDetailContent(
         updateScheduleLabel = detailUpdateScheduleLabel(movie, state.historyItems),
         onNavigateToNewEpisode = actions.newEpisodeNavigateAction(movie, state.historyItems, state.selectedSourceIndex),
     )
+}
+
+@Composable
+private fun MobileInfoGrid(movie: Movie) {
+    val rows = mobileMovieKeyInfoRows(movie)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                pair.forEach { (label, value) ->
+                    MobileInfoCell(label = label, value = value, modifier = Modifier.weight(1f))
+                }
+                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileInfoCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    val type = LocalMobileTypography.current
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = type.caption,
+            color = TvColors.TextTertiary,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = type.body,
+            color = TvColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+internal fun mobileMovieKeyInfoRows(movie: Movie): List<Pair<String, String>> = listOf(
+    "导演" to movie.director.ifBlank { "—" },
+    "主演" to movie.actor.ifBlank { "—" },
+    "地区" to movie.area.ifBlank { "—" },
+    "语言" to movie.language.ifBlank { "—" },
+    "年份" to movie.year.ifBlank { "—" },
+    "类型" to movie.typeName.ifBlank { "—" },
+)
+
+internal fun mobileDescriptionToggleLabel(expanded: Boolean): String = if (expanded) "收起" else "展开"
+
+@Composable
+private fun MobileCollapsibleDescriptionCard(
+    title: String,
+    text: String,
+    collapsedLines: Int,
+) {
+    val type = LocalMobileTypography.current
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
+    var hasOverflow by remember(text) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = TvColors.Surface,
+        border = BorderStroke(1.dp, TvColors.Border.copy(alpha = 0.4f)),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = type.sectionTitle,
+                    color = TvColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (expanded || hasOverflow) {
+                    TextButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.heightIn(min = MobileDimens.MinTouchTarget),
+                    ) {
+                        Text(
+                            text = if (expanded) "收起" else "展开",
+                            style = type.button,
+                            color = TvColors.Accent,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = text,
+                style = type.body,
+                color = TvColors.TextSecondary,
+                maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result -> hasOverflow = result.hasVisualOverflow },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MobileInfoLine(label: String, value: String) {
+    val type = LocalMobileTypography.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.width(48.dp),
+            style = type.secondary,
+            color = TvColors.TextTertiary,
+        )
+        Text(
+            text = value,
+            modifier = Modifier.weight(1f),
+            style = type.body,
+            color = TvColors.TextPrimary,
+        )
+    }
 }
 
 /** 详情页「每周几更新」推断文案：来自历史条目累积的更新日观察；无结论返回 null。 */
@@ -473,12 +658,83 @@ private fun TvBoxViewModel.newEpisodeNavigateAction(
 }
 
 @Composable
+private fun DetailSourceSelector(
+    movie: Movie,
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+) {
+    val touchMode = LocalTouchMode.current
+    val mobileType = LocalMobileTypography.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "线路",
+            style = if (touchMode) mobileType.secondary else MaterialTheme.typography.labelSmall,
+            color = TvColors.TextSecondary,
+        )
+        val sourceRowState = rememberLazyListState()
+        LaunchedEffect(state.selectedSourceIndex, movie.playSources.size) {
+            if (state.selectedSourceIndex in movie.playSources.indices) {
+                sourceRowState.scrollToItem((state.selectedSourceIndex - 1).coerceAtLeast(0))
+            }
+        }
+        LazyRow(
+            state = sourceRowState,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(movie.playSources.size, key = { it }) { index ->
+                val source = movie.playSources[index]
+                val selected = index == state.selectedSourceIndex
+                val shape = RoundedCornerShape(50)
+                var focused by remember { mutableStateOf(false) }
+                val container = when {
+                    selected -> TvColors.AccentSoft
+                    focused -> TvColors.SurfaceRaised
+                    else -> TvColors.Surface
+                }
+                val content = if (selected) TvColors.AccentStrong else TvColors.TextPrimary
+                Surface(
+                    modifier = Modifier
+                        .tvFocusScale(shape = shape)
+                        .clip(shape)
+                        .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                        .clickable(role = Role.Button) { actions.selectDetailSource(index) }
+                        .semantics {
+                            contentDescription = "线路 ${index + 1} ${source.name}"
+                            stateDescription = if (selected) "已选中" else "未选中"
+                        }
+                        .focusable(),
+                    shape = shape,
+                    color = container,
+                    contentColor = content,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = source.name.ifBlank { "线路 ${index + 1}" },
+                            style = if (touchMode) mobileType.chip else MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EpisodeGrid(
     source: PlaySource?,
     selectedEpisodeIndex: Int,
     episodeSortReverse: Boolean = false,
     onToggleSort: () -> Unit = {},
     header: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
     onEpisode: (Int) -> Unit,
     modifier: Modifier = Modifier,
     /** 上次离开详情页时的滚动位置；-1 表示无记忆，回落到"滚到选中集"。 */
@@ -519,6 +775,11 @@ private fun EpisodeGrid(
                     Text("当前播放源暂无剧集", color = TvColors.TextSecondary)
                 }
             }
+            footer?.let { footerContent ->
+                item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    footerContent()
+                }
+            }
         }
         return
     }
@@ -540,6 +801,7 @@ private fun EpisodeGrid(
     // 触摸模式（手机）由用户自己点选集，不主动抢焦点；否则进详情页会莫名出现焦点框，
     // 从播放页返回时还会把用户已滚动的位置拉回选中集。
     val touchMode = LocalTouchMode.current
+    val mobileType = LocalMobileTypography.current
 
     // 仅依赖选中下标时，正倒序切换/换线路后下标可能不变，effect 不会重跑，
     // 导致新列表未滚动到选中集、焦点也留在已重建的旧请求器上。
@@ -587,43 +849,52 @@ private fun EpisodeGrid(
             }
         }
         item(key = "episode-header", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "选集（共 ${episodes.size} 集）",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "选集（${episodes.size}）",
+                        style = if (touchMode) mobileType.sectionTitle else MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                     )
-                    // 新剧集醒目提示与 TV/手机历史卡片同文案、同颜色，一眼看出「更到第几集」。
-                    newEpisodeHint?.let {
-                        NewEpisodeBadge(
-                            hint = it,
-                            large = !LocalTouchMode.current,
-                            onNavigate = onNavigateToNewEpisode,
-                        )
-                    }
-                    updateScheduleLabel?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TvColors.Accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Spacer(Modifier.width(8.dp))
+                    EpisodeSortToggle(
+                        reverse = episodeSortReverse,
+                        onToggle = onToggleSort,
+                    )
+                }
+                if (newEpisodeHint != null || updateScheduleLabel != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // 新剧集醒目提示与 TV/手机历史卡片同文案、同颜色，一眼看出「更到第几集」。
+                        newEpisodeHint?.let {
+                            NewEpisodeBadge(
+                                hint = it,
+                                large = !LocalTouchMode.current,
+                                onNavigate = onNavigateToNewEpisode,
+                            )
+                        }
+                        updateScheduleLabel?.let {
+                            Text(
+                                text = it,
+                                style = if (touchMode) mobileType.secondary else MaterialTheme.typography.labelMedium,
+                                color = TvColors.Accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                CategoryPill(label = if (episodeSortReverse) "正序" else "倒序", selected = false, onClick = onToggleSort)
             }
         }
         itemsIndexed(
@@ -645,6 +916,46 @@ private fun EpisodeGrid(
                 selected = realIndex == selectedEpisodeIndex,
                 focusRequester = focusRequesters[index],
                 onClick = { onEpisode(realIndex) },
+            )
+        }
+        footer?.let { footerContent ->
+            item(key = "detail-footer", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                footerContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeSortToggle(
+    reverse: Boolean,
+    onToggle: () -> Unit,
+) {
+    if (LocalTouchMode.current) {
+        MobileSortSegmented(
+            options = listOf("正序", "倒序"),
+            selectedIndex = if (reverse) 1 else 0,
+            onSelect = { index ->
+                if ((index == 1) != reverse) onToggle()
+            },
+            modifier = Modifier.width(140.dp),
+        )
+    } else {
+        TvFocusableSurface(
+            shape = RoundedCornerShape(50),
+            onClick = onToggle,
+            focusedContainerColor = TvColors.SurfaceRaised,
+            idleContainerColor = TvColors.Surface,
+            focusedContentColor = TvColors.TextPrimary,
+            idleContentColor = TvColors.TextSecondary,
+            contentMinHeight = 48.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            descriptionText = "切换排序，当前${if (reverse) "倒序" else "正序"}",
+        ) {
+            Text(
+                text = if (reverse) "正序" else "倒序",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
             )
         }
     }
@@ -671,10 +982,12 @@ private fun EpisodeButton(
     } else {
         TvColors.TextPrimary
     }
+    val displayTitle = displayEpisodeTitle(episode.title, realIndex)
     // P2-15 无障碍：选集项给 TalkBack 一句完整播报，避免只念「按钮」。
     val episodeLabel = buildString {
         append("第 ").append(realIndex + 1).append(" 集")
         if (totalEpisodes > 0) append("，共 ").append(totalEpisodes).append(" 集")
+        if (displayTitle.isNotBlank()) append("，").append(displayTitle)
     }
     Surface(
         modifier = Modifier
@@ -704,7 +1017,7 @@ private fun EpisodeButton(
             Text(
                 // 去掉「1.」「第01集」这类纯编号前缀：各源标题风格不一，
                 // 直接显示会让选集网格变成一排没有意义的数字。
-                text = com.tvbox.app.domain.displayEpisodeTitle(episode.title, realIndex),
+                text = displayTitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

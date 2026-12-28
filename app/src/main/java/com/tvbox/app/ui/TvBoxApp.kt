@@ -149,6 +149,7 @@ import com.tvbox.app.ui.settings.source.SOURCE_HEALTH_CARD_HOLD_MS
 import com.tvbox.app.ui.settings.source.SourceHealthCardOverlay
 import com.tvbox.app.ui.settings.source.buildSourceHealthCardModel
 import com.tvbox.app.ui.settings.source.buildSourceHealthReport
+import com.tvbox.app.ui.theme.LocalMobileTypography
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvLayout
 
@@ -633,7 +634,7 @@ private fun HomeScreen(
         // 站点源常用 total=Int.MAX_VALUE 表示「总数未知」，仓库层已归零：此时不显示「共 0 部」。
         val totalSuffix = if (state.total > 0) " / 共 ${state.total} 部" else ""
         val homeSubtitle = when {
-            state.isShowingDoubanHot -> "豆瓣热播 / 共 ${state.total} 部"
+            state.isShowingDoubanHot -> "豆瓣热播$totalSuffix"
             state.doubanHotFallbackActive -> "$apiLineName 最近更新$totalSuffix"
             else -> "$apiLineName 数据$totalSuffix"
         }
@@ -1617,8 +1618,8 @@ private fun MovieGrid(
             columns = GridCells.Adaptive(minSize = TvLayout.PosterGridMinWidth),
             state = gridState,
             contentPadding = PaddingValues(bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier.weight(1f),
         ) {
             if (recent.isNotEmpty()) {
@@ -1761,6 +1762,7 @@ private fun MobileHomeFeed(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
+    val mobileType = LocalMobileTypography.current
     if (state.continueWatchingLoading) {
         // 历史尚未读完时整体延迟渲染，避免「继续观看」行出现/消失造成列表上下跳。
         LoadingState(text = "正在准备首页内容…")
@@ -1813,7 +1815,7 @@ private fun MobileHomeFeed(
             state = movieGridState,
             contentPadding = PaddingValues(start = gridPadding, top = 0.dp, end = gridPadding, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(gridSpacing),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars),
         ) {
             // 顶栏：视频源切换 / 搜索 / 设置，作为可滚动 header 的第一块，滑下去就滚走。
@@ -1835,7 +1837,8 @@ private fun MobileHomeFeed(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "继续观看",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = mobileType.sectionTitle,
+                            color = TvColors.TextPrimary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                         )
                         LazyRow(
@@ -1866,7 +1869,7 @@ private fun MobileHomeFeed(
                                 text = notice,
                                 modifier = Modifier.weight(1f).padding(start = 14.dp, top = 10.dp, bottom = 10.dp),
                                 color = TvColors.TextSecondary,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = mobileType.body,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1889,9 +1892,9 @@ private fun MobileHomeFeed(
                 }
                 Text(
                     text = feedTitle,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = mobileType.secondary,
                     color = TvColors.TextSecondary,
-                    modifier = Modifier.padding(horizontal = 0.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 0.dp, vertical = 2.dp),
                 )
             }
             when {
@@ -1917,12 +1920,12 @@ private fun MobileHomeFeed(
                             ) {
                                 Text(
                                     text = "当前分类没有可显示的内容",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Color.White,
+                                    style = mobileType.sectionTitle,
+                                    color = TvColors.TextPrimary,
                                 )
                                 Text(
                                     text = "可能是分类被屏蔽，或该源此刻没有返回数据",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = mobileType.secondary,
                                     color = TvColors.TextSecondary,
                                 )
                                 Button(onClick = { actions.refreshHome(forceRefresh = true) }) {
@@ -1974,7 +1977,7 @@ private fun MobileHomeFeed(
                                 text = "已经到底了",
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                                 color = TvColors.TextSecondary,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = mobileType.secondary,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                         }
@@ -2001,7 +2004,7 @@ private fun CategoryRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
         ) {
             item {
                 CategoryPill(
@@ -3537,6 +3540,7 @@ private fun MobileNavScreenContent(
 @Composable
 private fun MobileOnboardingBanner(state: TvBoxUiState, actions: TvBoxViewModel) {
     if (state.effectiveDeviceMode != DeviceMode.Mobile || state.appSettings.mobileOnboarded) return
+    val mobileType = LocalMobileTypography.current
     var dismissed by remember { mutableStateOf(false) }
     if (dismissed) return
     Surface(
@@ -3544,7 +3548,7 @@ private fun MobileOnboardingBanner(state: TvBoxUiState, actions: TvBoxViewModel)
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         color = TvColors.SurfaceRaised,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(14.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3558,10 +3562,10 @@ private fun MobileOnboardingBanner(state: TvBoxUiState, actions: TvBoxViewModel)
                 modifier = Modifier.semantics { contentDescription = "手机模式" },
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text("手机模式已启用", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                Text("手机模式已启用", style = mobileType.bodyStrong, color = TvColors.TextPrimary)
                 Text("可在设置中调整主题、字体大小或切换回电视模式",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.7f))
+                    style = mobileType.secondary,
+                    color = TvColors.TextSecondary)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // 原按钮由 12sp 文字 + 4dp 内边距撑高（约 25dp），触摸热区不足；
@@ -3570,7 +3574,7 @@ private fun MobileOnboardingBanner(state: TvBoxUiState, actions: TvBoxViewModel)
                     onClick = { actions.openSettings(); actions.updateMobileOnboarded() },
                     modifier = Modifier.heightIn(min = 48.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
-                ) { Text("设置", style = MaterialTheme.typography.labelMedium) }
+                ) { Text("设置", style = mobileType.chip) }
                 TextButton(
                     onClick = {
                         dismissed = true
@@ -3579,7 +3583,7 @@ private fun MobileOnboardingBanner(state: TvBoxUiState, actions: TvBoxViewModel)
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
-                ) { Text("关闭", style = MaterialTheme.typography.labelMedium) }
+                ) { Text("关闭", style = mobileType.chip) }
             }
         }
     }

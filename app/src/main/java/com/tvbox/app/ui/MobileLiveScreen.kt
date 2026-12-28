@@ -1,6 +1,8 @@
 package com.tvbox.app.ui
 
 import com.tvbox.app.domain.effectiveDecoderStrategy
+import com.tvbox.app.ui.theme.LocalMobileTypography
+import com.tvbox.app.ui.theme.MobileDimens
 import com.tvbox.app.ui.theme.TvColors
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -96,6 +98,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.compose.AsyncImage
 import com.tvbox.app.data.isLiveFavorite as containsLiveFavorite
 import com.tvbox.app.ui.components.ErrorState
+import com.tvbox.app.domain.EpgProgram
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.domain.LiveChannelLine
 import com.tvbox.app.domain.resolveEpgSourceLabel
@@ -312,6 +315,7 @@ private fun MobileLiveListScreen(
     onOpenPlatformLive: () -> Unit,
     onChannelClick: (Int) -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     // 筛选状态由上层持有：进入播放层时本组合被移除，若留在本层会随重组一起丢失。
     var query by filters.query
     var selectedGroup by filters.selectedGroup // null = 全部
@@ -386,7 +390,7 @@ private fun MobileLiveListScreen(
                             Text(
                                 text = "搜索频道",
                                 color = Color.White.copy(alpha = 0.6f),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = mobileType.body,
                                 maxLines = 1,
                             )
                         }
@@ -394,7 +398,7 @@ private fun MobileLiveListScreen(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.labelMedium.copy(color = Color.White),
+                            textStyle = mobileType.body.copy(color = Color.White),
                             cursorBrush = SolidColor(LiveAccent),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -411,7 +415,7 @@ private fun MobileLiveListScreen(
                             Text(
                                 text = "✕",
                                 color = Color.White.copy(alpha = 0.5f),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = mobileType.chip,
                             )
                         }
                     }
@@ -476,7 +480,7 @@ private fun MobileLiveListScreen(
                     ) {
                         Text(
                             text = "历史 $keyword",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = mobileType.caption,
                             color = Color.White.copy(alpha = 0.7f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -545,7 +549,7 @@ private fun MobileLiveListScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = LiveAccent, modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("正在加载...", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
+                    Text("正在加载...", color = Color.White.copy(alpha = 0.6f), style = mobileType.secondary)
                 }
             }
             state.liveError != null || channels.isEmpty() -> Box(
@@ -561,13 +565,13 @@ private fun MobileLiveListScreen(
                     Text(
                         text = if (hasError) "直播源加载失败" else "没有可用直播频道",
                         color = Color.White.copy(alpha = 0.9f),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = mobileType.sectionTitle,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (hasError) "请检查网络，或切换其他直播源后重试" else "可在设置中添加或恢复直播源",
                         color = Color.White.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = mobileType.secondary,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(16.dp))
@@ -582,7 +586,7 @@ private fun MobileLiveListScreen(
                             .padding(horizontal = 28.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(if (hasError) "重试" else "去设置", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        Text(if (hasError) "重试" else "去设置", color = Color.White, style = mobileType.chip)
                     }
                     if (!hasError) {
                         Spacer(modifier = Modifier.height(2.dp))
@@ -594,7 +598,7 @@ private fun MobileLiveListScreen(
                                 .padding(horizontal = 20.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("刷新频道", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium)
+                            Text("刷新频道", color = Color.White.copy(alpha = 0.7f), style = mobileType.chip)
                         }
                     }
                 }
@@ -615,7 +619,7 @@ private fun MobileLiveListScreen(
                             else -> "该分组暂无频道"
                         },
                         color = Color.White.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = mobileType.body,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -626,7 +630,7 @@ private fun MobileLiveListScreen(
                             else -> "切换其他分组看看"
                         },
                         color = Color.White.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = mobileType.secondary,
                     )
                 }
             }
@@ -692,6 +696,7 @@ private fun MobileLiveTabItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -703,7 +708,7 @@ private fun MobileLiveTabItem(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.titleSmall,
+            style = mobileType.cardTitle,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
         )
@@ -724,11 +729,12 @@ private fun MobileLiveFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     // 外层 48dp 触摸热区，内层保持原视觉胶囊高度，避免点到 chip 边缘时落到相邻频道行。
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(MobileDimens.ChipRadius))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { stateDescription = if (selected) "已选中" else "未选中" }
             .padding(horizontal = 2.dp),
@@ -736,12 +742,12 @@ private fun MobileLiveFilterChip(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = mobileType.chip,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             color = if (selected) Color.White else Color.White.copy(alpha = 0.6f),
             modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(MobileDimens.ChipRadius))
                 .background(if (selected) LiveAccent else LiveField)
                 .padding(horizontal = 14.dp, vertical = 7.dp),
         )
@@ -758,8 +764,16 @@ private fun MobileLiveChannelRow(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val rowLabel = buildString {
+        if (channel.number > 0) append("频道 ").append(channel.number).append("，")
+        append(channel.name)
+        if (!nowTitle.isNullOrBlank()) append("，正在播 ").append(nowTitle)
+        if (!nextTitle.isNullOrBlank()) append("，接下来 ").append(nextTitle)
+        if (isPlaying) append("，播放中")
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -773,16 +787,29 @@ private fun MobileLiveChannelRow(
                 indication = null,
                 role = Role.Button,
             ) { onClick() }
+            .semantics(mergeDescendants = true) { contentDescription = rowLabel }
             .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(modifier = Modifier.width(4.dp))
-        MobileLiveChannelLogo(logo = channel.logo, name = channel.name, width = 62.dp, height = 44.dp, initialFontSize = 11.sp)
+        if (channel.number > 0) {
+            Text(
+                text = channel.number.toString(),
+                style = mobileType.caption,
+                color = Color.White.copy(alpha = 0.55f),
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(28.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Box(Modifier.clearAndSetSemantics {}) {
+            MobileLiveChannelLogo(logo = channel.logo, name = channel.name, width = 62.dp, height = 44.dp, initialFontSize = 11.sp)
+        }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = channel.name,
-                style = MaterialTheme.typography.bodySmall,
+                style = mobileType.bodyStrong,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -790,7 +817,7 @@ private fun MobileLiveChannelRow(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = nowTitle ?: channel.groupName,
-                style = MaterialTheme.typography.labelSmall,
+                style = mobileType.secondary,
                 color = Color.White.copy(alpha = 0.7f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -799,7 +826,7 @@ private fun MobileLiveChannelRow(
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = "接下来 $nextTitle",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = mobileType.secondary,
                     color = Color.White.copy(alpha = 0.6f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -834,7 +861,7 @@ private fun MobileLiveChannelRow(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "直播中",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = mobileType.caption,
                     color = Color.White,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -978,6 +1005,11 @@ private fun MobileLivePlayerScreen(
     val latestChannel = rememberUpdatedState(channel)
     val latestLineUrl = rememberUpdatedState(currentLine.url)
     val latestChannelLabel = rememberUpdatedState("${channel.groupName}/${channel.name}")
+    val liveUserAgent = currentLine.headers.entries
+        .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+        ?: com.tvbox.app.domain.UserAgentSetting.resolve(state.appSettings.customUserAgent)
+    val liveReferer = currentLine.headers.entries
+        .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
 
     // 画面比例按频道记忆；未记忆时回退设置里的全局默认值。
     val scaleContentKey = liveVideoScaleKey(channel.groupName, channel.name)
@@ -988,6 +1020,12 @@ private fun MobileLivePlayerScreen(
     // BackHandler(enabled=playerOpen) 直接置 -1，横屏下打开「信息/地址」面板按返回
     // 会整个退出播放层，丢失播放现场；这里与 PlayerScreen / PlatformLive 统一。
     PlayerChromeBackHandler(state = chrome, onExit = onBack, dismissControls = false)
+    var showLinePanel by remember { mutableStateOf(false) }
+    var showEpgPanel by remember { mutableStateOf(false) }
+    BackHandler(enabled = showLinePanel || showEpgPanel) {
+        showLinePanel = false
+        showEpgPanel = false
+    }
     // 离开播放页（换台/切 Tab/退出）即停线路测速，避免后台继续占用网络并把旧频道的
     // 测速结果写回当前频道（电视端 LiveTvChannelPanel 已做同样处理）。
     DisposableEffect(Unit) {
@@ -1020,22 +1058,6 @@ private fun MobileLivePlayerScreen(
         val wasFavorite = actions.isLiveFavorite(channel)
         actions.toggleLiveFavorite(channel)
         Toast.makeText(context, if (wasFavorite) "已取消收藏" else "已收藏", Toast.LENGTH_SHORT).show()
-    }
-
-    /**
-     * 手动换线路：循环切到下一条线路（末条回到首条）。
-     *
-     * 与自动容错 [com.tvbox.app.ui.LiveLineFallbackReason] 不同，这是用户主动操作：
-     * 不走退避门控，直接用 selectLiveLine 精确落到「下一条」，行为可预期。
-     * 仅在频道有多条线路时由控制栏「线路」按钮触发（capabilities.lines 已按 lines>1 门控）。
-     */
-    fun cycleToNextLine() {
-        val target = channel.lines
-        if (target.size <= 1) return
-        val next = (lineIndex + 1) % target.size
-        actions.selectLiveLine(next)
-        Toast.makeText(context, "已切换至${target[next].name}", Toast.LENGTH_SHORT).show()
-        chrome.bump()
     }
 
     fun switchLineAfterIssue(reason: LiveLineFallbackReason) {
@@ -1220,6 +1242,7 @@ private fun MobileLivePlayerScreen(
             isPortrait = isPortrait,
             streamBlocked = streamBlocked,
             initialScreenBrightness = initialScreenBrightness,
+            gestureSettings = state.appSettings,
             onRetryStream = {
                 streamBlocked = false
                 actions.reconnectLiveLine()
@@ -1261,6 +1284,8 @@ private fun MobileLivePlayerScreen(
                                 url = currentLine.url,
                             ),
                         ),
+                        playbackUserAgent = liveUserAgent,
+                        playbackReferer = liveReferer,
                     ),
                     capabilities = PlayerChromeCapabilities(
                         seek = false,
@@ -1283,6 +1308,13 @@ private fun MobileLivePlayerScreen(
                         // 手机端调试按钮：竖屏精简后仍保留，替代原缓冲档位循环按钮。
                         debugActive = showDebugOverlay,
                         onToggleDebug = { showDebugOverlay = !showDebugOverlay; chrome.bump() },
+                        // 横屏全屏时没有下方 EPG 区，补一个「节目单」入口打开浮层。
+                        actions = if (!isPortrait) listOf(
+                            PlayerChromeAction("节目单") {
+                                showEpgPanel = true
+                                chrome.bump()
+                            },
+                        ) else emptyList(),
                     ),
                     hiddenControls = state.appSettings.playerHiddenControls,
                     hiddenControlsBySurface = state.appSettings.playerHiddenControlsBySurface,
@@ -1303,7 +1335,10 @@ private fun MobileLivePlayerScreen(
                         },
                         onPrevious = { actions.playPreviousLiveChannel(); chrome.bump() },
                         onNext = { actions.playNextLiveChannel(); chrome.bump() },
-                        onOpenLinePanel = ::cycleToNextLine,
+                        onOpenLinePanel = {
+                            showLinePanel = true
+                            chrome.bump()
+                        },
                         onSelectResize = { mode ->
                             actions.updateContentVideoScaleMode(scaleContentKey, mode)
                             chrome.bump()
@@ -1313,7 +1348,7 @@ private fun MobileLivePlayerScreen(
                             activity?.requestedOrientation = if (isPortrait) {
                                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                             } else {
-                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                             }
                             chrome.bump()
                         },
@@ -1363,21 +1398,6 @@ private fun MobileLivePlayerScreen(
         append("采样: $debugTick")
     } else ""
 
-    if (!isPortrait) {
-        // 横屏全屏：仅播放区铺满（控件 4s 自动隐藏，单击唤出）。
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black),
-        ) {
-            playerSurface()
-            if (showDebugOverlay) {
-                MobileLiveDebugOverlay(debugText, Modifier.align(Alignment.TopStart))
-            }
-        }
-        return
-    }
-
     val epgPrograms = remember(channel, state.liveEpgByChannel) { actions.liveEpgPrograms(channel) }
     // 每 30s 刷新一次“当前时刻”，驱动当前节目高亮随时间移动。
     var epgNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1393,11 +1413,58 @@ private fun MobileLivePlayerScreen(
             }
         }
     }
-    val currentEpgIndex = epgPrograms.indexOfFirst { epgNowMs in it.startMs until it.stopMs }
+    val epgRows = state.appSettings.epgCardRows.coerceAtLeast(1)
+    val visibleEpgPrograms = remember(epgPrograms, epgNowMs / 60_000L, epgRows) {
+        val currentIdx = epgPrograms.indexOfFirst { epgNowMs in it.startMs until it.stopMs }
+        if (currentIdx >= 0) {
+            epgPrograms.drop(currentIdx).take(epgRows + 1)
+        } else {
+            epgPrograms.filter { it.stopMs > epgNowMs }.take(epgRows)
+        }
+    }
+    val visibleCurrentEpgIndex = visibleEpgPrograms.indexOfFirst { epgNowMs in it.startMs until it.stopMs }
     val epgListState = rememberLazyListState()
     // 当前节目随 30 秒时钟变化：高亮换了，节目单也要跟着滚到新的节目行。
-    LaunchedEffect(epgPrograms, currentEpgIndex) {
-        if (epgPrograms.isNotEmpty()) epgListState.scrollToItem(currentEpgIndex.coerceAtLeast(0))
+    LaunchedEffect(visibleEpgPrograms, visibleCurrentEpgIndex) {
+        if (visibleEpgPrograms.isNotEmpty()) {
+            epgListState.scrollToItem(visibleCurrentEpgIndex.coerceAtLeast(0))
+        }
+    }
+
+    if (!isPortrait) {
+        // 横屏全屏：仅播放区铺满（控件 4s 自动隐藏，单击唤出）。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            playerSurface()
+            if (showDebugOverlay) {
+                MobileLiveDebugOverlay(debugText, Modifier.align(Alignment.TopStart))
+            }
+            if (showLinePanel) {
+                MobileLiveLinePanel(
+                    channel = channel,
+                    lineIndex = lineIndex,
+                    state = state,
+                    actions = actions,
+                    lineFirstFrameMs = lineFirstFrameMs,
+                    onClose = { showLinePanel = false },
+                )
+            }
+            if (showEpgPanel) {
+                MobileLiveEpgPanel(
+                    channel = channel,
+                    programs = visibleEpgPrograms,
+                    nowMs = epgNowMs,
+                    stale = epgStale,
+                    state = state,
+                    actions = actions,
+                    onClose = { showEpgPanel = false },
+                )
+            }
+        }
+        return
     }
 
     // 相关频道：展示当前频道所属分组的全部频道。
@@ -1419,6 +1486,7 @@ private fun MobileLivePlayerScreen(
         map
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1449,10 +1517,7 @@ private fun MobileLivePlayerScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "★",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = if (isFavorite) LiveFavoriteGold else Color.White.copy(alpha = 0.6f),
+                Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
@@ -1464,8 +1529,14 @@ private fun MobileLivePlayerScreen(
                                 "收藏 ${channel.name}"
                             }
                         },
-                    textAlign = TextAlign.Center,
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "★",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (isFavorite) LiveFavoriteGold else Color.White.copy(alpha = 0.6f),
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1552,7 +1623,11 @@ private fun MobileLivePlayerScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("节目单", style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.weight(1f))
-            Text("今天", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.6f))
+            Text(
+                text = if (epgStale) "今天 · 节目单已过期" else "今天",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (epgStale) TvColors.Warning else Color.White.copy(alpha = 0.6f),
+            )
         }
         if (epgPrograms.isEmpty()) {
             Box(
@@ -1571,6 +1646,19 @@ private fun MobileLivePlayerScreen(
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
+        } else if (visibleEpgPrograms.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "暂无后续节目",
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
         } else {
             LazyColumn(
                 state = epgListState,
@@ -1582,10 +1670,10 @@ private fun MobileLivePlayerScreen(
                 // key 只用 startMs 会重复导致 LazyColumn 崩溃；改用 startMs+stopMs+title
                 // 组合并追加下标兜底，保证唯一。
                 itemsIndexed(
-                    epgPrograms,
+                    visibleEpgPrograms,
                     key = { index, program -> "${program.startMs}|${program.stopMs}|${program.title}|$index" },
                 ) { index, program ->
-                    val isCurrent = index == currentEpgIndex
+                    val isCurrent = epgNowMs in program.startMs until program.stopMs
                     val minutes = (program.stopMs - program.startMs) / 60_000L
                     // 整行合并成一条播报：时间 + 节目名 + 时长，当前节目补「正在播放」，
                     // 避免读屏把三个文本节点逐条朗读、也避免听不出哪一条是当前节目。
@@ -1671,7 +1759,7 @@ private fun MobileLivePlayerScreen(
             modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 10.dp, bottom = 6.dp),
         )
         LazyRow(
-            modifier = Modifier.fillMaxWidth().height(86.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 86.dp),
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1725,6 +1813,274 @@ private fun MobileLivePlayerScreen(
             }
         }
     }
+    if (showLinePanel) {
+        MobileLiveLinePanel(
+            channel = channel,
+            lineIndex = lineIndex,
+            state = state,
+            actions = actions,
+            lineFirstFrameMs = lineFirstFrameMs,
+            onClose = { showLinePanel = false },
+        )
+    }
+    if (showEpgPanel) {
+        MobileLiveEpgPanel(
+            channel = channel,
+            programs = visibleEpgPrograms,
+            nowMs = epgNowMs,
+            stale = epgStale,
+            state = state,
+            actions = actions,
+            onClose = { showEpgPanel = false },
+        )
+    }
+    }
+}
+
+/** 手机直播线路浮层：横屏全屏时也能查看延迟/首帧并切换线路。 */
+@Composable
+private fun MobileLiveLinePanel(
+    channel: LiveChannel,
+    lineIndex: Int,
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    lineFirstFrameMs: Map<String, Long>,
+    onClose: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) { onClose() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(LiveCard)
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                ) { }
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "切换线路 · ${channel.name}",
+                    style = LocalMobileTypography.current.playerPanelTitle,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { onClose() }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("关闭", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(
+                    channel.lines,
+                    key = { idx, line -> "${line.name}#${line.url}#$idx" },
+                ) { index, line ->
+                    val isSelected = index == lineIndex
+                    val hasResult = state.liveLineLatencies.containsKey(line.url)
+                    val latency = state.liveLineLatencies[line.url]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) LiveAccent.copy(alpha = 0.2f) else LiveField)
+                            .clickable(role = Role.Button) {
+                                if (!isSelected) actions.selectLiveLine(index)
+                                onClose()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (isSelected) "${line.name}（播放中）" else line.name,
+                                style = LocalMobileTypography.current.bodyStrong,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = buildString {
+                                    append(liveLineLatencyLabel(hasResult, latency, state.liveLineTesting))
+                                    lineFirstFrameMs[line.url]?.let { append(" · 首帧 ${formatFirstFrame(it)}") }
+                                },
+                                style = LocalMobileTypography.current.meta,
+                                color = liveLineLatencyColor(
+                                    hasResult,
+                                    latency,
+                                    state.liveLineTesting,
+                                    rememberLiveLatencyColors(),
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(LiveField)
+                    .clickable(role = Role.Button, enabled = !state.liveLineTesting) {
+                        actions.testLiveChannelLines()
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (state.liveLineTesting) "测速中…" else "重新测速",
+                    style = LocalMobileTypography.current.bodyStrong,
+                    color = Color.White.copy(alpha = if (state.liveLineTesting) 0.4f else 1f),
+                )
+            }
+        }
+    }
+}
+
+/** 手机直播节目单浮层：横屏全屏时保留 EPG 入口，只展示当前及后续节目。 */
+@Composable
+private fun MobileLiveEpgPanel(
+    channel: LiveChannel,
+    programs: List<EpgProgram>,
+    nowMs: Long,
+    stale: Boolean,
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onClose: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) { onClose() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(LiveCard)
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                ) { }
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "节目单 · ${channel.name}",
+                    style = LocalMobileTypography.current.playerPanelTitle,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { onClose() }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("关闭", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Text(
+                text = if (stale) "今天 · 节目单已过期" else "今天",
+                style = LocalMobileTypography.current.meta,
+                color = if (stale) TvColors.Warning else Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+            )
+            if (programs.isEmpty()) {
+                Text(
+                    text = "暂无后续节目",
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = LocalMobileTypography.current.meta,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(
+                        programs,
+                        key = { index, program -> "${program.startMs}|${program.stopMs}|${program.title}|$index" },
+                    ) { _, program ->
+                        val isCurrent = nowMs in program.startMs until program.stopMs
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isCurrent) LiveEpgCurrentBg else Color.Transparent)
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatClock(program.startMs),
+                                style = LocalMobileTypography.current.meta,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (isCurrent) LiveAccent else Color.White.copy(alpha = 0.7f),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = program.title,
+                                style = LocalMobileTypography.current.body,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isCurrent) {
+                                Text(
+                                    text = "直播中",
+                                    style = LocalMobileTypography.current.meta,
+                                    color = LiveAccent,
+                                )
+                            }
+                            EpgReminderRowAction(
+                                channel = channel,
+                                program = program,
+                                state = state,
+                                actions = actions,
+                                nowMs = nowMs,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -1745,6 +2101,7 @@ private fun MobileLivePlayerSurface(
     streamBlocked: Boolean,
     /** 进入播放页前的窗口亮度快照，由父级持有，横竖屏切换不会重新采样被手势改过的值。 */
     initialScreenBrightness: Float,
+    gestureSettings: com.tvbox.app.domain.AppSettings,
     onRetryStream: () -> Unit,
     onNextChannel: () -> Unit,
     onToggleControls: () -> Unit,
@@ -1765,7 +2122,7 @@ private fun MobileLivePlayerSurface(
     }
 
     // 触摸手势收敛到共享 PlayerTouchGestureHandler：本页只启用单击唤出与竖滑亮度/音量。
-    val touchHandler = remember {
+    val touchHandler = remember(activity, audioManager) {
         PlayerTouchGestureHandler(
             activity = activity,
             audioManager = audioManager,
@@ -1773,8 +2130,13 @@ private fun MobileLivePlayerSurface(
                 seekDrag = false,
                 doubleTapSeek = false,
                 longPressSpeed = false,
-                verticalSwipeEnabled = isPortrait,
+                verticalSwipeEnabled = isPortrait && gestureSettings.playerGesturesEnabled,
                 verticalSwipeLoose = true,
+                leftBrightnessEnabled = gestureSettings.gestureLeftBrightnessEnabled,
+                rightVolumeEnabled = gestureSettings.gestureRightVolumeEnabled,
+                sensitivity = gestureSettings.gestureSensitivity,
+                gestureLockEnabled = gestureSettings.gestureLockEnabled,
+                pinchZoomEnabled = false,
             ),
             callbacks = PlayerTouchCallbacks(
                 isLocked = { false },
@@ -1797,8 +2159,13 @@ private fun MobileLivePlayerSurface(
         seekDrag = false,
         doubleTapSeek = false,
         longPressSpeed = false,
-        verticalSwipeEnabled = isPortrait,
+        verticalSwipeEnabled = isPortrait && gestureSettings.playerGesturesEnabled,
         verticalSwipeLoose = true,
+        leftBrightnessEnabled = gestureSettings.gestureLeftBrightnessEnabled,
+        rightVolumeEnabled = gestureSettings.gestureRightVolumeEnabled,
+        sensitivity = gestureSettings.gestureSensitivity,
+        gestureLockEnabled = gestureSettings.gestureLockEnabled,
+        pinchZoomEnabled = false,
     )
     touchHandler.callbacks = PlayerTouchCallbacks(
         isLocked = { false },

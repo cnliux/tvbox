@@ -22,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -109,7 +110,9 @@ import com.tvbox.app.domain.lineLatencyTierLabel
 import com.tvbox.app.domain.nextPlaybackSpeed
 import com.tvbox.app.domain.nextVideoScaleMode
 import com.tvbox.app.domain.sortByLatency
+import com.tvbox.app.ui.components.MobileSortSegmented
 import com.tvbox.app.ui.theme.TvColors
+import com.tvbox.app.ui.theme.LocalMobileTypography
 import com.tvbox.app.ui.theme.LocalTvFocus
 import kotlinx.coroutines.delay
 
@@ -171,6 +174,10 @@ internal class PlayerChromeState(
         panel = target
         panelTriggerFocus = triggerFocus
         bump()
+    }
+
+    fun togglePanel(target: PlayerPanel, triggerFocus: FocusRequester? = null) {
+        if (panel == target) closePanel() else openPanel(target, triggerFocus)
     }
 
     fun closePanel() {
@@ -412,7 +419,7 @@ internal data class PlayerChromeCapabilities(
     val audioTracks: Boolean = false,
     val subtitleTracks: Boolean = false,
     val qualities: Boolean = false,
-    /** 竖版精简：仅保留全屏与返回，其余控件不在竖版渲染。由 [forOrientation] 统一裁剪。 */
+    /** 竖版精简标记：底部功能行仍渲染，仅用于提示竖屏布局状态。由 [forOrientation] 统一设置。 */
     val portraitMinimal: Boolean = false,
     /** 页面注入的自定义按钮，统一追加在内置功能按钮之后。 */
     val actions: List<PlayerChromeAction> = emptyList(),
@@ -595,6 +602,7 @@ internal fun PlayerChrome(
                     state = state,
                     data = data,
                     capabilities = effectiveCapabilities,
+                    panelCapabilities = capabilities,
                     actions = actions,
                     episodeSortReverse = episodeSortReverse,
                     onSortReverse = onSortReverse,
@@ -610,6 +618,7 @@ internal fun PlayerChrome(
                     state = state,
                     data = data,
                     capabilities = effectiveCapabilities,
+                    panelCapabilities = capabilities,
                     actions = actions,
                     episodeSortReverse = episodeSortReverse,
                     onSortReverse = onSortReverse,
@@ -674,6 +683,7 @@ private fun PlayerChromeTv(
     state: PlayerChromeState,
     data: PlayerChromeData,
     capabilities: PlayerChromeCapabilities,
+    panelCapabilities: PlayerChromeCapabilities,
     actions: PlayerChromeActions,
     episodeSortReverse: Boolean,
     onSortReverse: () -> Unit,
@@ -842,29 +852,29 @@ private fun PlayerChromeTv(
                     }
                     if (capabilities.cast) ControlButton(capabilities.castLabel ?: "投屏", { actions.onCast(); state.interaction++ },
                         primary = capabilities.castActive)
-                    if (capabilities.episodes) ControlButton("选集", { state.openPanel(PlayerPanel.Episodes, episodesBtnFocus) },
+                    if (capabilities.episodes) ControlButton("选集", { state.togglePanel(PlayerPanel.Episodes, episodesBtnFocus) },
                         Modifier.focusRequester(episodesBtnFocus))
-                    if (capabilities.sources) ControlButton("线路", { state.openPanel(PlayerPanel.Sources, sourcesBtnFocus) },
+                    if (capabilities.sources) ControlButton("线路", { state.togglePanel(PlayerPanel.Sources, sourcesBtnFocus) },
                         Modifier.focusRequester(sourcesBtnFocus))
-                    if (capabilities.qualities) ControlButton("清晰度", { state.openPanel(PlayerPanel.Quality, qualityBtnFocus) },
+                    if (capabilities.qualities) ControlButton("清晰度", { state.togglePanel(PlayerPanel.Quality, qualityBtnFocus) },
                         Modifier.focusRequester(qualityBtnFocus))
                     if (capabilities.lines) ControlButton("线路", { actions.onOpenLinePanel(); state.interaction++ })
                     if (capabilities.favorite) ControlButton(capabilities.favoriteLabel ?: "收藏", { actions.onFavorite(); state.interaction++ })
                     if (capabilities.speed) ControlButton("${formatSpeedLabel(data.speed)}x", {
                         actions.onSelectSpeed(nextPlaybackSpeed(data.speed)); actions.onInteraction()
                     })
-                    if (capabilities.audioTracks) ControlButton("音轨", { state.openPanel(PlayerPanel.Audio, audioBtnFocus); actions.onInteraction() },
+                    if (capabilities.audioTracks) ControlButton("音轨", { state.togglePanel(PlayerPanel.Audio, audioBtnFocus); actions.onInteraction() },
                         Modifier.focusRequester(audioBtnFocus))
-                    if (capabilities.subtitleTracks) ControlButton("字幕", { state.openPanel(PlayerPanel.Subtitle, subtitleBtnFocus); actions.onInteraction() },
+                    if (capabilities.subtitleTracks) ControlButton("字幕", { state.togglePanel(PlayerPanel.Subtitle, subtitleBtnFocus); actions.onInteraction() },
                         Modifier.focusRequester(subtitleBtnFocus))
                     if (capabilities.resize) ControlButton("画面", {
                         actions.onSelectResize(nextVideoScaleMode(data.resizeMode)); actions.onInteraction()
                     })
-                    if (capabilities.skip) ControlButton("跳过", { state.openPanel(PlayerPanel.Skip, skipBtnFocus); actions.onInteraction() },
+                    if (capabilities.skip) ControlButton("跳过", { state.togglePanel(PlayerPanel.Skip, skipBtnFocus); actions.onInteraction() },
                         Modifier.focusRequester(skipBtnFocus))
-                    if (capabilities.info) ControlButton("信息", { state.openPanel(PlayerPanel.Info, infoBtnFocus) },
+                    if (capabilities.info) ControlButton("信息", { state.togglePanel(PlayerPanel.Info, infoBtnFocus) },
                         Modifier.focusRequester(infoBtnFocus))
-                    if (capabilities.url) ControlButton("地址", { state.openPanel(PlayerPanel.Url, urlBtnFocus) },
+                    if (capabilities.url) ControlButton("地址", { state.togglePanel(PlayerPanel.Url, urlBtnFocus) },
                         Modifier.focusRequester(urlBtnFocus))
                     if (capabilities.settings) ControlButton("设置", { actions.onSettings(); state.interaction++ })
                     // 页面按钮（线路、弹幕、调试监控等）与内置按钮同排同样式。
@@ -882,7 +892,7 @@ private fun PlayerChromeTv(
         PlayerChromePanel(
             state = state,
             data = data,
-            capabilities = capabilities,
+            capabilities = panelCapabilities,
             actions = actions,
             episodeSortReverse = episodeSortReverse,
             onSortReverse = onSortReverse,
@@ -901,6 +911,7 @@ private fun PlayerChromeTouch(
     state: PlayerChromeState,
     data: PlayerChromeData,
     capabilities: PlayerChromeCapabilities,
+    panelCapabilities: PlayerChromeCapabilities,
     actions: PlayerChromeActions,
     episodeSortReverse: Boolean,
     onSortReverse: () -> Unit,
@@ -914,6 +925,7 @@ private fun PlayerChromeTouch(
     // v1.0.69 双端按钮样式统一后不再区分宽窄布局：功能行统一为 TV 同款
     // ControlButton 单行横向滚动，窄屏不再需要 wide 分支的换行网格。
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val mobileType = LocalMobileTypography.current
     // 卡顿优化：播放进度每 250ms 刷新一次，data 随之整体换新实例。
     // 这里缓存一份「静态视图」——只收录进度条以外的字段：顶栏、面板、功能行
     // 只依赖这些字段，引用不变即可整棵子树跳过重组；仅进度行跟随 tick 刷新。
@@ -948,7 +960,7 @@ private fun PlayerChromeTouch(
                         .background(Color.Black.copy(alpha = 0.45f))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     color = Color.White.copy(alpha = 0.9f),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = mobileType.secondary,
                 )
             }
             return@Box
@@ -987,7 +999,7 @@ private fun PlayerChromeTouch(
                     PlayerChromeMobilePanel(
                         section = state.panel,
                         data = staticData,
-                        capabilities = capabilities,
+                        capabilities = panelCapabilities,
                         actions = actions,
                         onClose = { state.closePanel() },
                         onOpenPanel = { state.openPanel(it) },
@@ -1008,41 +1020,47 @@ private fun PlayerChromeTouch(
                         onScrubbing = { scrubbing -> state.scrubbing = scrubbing; state.interaction++ },
                         onSeek = { actions.onSeek(it); state.interaction++ },
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // v1.0.82：竖版点播补回 ±10s 快进退，位置固定在「上一集/下一集」之后。
-                        // 进度条拖动只适合精确微调，握持手机时单手想后退十几秒很难对准；
-                        // 快进退按钮顺序靠在传输键之后，符合「选集 → 微调」的操作习惯。
-                        //
-                        // 5 个按钮（播放 / 上集 / 下集 / −10s / +10s）按等分宽度排，不用横向滚动：
-                        // 这一排是高频操作，手机上手滑才能点到最后一个按钮是最差体验。
-                        // weight 等分后每个约 (360 - 边距 - 4×8) / 5 ≈ 58dp，仍在 48dp 触摸目标之上。
-                        // 窄屏内边距收紧到 6dp：5 个等分按钮加上 8dp 间距后，
-                        // 默认 18dp 内边距会让「上一集」这类四字标签折行。
-                        val transferPadding = 6.dp
-                        ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ },
-                            primary = true, modifier = Modifier.weight(1.2f), horizontalPadding = transferPadding)
-                        if (capabilities.episodes) {
-                            ControlButton("上一集", { actions.onPrevious(); state.interaction++ },
-                                enabled = staticData.episodeIndex > 0, modifier = Modifier.weight(1.15f),
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val compact = maxWidth < 360.dp
+                        Row(
+                            modifier = if (compact) {
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            } else {
+                                Modifier.fillMaxWidth()
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // v1.0.82：竖版点播补回 ±10s 快进退，位置固定在「上一集/下一集」之后。
+                            // 进度条拖动只适合精确微调，握持手机时单手想后退十几秒很难对准；
+                            // 快进退按钮顺序靠在传输键之后，符合「选集 → 微调」的操作习惯。
+                            //
+                            // 常规宽度按等分宽度排；320dp/大字号下改为横向滚动，避免 5 键被裁切。
+                            val transferPadding = 6.dp
+                            val playModifier = if (compact) Modifier.widthIn(min = 64.dp) else Modifier.weight(1.2f)
+                            val episodeModifier = if (compact) Modifier.widthIn(min = 64.dp) else Modifier.weight(1.15f)
+                            val seekModifier = if (compact) Modifier.widthIn(min = 64.dp) else Modifier.weight(1f)
+                            ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ },
+                                primary = true, modifier = playModifier, horizontalPadding = transferPadding)
+                            if (capabilities.episodes) {
+                                ControlButton("上一集", { actions.onPrevious(); state.interaction++ },
+                                    enabled = staticData.episodeIndex > 0, modifier = episodeModifier,
+                                    horizontalPadding = transferPadding)
+                                ControlButton("下一集", { actions.onNext(); state.interaction++ },
+                                    enabled = staticData.episodeIndex < staticData.episodes.lastIndex, modifier = episodeModifier,
+                                    horizontalPadding = transferPadding)
+                            }
+                            // 快进退用固定 10 秒：按钮文案写了秒数，就必须是确定值，
+                            // 不能跟随设置里给双击手势用的 fastSeekStepSeconds 漂移。
+                            // onSeekBy 内部已做边界钳制、进度保存与「快进 10 秒」提示。
+                            // enabled 依赖实时位置，只能用 data 而不是 staticData。
+                            ControlButton("−10s", { actions.onSeekBy(-FAST_SEEK_STEP_MS) },
+                                enabled = data.positionMs > 0, modifier = seekModifier,
                                 horizontalPadding = transferPadding)
-                            ControlButton("下一集", { actions.onNext(); state.interaction++ },
-                                enabled = staticData.episodeIndex < staticData.episodes.lastIndex, modifier = Modifier.weight(1.15f),
-                                horizontalPadding = transferPadding)
+                            ControlButton("+10s", { actions.onSeekBy(FAST_SEEK_STEP_MS) },
+                                enabled = staticData.durationMs <= 0 || data.positionMs < staticData.durationMs - 1_000L,
+                                modifier = seekModifier, horizontalPadding = transferPadding)
                         }
-                        // 快进退用固定 10 秒：按钮文案写了秒数，就必须是确定值，
-                        // 不能跟随设置里给双击手势用的 fastSeekStepSeconds 漂移。
-                        // onSeekBy 内部已做边界钳制、进度保存与「快进 10 秒」提示。
-                        // enabled 依赖实时位置，只能用 data 而不是 staticData。
-                        ControlButton("−10s", { actions.onSeekBy(-FAST_SEEK_STEP_MS) },
-                            enabled = data.positionMs > 0, modifier = Modifier.weight(1f),
-                            horizontalPadding = transferPadding)
-                        ControlButton("+10s", { actions.onSeekBy(FAST_SEEK_STEP_MS) },
-                            enabled = staticData.durationMs <= 0 || data.positionMs < staticData.durationMs - 1_000L,
-                            modifier = Modifier.weight(1f), horizontalPadding = transferPadding)
                     }
                 } else {
                     Row(
@@ -1067,19 +1085,19 @@ private fun PlayerChromeTouch(
                 // 250ms 进度 tick 不改变任何 key → 列表与全部 onClick 闭包引用不变，
                 // 下游 ControlButton 逐参比较后整体跳过重组。
                 val features = remember(
-                    staticData, capabilities, state.panel, introSkipSeconds, actions,
+                    staticData, capabilities, panelCapabilities.settings, state.panel, introSkipSeconds, actions,
                 ) { buildList {
                     if (capabilities.cast) add(ChromeFeature(capabilities.castLabel ?: "投屏", capabilities.castActive) {
                         actions.onCast(); state.interaction++
                     })
                     if (capabilities.episodes) add(ChromeFeature("选集", state.panel == PlayerPanel.Episodes) {
-                        state.openPanel(PlayerPanel.Episodes)
+                        state.togglePanel(PlayerPanel.Episodes)
                     })
                     if (capabilities.sources) add(ChromeFeature("线路", state.panel == PlayerPanel.Sources) {
-                        state.openPanel(PlayerPanel.Sources)
+                        state.togglePanel(PlayerPanel.Sources)
                     })
                     if (capabilities.qualities) add(ChromeFeature("清晰度", state.panel == PlayerPanel.Quality) {
-                        state.openPanel(PlayerPanel.Quality)
+                        state.togglePanel(PlayerPanel.Quality)
                     })
                     if (capabilities.lines) add(ChromeFeature("线路") {
                         actions.onOpenLinePanel(); state.interaction++
@@ -1092,45 +1110,37 @@ private fun PlayerChromeTouch(
                         actions.onSelectSpeed(nextPlaybackSpeed(staticData.speed)); state.interaction++
                     })
                     if (capabilities.audioTracks) add(ChromeFeature("音轨", state.panel == PlayerPanel.Audio) {
-                        state.openPanel(PlayerPanel.Audio)
+                        state.togglePanel(PlayerPanel.Audio)
                     })
-                    if (capabilities.subtitleTracks) {
-                        // 字幕改为点击循环：关 → 轨1 → 轨2 → … → 关，
-                        // 不再弹面板——手机上看字幕是「有/没有/换一条」的短操作。
-                        val tracks = staticData.subtitleTracks
-                        val activeIndex = tracks.indexOfFirst { it.selected }
-                        add(ChromeFeature(
-                            label = if (activeIndex < 0) "字幕" else "字幕·${activeIndex + 1}",
-                            selected = activeIndex >= 0,
-                        ) {
-                            actions.onSelectSubtitleTrack(nextSubtitleTrackId(tracks, activeIndex))
-                            state.interaction++
-                        })
-                    }
+                    if (capabilities.subtitleTracks) add(ChromeFeature("字幕", state.panel == PlayerPanel.Subtitle) {
+                        // 与 TV 统一：打开字幕面板，轨道选择与字号/背景样式在同一处完成。
+                        state.togglePanel(PlayerPanel.Subtitle)
+                    })
                     if (capabilities.resize) add(ChromeFeature("画面") {
                         // 点击直接循环比例，按钮不再显示「画面·原始比例」这类长文案；
                         // 当前档位由画面变化本身反馈，切换时另有页面 Toast 提示。
                         actions.onSelectResize(nextVideoScaleMode(staticData.resizeMode)); state.interaction++
                     })
-                    if (capabilities.skip) {
-                        // 跳过片头改为点击循环档位（0→10→20→30→60→0），
-                        // 滑动面板交互层级太深；片尾仍走 TV 面板/设置。
-                        add(ChromeFeature(
-                            label = if (introSkipSeconds > 0) "跳过·${introSkipSeconds}s" else "跳过",
-                            selected = introSkipSeconds > 0,
-                        ) {
-                            onIntroSkip(nextIntroSkipSeconds(introSkipSeconds)); state.interaction++
-                        })
-                    }
+                    if (capabilities.skip) add(ChromeFeature("跳过", state.panel == PlayerPanel.Skip) {
+                        // 与 TV 统一：打开完整片头/片尾面板，避免手机只能循环片头。
+                        state.togglePanel(PlayerPanel.Skip)
+                    })
                     if (capabilities.info) add(ChromeFeature("信息", state.panel == PlayerPanel.Info) {
-                        state.openPanel(PlayerPanel.Info)
+                        state.togglePanel(PlayerPanel.Info)
                     })
                     if (capabilities.url) add(ChromeFeature("地址", state.panel == PlayerPanel.Url) {
-                        state.openPanel(PlayerPanel.Url)
+                        state.togglePanel(PlayerPanel.Url)
                     })
-                    if (capabilities.settings) add(ChromeFeature("设置") {
-                        actions.onSettings(); state.interaction++
+                    if (capabilities.settings) add(ChromeFeature("设置", state.panel == PlayerPanel.Settings) {
+                        state.togglePanel(PlayerPanel.Settings)
                     })
+                    if (!capabilities.settings && panelCapabilities.settings) {
+                        // 手机没有遥控器设置键：当“设置”按钮被默认隐藏或用户隐藏时，
+                        // 始终保留“更多”兜底入口，避免字幕/跳过/信息/地址等面板不可达。
+                        add(ChromeFeature("更多", state.panel == PlayerPanel.Settings) {
+                            state.togglePanel(PlayerPanel.Settings)
+                        })
+                    }
                     capabilities.actions.forEach { action ->
                         add(ChromeFeature(action.label, action.primary) {
                             action.onClick(); actions.onInteraction()
@@ -1182,26 +1192,7 @@ private data class ChromeFeature(
 )
 
 /**
- * 纯函数：字幕按钮点击循环的下一档。
- * 顺序：关 → 轨1 → 轨2 → … → 轨N → 关；返回空字符串表示关闭字幕。
- * 无可用轨道时保持关闭（点击无副作用）。
- */
-internal fun nextSubtitleTrackId(tracks: List<PlayerChromeTrack>, activeIndex: Int): String {
-    if (tracks.isEmpty()) return ""
-    // 当前无选中轨道 = 关闭态 → 直接进第一条轨。
-    if (activeIndex < 0) return tracks.first().id
-    if (activeIndex >= tracks.lastIndex) return ""
-    return tracks[activeIndex + 1].id
-}
-
-/** 纯函数：跳过片头按钮点击循环的下一档（0→10→20→30→60→0）。 */
-internal fun nextIntroSkipSeconds(current: Int): Int {
-    val index = introSkipOptions.indexOf(current).let { if (it < 0) 0 else it }
-    return introSkipOptions[(index + 1) % introSkipOptions.size]
-}
-
-/**
- * 触摸端顶栏：返回 / 标题 / 收藏（竖屏）/ 全屏 / 锁定。
+ * 触摸端顶栏：返回 / 标题 / 全屏 / 锁定。
  *
  * 单独成函数是为了配合 staticData：进度 tick 时参数全部等值，
  * 整个顶栏（含渐变背景）跳过重组，不再每 250ms 重建一次。
@@ -1219,6 +1210,7 @@ private fun TouchTopBar(
     modifier: Modifier = Modifier,
 ) {
     val episodeTitle = data.subtitle.orEmpty()
+    val mobileType = LocalMobileTypography.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -1246,7 +1238,7 @@ private fun TouchTopBar(
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = mobileType.cardTitle,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (episodeTitle.isNotBlank()) {
@@ -1255,33 +1247,22 @@ private fun TouchTopBar(
                             color = Color.White.copy(alpha = 0.65f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = mobileType.caption,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                     if (data.buffering) {
-                        Text("缓冲中", color = TvColors.Success, style = MaterialTheme.typography.labelSmall)
+                        Text("缓冲中", color = TvColors.Success, style = mobileType.caption)
                     }
                 }
             }
             Spacer(Modifier.width(8.dp))
-            // v1.0.69 双端按钮统一：收藏移入底部功能行（对齐 TV 点播）；
-            // 仅竖屏精简（底部栏不渲染）时保留顶栏收藏入口，避免竖屏完全失去收藏能力。
-            if (capabilities.favorite && capabilities.portraitMinimal) {
-                MobileChip(
-                    text = capabilities.favoriteLabel ?: "★",
-                    modifier = Modifier.width(48.dp),
-                    selected = capabilities.favoriteSelected,
-                    onClick = { actions.onFavorite(); state.interaction++ },
-                )
-                Spacer(Modifier.width(6.dp))
-            }
             if (capabilities.orientation) {
                 // 全屏入口改为醒目文字按钮（原 ⛶ 图标太小、看不出可点）：
                 // 白底黑字胶囊，在深色渐变顶栏上对比最强。
                 Box(
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White)
                         .clickable(role = Role.Button) { actions.onOrientation(); state.interaction++ }
@@ -1291,7 +1272,7 @@ private fun TouchTopBar(
                     Text(
                         text = if (portrait) "全屏" else "退出全屏",
                         color = Color.Black,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = mobileType.button,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -1995,6 +1976,7 @@ private fun PlayerChromeMobilePanel(
     onIntroSkip: (Int) -> Unit,
     onOutroSkip: (Int) -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     Surface(
         color = Color(0xE61A1A1A),
         shape = RoundedCornerShape(12.dp),
@@ -2022,11 +2004,11 @@ private fun PlayerChromeMobilePanel(
                         PlayerPanel.None -> ""
                     },
                     modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White.copy(alpha = 0.8f),
+                    style = mobileType.playerPanelTitle,
+                    color = Color.White.copy(alpha = 0.9f),
                 )
-                TextButton(onClick = onClose) {
-                    Text("收起", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("收起", color = Color.White.copy(alpha = 0.75f), style = mobileType.chip)
                 }
             }
             when (section) {
@@ -2048,9 +2030,15 @@ private fun PlayerChromeMobilePanel(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                            TextButton(onClick = onSortReverse) {
-                                Text(if (episodeSortReverse) "正序" else "倒序", color = Color.White.copy(alpha = 0.8f))
-                            }
+                            MobileSortSegmented(
+                                options = listOf("正序", "倒序"),
+                                selectedIndex = if (episodeSortReverse) 1 else 0,
+                                onSelect = { index ->
+                                    if ((index == 1) != episodeSortReverse) onSortReverse()
+                                },
+                                modifier = Modifier.width(136.dp),
+                                dark = true,
+                            )
                         }
                         LazyRow(
                             state = epRowState,
@@ -2085,7 +2073,17 @@ private fun PlayerChromeMobilePanel(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val sourceRowState = rememberLazyListState()
+                        val selectedPosition = orderedIndexes.indexOf(data.sourceIndex).coerceAtLeast(0)
+                        LaunchedEffect(section, selectedPosition, orderedIndexes.size) {
+                            if (selectedPosition in orderedIndexes.indices) {
+                                sourceRowState.scrollToItem((selectedPosition - 1).coerceAtLeast(0))
+                            }
+                        }
+                        LazyRow(
+                            state = sourceRowState,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             items(orderedIndexes.size, key = { orderedIndexes[it] }) { position ->
                                 val index = orderedIndexes[position]
                                 val source = data.sources[index]
@@ -2136,19 +2134,30 @@ private fun PlayerChromeMobilePanel(
                     Text("结束跳过：距离片尾还剩指定秒数时自动下一集", style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.72f))
                     MobileSkipOptionRow(outroSkipOptions, outroSkipSeconds, onOutroSkip)
-                    Text("设置立即保存，对之后播放生效。", style = MaterialTheme.typography.bodySmall,
+                    Text("设置会立即保存，对之后播放的集数生效。", style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.5f))
+                    Text("提示：片头 + 片尾超过单集时长时跳过不会生效（避免在区间内来回跳）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvColors.Warning)
                 }
                 PlayerPanel.Audio -> if (data.audioTracks.isEmpty()) {
                     Text("当前视频没有可用音轨，将使用默认音轨。",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.72f))
                 } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    val audioRowState = rememberLazyListState()
+                    val selectedAudioIndex = data.audioTracks.indexOfFirst { it.selected }.coerceAtLeast(0)
+                    LaunchedEffect(section, selectedAudioIndex, data.audioTracks.size) {
+                        if (selectedAudioIndex in data.audioTracks.indices) {
+                            audioRowState.scrollToItem(selectedAudioIndex)
+                        }
+                    }
+                    LazyRow(
+                        state = audioRowState,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        data.audioTracks.forEach { track ->
+                        items(data.audioTracks.size, key = { data.audioTracks[it].id }) { index ->
+                            val track = data.audioTracks[index]
                             MobileChip(
                                 text = track.label,
                                 selected = track.selected,
@@ -2163,16 +2172,25 @@ private fun PlayerChromeMobilePanel(
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.72f))
                     } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        val subtitleRowState = rememberLazyListState()
+                        val selectedSubtitleIndex = data.subtitleTracks.indexOfFirst { it.selected }
+                        val targetSubtitlePosition = if (selectedSubtitleIndex >= 0) selectedSubtitleIndex + 1 else 0
+                        LaunchedEffect(section, targetSubtitlePosition, data.subtitleTracks.size) {
+                            subtitleRowState.scrollToItem(targetSubtitlePosition.coerceAtLeast(0))
+                        }
+                        LazyRow(
+                            state = subtitleRowState,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            MobileChip(
-                                text = "关闭字幕",
-                                selected = data.subtitleTracks.none { it.selected },
-                                onClick = { actions.onSelectSubtitleTrack(""); onClose() },
-                            )
-                            data.subtitleTracks.forEach { track ->
+                            item(key = "subtitle-off") {
+                                MobileChip(
+                                    text = "关闭字幕",
+                                    selected = selectedSubtitleIndex < 0,
+                                    onClick = { actions.onSelectSubtitleTrack(""); onClose() },
+                                )
+                            }
+                            items(data.subtitleTracks.size, key = { data.subtitleTracks[it].id }) { index ->
+                                val track = data.subtitleTracks[index]
                                 MobileChip(
                                     text = track.label,
                                     selected = track.selected,
@@ -2251,8 +2269,8 @@ private fun PlayerChromeMobilePanel(
                 }
                 PlayerPanel.Url -> {
                     val context = LocalContext.current
-                    // 同一时间只展开一条地址，避免长地址把面板撑满。
-                    var expandedLabel by remember { mutableStateOf<String?>(null) }
+                    // 同一时间只展开一条地址，避免长地址把面板撑满；用下标+URL 作 key，同名地址不会互相展开。
+                    var expandedKey by remember { mutableStateOf<String?>(null) }
                     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.38f).dp
                     Column(
                         modifier = Modifier
@@ -2270,7 +2288,8 @@ private fun PlayerChromeMobilePanel(
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
-                        data.playbackUrls.forEach { item ->
+                        data.playbackUrls.forEachIndexed { index, item ->
+                            val itemKey = "$index:${item.url}"
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2286,6 +2305,7 @@ private fun PlayerChromeMobilePanel(
                                         color = Color.White.copy(alpha = 0.7f),
                                     )
                                     TextButton(
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                         onClick = {
                                             copyPlaybackUrl(context, item.url)
                                             // #205：播放/订阅地址为敏感链接，提示及时清理剪贴板。
@@ -2296,7 +2316,7 @@ private fun PlayerChromeMobilePanel(
                                     }
                                 }
                                 Text(
-                                    text = if (expandedLabel == item.label) {
+                                    text = if (expandedKey == itemKey) {
                                         item.url
                                     } else {
                                         middleEllipsis(item.url, maxChars = 64)
@@ -2306,10 +2326,10 @@ private fun PlayerChromeMobilePanel(
                                         // 地址本身就是可点击区域，原 top 4dp 内边距只有约 24dp 高，
                                         // 补足到 48dp 热区并给读屏一个按钮角色与展开状态。
                                         .clickable(role = Role.Button) {
-                                            expandedLabel = if (expandedLabel == item.label) null else item.label
+                                            expandedKey = if (expandedKey == itemKey) null else itemKey
                                         }
                                         .semantics {
-                                            stateDescription = if (expandedLabel == item.label) "已展开" else "已收起"
+                                            stateDescription = if (expandedKey == itemKey) "已展开" else "已收起"
                                         }
                                         .padding(vertical = 14.dp),
                                     style = MaterialTheme.typography.bodySmall,
@@ -2336,9 +2356,47 @@ private fun PlayerChromeMobilePanel(
                         if (capabilities.qualities) add("清晰度" to { onOpenPanel(PlayerPanel.Quality) })
                         if (capabilities.audioTracks) add("音轨" to { onOpenPanel(PlayerPanel.Audio) })
                         if (capabilities.subtitleTracks) add("字幕" to { onOpenPanel(PlayerPanel.Subtitle) })
+                        if (capabilities.resize) add("画面" to {
+                            actions.onSelectResize(nextVideoScaleMode(data.resizeMode))
+                            actions.onInteraction()
+                        })
+                        if (capabilities.speed) add("倍速" to {
+                            actions.onSelectSpeed(nextPlaybackSpeed(data.speed))
+                            actions.onInteraction()
+                        })
                         if (capabilities.skip) add("跳过" to { onOpenPanel(PlayerPanel.Skip) })
                         if (capabilities.info) add("播放信息" to { onOpenPanel(PlayerPanel.Info) })
                         if (capabilities.url) add("播放地址" to { onOpenPanel(PlayerPanel.Url) })
+                        if (capabilities.cast) add("投屏" to {
+                            actions.onCast()
+                            actions.onInteraction()
+                        })
+                        if (capabilities.favorite) add("收藏" to {
+                            actions.onFavorite()
+                            actions.onInteraction()
+                        })
+                        if (capabilities.mute) add("音量" to {
+                            actions.onMute()
+                            actions.onInteraction()
+                        })
+                        capabilities.onToggleDebug?.let { cb ->
+                            add((if (capabilities.debugActive) "调试·开" else "调试") to {
+                                cb()
+                                actions.onInteraction()
+                            })
+                        }
+                        capabilities.onCycleTuning?.let { cb ->
+                            add((capabilities.tuningLabel ?: "重连档位") to {
+                                cb()
+                                actions.onInteraction()
+                            })
+                        }
+                        capabilities.actions.forEach { action ->
+                            add(action.label to {
+                                action.onClick()
+                                actions.onInteraction()
+                            })
+                        }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (items.isEmpty()) {
@@ -2348,12 +2406,21 @@ private fun PlayerChromeMobilePanel(
                                 color = Color.White.copy(alpha = 0.72f),
                             )
                         }
-                        items.forEach { (label, action) ->
-                            MobileChip(
-                                text = label,
+                        val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+                        items.chunked(columns).forEach { rowItems ->
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                onClick = action,
-                            )
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                rowItems.forEach { (label, action) ->
+                                    MobileChip(
+                                        text = label,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = action,
+                                    )
+                                }
+                                repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                            }
                         }
                     }
                 }
@@ -2411,7 +2478,11 @@ internal fun ControlButton(
         ),
         contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
     ) {
-        Text(text, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+        Text(
+            text = text,
+            maxLines = 1,
+            style = if (LocalTouchMode.current) LocalMobileTypography.current.playerControl else MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
@@ -2455,12 +2526,16 @@ private fun SubtitleStyleTvControls(onChanged: () -> Unit) {
 @Composable
 private fun SubtitleStyleMobileControls() {
     val style = SubtitleStyleController.style
+    val mobileType = LocalMobileTypography.current
     Text(
         text = "字幕样式",
-        style = MaterialTheme.typography.labelSmall,
+        style = mobileType.secondary,
         color = Color.White.copy(alpha = 0.6f),
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         SubtitleViewStyle.FONT_SCALE_STEPS.forEach { step ->
             MobileChip(
                 text = subtitleScaleLabel(step),
@@ -2469,7 +2544,10 @@ private fun SubtitleStyleMobileControls() {
             )
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         SubtitleBackground.entries.forEach { background ->
             MobileChip(
                 text = subtitleBackgroundLabel(background),
@@ -2647,6 +2725,7 @@ private fun MobileChip(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val mobileType = LocalMobileTypography.current
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -2669,7 +2748,7 @@ private fun MobileChip(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelLarge,
+            style = mobileType.playerControl,
             color = when {
                 !enabled -> Color.White.copy(alpha = 0.32f)
                 selected -> TvColors.Background

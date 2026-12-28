@@ -310,7 +310,7 @@ fun PlayerScreen(
             }
         }
     }
-    // 手机触摸模式下控件保留更久（4s vs 5s 电视模式），避免误触后立刻消失让用户来不及操作。
+    // 手机触摸模式控件 4s 自动隐藏，电视模式 5s；触摸端更短，避免遮挡画面过久。
     // PLAYER_CHROME_TOUCH_AUTO_HIDE_MS 是专门为触摸设备预置的超时，与 TvBoxApp 中的直播页逻辑保持一致。
     val chromeAutoHideMs = if (isMobile) PLAYER_CHROME_TOUCH_AUTO_HIDE_MS else PLAYER_CHROME_AUTO_HIDE_MS
     PlayerChromeAutoHide(chrome, uiPlaying, autoHideMs = chromeAutoHideMs)
@@ -1728,7 +1728,9 @@ fun PlayerScreen(
         isLocked = { chrome.locked },
         currentPositionMs = { player.currentPosition.coerceAtLeast(0L) },
         durationMs = { player.duration.takeIf { it > 0L } },
-        onToggleControls = { chrome.toggle() },
+        onToggleControls = {
+            if (chrome.panel != PlayerPanel.None) chrome.closePanel() else chrome.toggle()
+        },
         onLockedTap = {
             chrome.bump()
             seekGesturePrompt = "已锁定，点“解锁”恢复"

@@ -283,33 +283,4 @@ class PlayerChromeStateTest {
         assertTrue(portrait.speed)
     }
 
-    // ── 触摸端功能行：字幕 / 跳过改为点击循环 ──
-
-    @Test
-    fun subtitleCycleGoesOffThroughTracksAndWrapsBackToOff() {
-        val tracks = listOf(
-            PlayerChromeTrack(id = "0:0", label = "中文"),
-            PlayerChromeTrack(id = "0:1", label = "English"),
-        )
-        // 关 → 轨1 → 轨2 → 关
-        assertEquals("0:0", nextSubtitleTrackId(tracks, activeIndex = -1))
-        assertEquals("0:1", nextSubtitleTrackId(tracks, activeIndex = 0))
-        assertEquals("", nextSubtitleTrackId(tracks, activeIndex = 1))
-    }
-
-    @Test
-    fun subtitleCycleWithNoTracksStaysOff() {
-        assertEquals("", nextSubtitleTrackId(emptyList(), activeIndex = -1))
-    }
-
-    @Test
-    fun introSkipCycleWalksFixedStepsAndWraps() {
-        assertEquals(10, nextIntroSkipSeconds(0))
-        assertEquals(20, nextIntroSkipSeconds(10))
-        assertEquals(30, nextIntroSkipSeconds(20))
-        assertEquals(60, nextIntroSkipSeconds(30))
-        // 末档回到关闭；非档位值（旧数据）从第一档重新开始。
-        assertEquals(0, nextIntroSkipSeconds(60))
-        assertEquals(10, nextIntroSkipSeconds(45))
-    }
 }

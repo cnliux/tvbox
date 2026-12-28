@@ -272,6 +272,71 @@ private val TvTypography = Typography(
     labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
 )
 
+data class MobileTypography(
+    val pageTitle: TextStyle,
+    val sectionTitle: TextStyle,
+    val cardTitle: TextStyle,
+    val body: TextStyle,
+    val bodyStrong: TextStyle,
+    val secondary: TextStyle,
+    val caption: TextStyle,
+    val button: TextStyle,
+    val chip: TextStyle,
+    val navLabel: TextStyle,
+    val meta: TextStyle,
+    val heroTitle: TextStyle,
+    val playerPanelTitle: TextStyle,
+    val playerControl: TextStyle,
+)
+
+private val BaseMobileTypography = MobileTypography(
+    pageTitle = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
+    sectionTitle = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+    cardTitle = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+    body = TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
+    bodyStrong = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+    secondary = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+    caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
+    button = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+    chip = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+    navLabel = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+    meta = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+    heroTitle = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
+    playerPanelTitle = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+    playerControl = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+)
+
+val LocalMobileTypography = staticCompositionLocalOf { BaseMobileTypography }
+
+internal fun mobileTypographyFor(fontScale: TvFontScale): MobileTypography =
+    BaseMobileTypography.scaled(fontScale.typographyScale)
+
+private fun MobileTypography.scaled(multiplier: Float): MobileTypography = copy(
+    pageTitle = pageTitle.scaled(multiplier),
+    sectionTitle = sectionTitle.scaled(multiplier),
+    cardTitle = cardTitle.scaled(multiplier),
+    body = body.scaled(multiplier),
+    bodyStrong = bodyStrong.scaled(multiplier),
+    secondary = secondary.scaled(multiplier),
+    caption = caption.scaled(multiplier),
+    button = button.scaled(multiplier),
+    chip = chip.scaled(multiplier),
+    navLabel = navLabel.scaled(multiplier),
+    meta = meta.scaled(multiplier),
+    heroTitle = heroTitle.scaled(multiplier),
+    playerPanelTitle = playerPanelTitle.scaled(multiplier),
+    playerControl = playerControl.scaled(multiplier),
+)
+
+object MobileDimens {
+    val PageHorizontalPadding = 16.dp
+    val SectionGap = 16.dp
+    val CardRadius = 14.dp
+    val CardPadding = 14.dp
+    val MinTouchTarget = 48.dp
+    val ChipRadius = 12.dp
+}
+
 private fun Typography.scaled(multiplier: Float): Typography = copy(
     displayLarge = displayLarge.scaled(multiplier),
     displayMedium = displayMedium.scaled(multiplier),
@@ -323,25 +388,33 @@ fun TVBoxTheme(
 ) {
     val tokens = tokensFor(themeAccent)
     val typography = TvTypography.scaled(fontScale.typographyScale)
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val mobileTypography = mobileTypographyFor(fontScale)
     // 系统「减少动效」关闭时，焦点缩放与过渡一并关闭，但保留描边保证遥控器可见。
-    val reduceMotion = androidx.compose.runtime.remember {
-        android.provider.Settings.Global.getFloat(
-            context.contentResolver,
-            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
+    val reduceMotion = rememberReduceMotion()
     val focusTokens = focusTokensFor(themeAccent, ringColor = tokens.focusRing, reduceMotion = reduceMotion)
     androidx.compose.runtime.CompositionLocalProvider(
         LocalTvColors provides tokens,
         LocalTvLayout provides layoutTokens(fontScale),
         LocalTvFocus provides focusTokens,
+        LocalMobileTypography provides mobileTypography,
     ) {
         MaterialTheme(
             colorScheme = colorScheme(tokens),
             typography = typography,
             content = content,
         )
+    }
+}
+
+/** 系统「减少动效」开启时返回 true；供焦点缩放、呼吸动画等非必要动效统一消费。 */
+@androidx.compose.runtime.Composable
+fun rememberReduceMotion(): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return androidx.compose.runtime.remember {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
     }
 }
