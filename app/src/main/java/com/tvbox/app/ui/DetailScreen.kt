@@ -103,6 +103,17 @@ fun DetailScreen(
     actions: TvBoxViewModel,
 ) {
     val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
+    // 详情页提前预取当前选中集的 jar 占位解析结果，点播放时直接命中缓存。
+    LaunchedEffect(
+        state.detailMovie?.apiLineId,
+        state.detailMovie?.id,
+        state.selectedSourceIndex,
+        state.selectedEpisodeIndex,
+    ) {
+        if (state.detailMovie != null) {
+            actions.prefetchPlaybackForEpisode(state.selectedSourceIndex, state.selectedEpisodeIndex)
+        }
+    }
     PageSurface(
         contentPadding = PaddingValues(
             horizontal = if (isMobile) MobileDimens.PageHorizontalPadding else 24.dp,

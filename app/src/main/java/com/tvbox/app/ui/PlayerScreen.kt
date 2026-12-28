@@ -108,6 +108,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -416,6 +417,12 @@ fun PlayerScreen(
      */
     suspend fun resolveVodVariants(index: Int, rawUrl: String): PlaybackVariants? {
         if (rawUrl.isBlank()) return null
+        val cacheKey = PlaybackTargetCache.key(rawUrl)
+        PlaybackTargetCache.get(cacheKey)?.let { cached ->
+            vodEpisodeVariants[index] = cached
+            vodSniffedTargets[index] = cached.selected.target
+            return cached
+        }
         val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
         val key = state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()
         // 任何需要网络/WebView 的解析都挂起首帧看门狗：playerContent、嗅探、播放页静态提取
@@ -439,6 +446,7 @@ fun PlayerScreen(
                 val resolved = actions.resolvePlayback(lineId, decoded.flag, decoded.url)
                 if (resolved.isNullOrBlank() || resolved == rawUrl) return null
                 val variants = resolvePlaybackVariants(context, resolved, allowSniff = true) ?: return null
+                PlaybackTargetCache.put(cacheKey, variants)
                 vodEpisodeVariants[index] = variants
                 vodSniffedTargets[index] = variants.selected.target
                 return variants
@@ -450,6 +458,7 @@ fun PlayerScreen(
                 val resolved = actions.resolvePlayback(source?.lineId.orEmpty(), source?.name.orEmpty(), rawUrl)
                 if (resolved.isNullOrBlank() || resolved == rawUrl) return null
                 val variants = resolvePlaybackVariants(context, resolved, allowSniff = true) ?: return null
+                PlaybackTargetCache.put(cacheKey, variants)
                 vodEpisodeVariants[index] = variants
                 vodSniffedTargets[index] = variants.selected.target
                 return variants
@@ -475,6 +484,7 @@ fun PlayerScreen(
                 // allowSniff 恒为 true：直链在内部提前返回，只有嗅探包装或页面型地址才开 WebView。
                 val variants = resolvePlaybackVariants(context, rawUrl, allowSniff = true)
                 if (variants != null) {
+                    PlaybackTargetCache.put(cacheKey, variants)
                     vodEpisodeVariants[index] = variants
                     vodSniffedTargets[index] = variants.selected.target
                 } else if (needsSniff) {
@@ -1240,14 +1250,19 @@ fun PlayerScreen(
                 playbackNoticeNonce++
             }
         }
-        player.setMediaItems(
+        // 整季 MediaItem 列表在后台线程预构建，避免长剧集在主线程逐集解码包装地址造成起播卡顿。
+        val sniffedSnapshot = vodSniffedTargets.toMap()
+        val mediaItems = withContext(Dispatchers.Default) {
             source.episodes.mapIndexed { index, item ->
                 buildVodMediaItem(
                     index = index,
                     rawUrl = item.url,
-                    target = if (index == startIndex) startTarget else vodSniffedTargets[index],
+                    target = if (index == startIndex) startTarget else sniffedSnapshot[index],
                 )
-            },
+            }
+        }
+        player.setMediaItems(
+            mediaItems,
             startIndex,
             startPositionMs,
         )
@@ -1267,6 +1282,43 @@ fun PlayerScreen(
             positionMs = startPositionMs,
             durationMs = 0L,
         )
+    }
+
+    // 首帧后后台预取下一集解析结果（仅占位/嗅探/无扩展名直链），切下一集更快。
+    // 结果写入 PlaybackTargetCache，切集时 resolveVodVariants 直接命中；不触碰当前集的嗅探/看门狗状态。
+    LaunchedEffect(player, firstFrameRendered, state.playerSourceIndex, state.playerEpisodeIndex, source.episodes) {
+        if (!firstFrameRendered) return@LaunchedEffect
+        val nextIndex = state.playerEpisodeIndex + 1
+        val nextRaw = source.episodes.getOrNull(nextIndex)?.url ?: return@LaunchedEffect
+        if (nextRaw.isBlank() || nextIndex in vodSniffFailedIndexes.value) return@LaunchedEffect
+        val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(nextRaw)
+        val needsResolve = decoded?.needsSniff == true || decoded?.needsPlayerContent == true ||
+            (decoded == null && (looksLikePlayPage(nextRaw) || !com.tvbox.app.spider.isDirectPlayableUrl(nextRaw))) ||
+            (decoded == null && com.tvbox.app.spider.isDirectPlayableUrl(nextRaw) &&
+                nextRaw.startsWith("http", ignoreCase = true) && !com.tvbox.app.domain.hasKnownMediaExtension(nextRaw))
+        if (!needsResolve) return@LaunchedEffect
+        // 让当前集先稳定播放，再在后台预取下一集，避免起播瞬间抢网络/主线程。
+        delay(1_500L)
+        if (!isCurrentPlayback()) return@LaunchedEffect
+        val cacheKey = PlaybackTargetCache.key(nextRaw)
+        if (PlaybackTargetCache.get(cacheKey) != null) return@LaunchedEffect
+        try {
+            if (decoded?.needsPlayerContent == true) {
+                val lineId = decoded.lineId.ifBlank { source.lineId }
+                val resolved = actions.resolvePlayback(lineId, decoded.flag, decoded.url)
+                if (!resolved.isNullOrBlank() && resolved != nextRaw) {
+                    resolvePlaybackVariants(context, resolved, allowSniff = true)?.let { variants ->
+                        PlaybackTargetCache.put(cacheKey, variants)
+                    }
+                }
+            } else {
+                resolvePlaybackVariants(context, nextRaw, allowSniff = true)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // 预取失败不影响当前播放，切到下一集时会按正常链路重试。
+        }
     }
 
     // 嗅探兜底：跳集/自动续播/错误兜底到达嗅探占位集时按需解析并替换当前 MediaItem。

@@ -7,6 +7,8 @@ import com.tvbox.app.data.MacCmsResponse
 import com.tvbox.app.data.firstMirrorUrl
 import com.tvbox.app.data.VodDto
 import com.tvbox.app.util.TLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
@@ -54,6 +56,13 @@ internal class SpiderApi(
         private const val MAX_PLAYBACK_CACHE_ENTRIES = 2048
 
         /**
+         * 同 key 在途解析表：预取与起播同时触发同一集时合并为一次 playerContent 调用，
+         * 避免重复请求与重复等待。结果（含 null）由领队完成后交付给所有等待者。
+         */
+        private val playbackInFlight =
+            java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Result<String?>>>()
+
+        /**
          * 播放解析缓存 TTL：站点返回的直链（尤其 B 站等带签名的地址）会过期，
          * 不能无限复用；超过 TTL 后重新调用 playerContent 换取新地址。
          */
@@ -66,6 +75,7 @@ internal class SpiderApi(
         fun clearPlaybackCache() {
             playbackCache.clear()
             playbackCacheAt.clear()
+            com.tvbox.app.ui.PlaybackTargetCache.clear()
         }
 
         /** 配置/订阅切换后清空所有跨实例缓存：播放解析地址与分类 type_id 映射都可能已失效。 */
@@ -321,7 +331,6 @@ internal class SpiderApi(
      * 解析结果跨实例缓存；失败返回 null，由播放器回退到详情里的原始地址。
      */
     override suspend fun resolvePlayback(flag: String, id: String): String? = withContext(Dispatchers.IO) {
-        SpiderRuntime.setLastPlaybackMessage(null)
         val key = "$cacheSiteKey|$flag|$id"
         val nowMs = System.currentTimeMillis()
         playbackCache[key]?.let { cached ->
@@ -330,6 +339,30 @@ internal class SpiderApi(
             playbackCache.remove(key)
             playbackCacheAt.remove(key)
         }
+        // 同 key 并发请求合并：预取与起播同时触发同一集时只调一次 playerContent。
+        val leader = CompletableDeferred<Result<String?>>()
+        val existing = playbackInFlight.putIfAbsent(key, leader)
+        if (existing != null) {
+            val shared = existing.await()
+            return@withContext shared.getOrElse { error ->
+                // 领队被取消（如预取随页面销毁）时由当前调用方自行解析，避免把取消误当失败。
+                if (error is CancellationException) resolvePlaybackUncached(key, flag, id) else null
+            }
+        }
+        try {
+            val result = resolvePlaybackUncached(key, flag, id)
+            leader.complete(Result.success(result))
+            result
+        } catch (t: Throwable) {
+            leader.complete(Result.failure(t))
+            throw t
+        } finally {
+            playbackInFlight.remove(key, leader)
+        }
+    }
+
+    private suspend fun resolvePlaybackUncached(key: String, flag: String, id: String): String? = withContext(Dispatchers.IO) {
+        SpiderRuntime.setLastPlaybackMessage(null)
         val spider = spider() ?: return@withContext null
         var raw = runCatching { spider.playerContent(flag, id, SpiderRuntime.currentVipFlags()) }
             .onFailure { TLog.w("SpiderApi") { "playerContent $flag/$id 抛异常: ${it.message}" } }

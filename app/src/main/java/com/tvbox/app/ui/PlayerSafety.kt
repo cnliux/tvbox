@@ -156,6 +156,13 @@ internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factor
     return object : MediaSource.Factory {
         private var drmSessionManagerProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider? = null
         private var loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy? = null
+        // 同一部剧的集通常共享同一组 UA/请求头：按指纹复用工厂，长剧集 setMediaItems 时
+        // 不再为每一集新建 DefaultHttpDataSource.Factory / DefaultMediaSourceFactory。
+        private val delegateCache = object : LinkedHashMap<String, DefaultMediaSourceFactory>(8, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, DefaultMediaSourceFactory>?,
+            ): Boolean = size > 8
+        }
 
         override fun createMediaSource(mediaItem: MediaItem): MediaSource {
             val rawHeaders = mediaItem.requestMetadata.extras?.let { extras ->
@@ -177,11 +184,23 @@ internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factor
             val userAgent = headerUa?.takeIf { it.isNotBlank() }
                 ?: GlobalUserAgent.playbackForHost(host).takeIf { it.isNotBlank() }
                 ?: UserAgentSetting.Default
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setUserAgent(userAgent)
-            if (mergedHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(mergedHeaders)
-            val delegate = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+            val cacheKey = buildString {
+                append(userAgent)
+                mergedHeaders.entries
+                    .sortedBy { it.key.lowercase() }
+                    .forEach { (key, value) ->
+                        append('\n').append(key.lowercase()).append('=').append(value)
+                    }
+            }
+            val delegate = synchronized(delegateCache) {
+                delegateCache.getOrPut(cacheKey) {
+                    val httpFactory = DefaultHttpDataSource.Factory()
+                        .setAllowCrossProtocolRedirects(true)
+                        .setUserAgent(userAgent)
+                    if (mergedHeaders.isNotEmpty()) httpFactory.setDefaultRequestProperties(mergedHeaders)
+                    DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
+                }
+            }
             drmSessionManagerProvider?.let(delegate::setDrmSessionManagerProvider)
             loadErrorHandlingPolicy?.let(delegate::setLoadErrorHandlingPolicy)
             return delegate.createMediaSource(mediaItem)
@@ -201,18 +220,48 @@ internal fun headerAwareMediaSourceFactory(context: Context): MediaSource.Factor
     }
 }
 
+/** 缓冲阈值参数（毫秒）：起播/重缓冲阈值始终不超过最小缓冲，满足 Media3 的约束。 */
+internal data class BufferLoadControlParams(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val playbackStartMs: Int,
+    val rebufferMs: Int,
+)
+
+/**
+ * 按缓冲目标计算 LoadControl 阈值。
+ *
+ * 起播阈值从 2.5s 降到 1s（默认 15s 档）：ExoPlayer 只需缓冲约 1s 即可出首帧，
+ * 不必等满 2.5s；重缓冲阈值 3s 兼顾弱网恢复速度。最小缓冲仍保持目标的一半，
+ * 避免播放中频繁断流。
+ */
+internal fun bufferLoadControlParams(bufferTargetMs: Long): BufferLoadControlParams {
+    val target = bufferTargetMs.coerceIn(3_000L, 60_000L).toInt()
+    val minBufferMs = (target * 0.5).toInt().coerceAtLeast(1_000)
+    val playbackStartMs = minOf(1_000, (target * 0.15).toInt()).coerceIn(500, minBufferMs)
+    val rebufferMs = minOf(3_000, (target * 0.3).toInt()).coerceIn(1_000, minBufferMs)
+    return BufferLoadControlParams(
+        minBufferMs = minBufferMs,
+        maxBufferMs = target,
+        playbackStartMs = playbackStartMs,
+        rebufferMs = rebufferMs,
+    )
+}
+
 /**
  * 按缓冲目标生成 LoadControl。只调时长阈值，不引入自定义 LoadControl 子类；
  * 起播/重缓冲阈值始终不超过最小缓冲，满足 Media3 的约束。
  */
 @OptIn(UnstableApi::class)
 private fun buildBufferLoadControl(bufferTargetMs: Long): DefaultLoadControl {
-    val target = bufferTargetMs.coerceIn(3_000L, 60_000L).toInt()
-    val minBufferMs = (target * 0.5).toInt().coerceAtLeast(1_000)
-    val playbackStartMs = minOf(2_500, (target * 0.25).toInt()).coerceIn(500, minBufferMs)
-    val rebufferMs = minOf(5_000, (target * 0.4).toInt()).coerceIn(1_000, minBufferMs)
+    val params = bufferLoadControlParams(bufferTargetMs)
     return DefaultLoadControl.Builder()
-        .setBufferDurationsMs(minBufferMs, target, playbackStartMs, rebufferMs)
+        .setBufferDurationsMs(
+            params.minBufferMs,
+            params.maxBufferMs,
+            params.playbackStartMs,
+            params.rebufferMs,
+        )
         // 默认按字节阈值（max 64MB）与时间阈值先到先停：高码率流未到缓冲目标秒数就先撞
         // 64MB 上限，「缓冲目标」形同虚设。改为时间优先，缓冲真正灌满到设定档位。
         .setPrioritizeTimeOverSizeThresholds(true)

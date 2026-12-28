@@ -615,6 +615,7 @@ class TvBoxViewModel(
     /** 「相关内容」推荐的在途任务：进入搜索页时拉一次，失败静默隐藏。 */
     private var searchRelatedJob: Job? = null
     private var detailJob: Job? = null
+    private var playbackPrefetchJob: Job? = null
     /** 最近一次详情请求（movieId 到 apiLineId），用于 detailMovie 尚未加载成功时的重试。 */
     private var lastDetailRequest: Pair<Int, String>? = null
     private var historyResumeJob: Job? = null
@@ -3122,6 +3123,25 @@ class TvBoxViewModel(
                 playerStartPositionMs = startPositionMs.coerceAtLeast(0L),
                 playerPlayWhenReady = true,
             )
+        }
+        val updated = _state.value
+        prefetchPlaybackForEpisode(updated.playerSourceIndex, updated.playerEpisodeIndex)
+    }
+
+    /**
+     * 起播预取：当前集是 jar 占位 id 时，在后台提前调一次 playerContent，
+     * 与 PlayerScreen 组合/播放器创建并行；SpiderApi 单飞保证与起播请求只发一次。
+     */
+    fun prefetchPlaybackForEpisode(sourceIndex: Int, episodeIndex: Int) {
+        val state = _state.value
+        val source = state.detailMovie?.playSources?.getOrNull(sourceIndex) ?: return
+        val raw = source.episodes.getOrNull(episodeIndex)?.url ?: return
+        val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(raw) ?: return
+        if (!decoded.needsPlayerContent) return
+        val lineId = decoded.lineId.ifBlank { source.lineId }
+        playbackPrefetchJob?.cancel()
+        playbackPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.resolvePlayback(lineId, decoded.flag, decoded.url) }
         }
     }
 

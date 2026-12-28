@@ -111,9 +111,23 @@ object PlaybackPlayUrl {
         return SCHEME + encoded + "/" + url
     }
 
+    private const val DECODE_CACHE_MAX_ENTRIES = 256
+
+    /** 包装 URL → 解码结果 LRU：整季建队列/反复切集时避免重复 base64 + JSON 解码。 */
+    private val decodeCache = object : LinkedHashMap<String, WrappedPlayback>(
+        DECODE_CACHE_MAX_ENTRIES,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, WrappedPlayback>?,
+        ): Boolean = size > DECODE_CACHE_MAX_ENTRIES
+    }
+
     fun decode(url: String): WrappedPlayback? {
         if (!url.startsWith(SCHEME)) return null
-        return runCatching {
+        synchronized(decodeCache) { decodeCache[url] }?.let { return it }
+        val decoded = runCatching {
             val rest = url.removePrefix(SCHEME)
             // base64url 输出不含 '/'，第一个 '/' 之前是 payload，之后是原始地址。
             val sep = rest.indexOf('/')
@@ -134,7 +148,9 @@ object PlaybackPlayUrl {
                 mime = payload.m,
                 qualities = payload.q.filter { it.url.isNotBlank() },
             )
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        synchronized(decodeCache) { decodeCache[url] = decoded }
+        return decoded
     }
 
     /** 解包直链：非包装或解码失败时返回原值。 */

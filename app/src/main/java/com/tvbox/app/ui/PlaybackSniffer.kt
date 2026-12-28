@@ -7,6 +7,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.tvbox.app.data.network.NetworkException
+import com.tvbox.app.data.network.executeCancellable
 import com.tvbox.app.spider.RuleVideoDecision
 import com.tvbox.app.spider.SpiderProxyServer
 import com.tvbox.app.spider.WebRuleRegistry
@@ -15,6 +17,11 @@ import com.tvbox.app.util.TLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -269,19 +276,49 @@ private suspend fun extractPageMediaUrl(pageUrl: String, headers: Map<String, St
         runCatching {
             val builder = okhttp3.Request.Builder().url(pageUrl).get()
             pageRequestHeaders(pageUrl, headers).forEach { (key, value) -> builder.header(key, value) }
-            com.tvbox.app.data.network.HttpClients.content.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    // 把真实状态带出去：播放页 403/404 与「页面里没有直链」是两回事，提示不能都写成解析失败。
-                    com.tvbox.app.spider.SpiderRuntime.setLastFailureHint("播放页 HTTP ${response.code}")
-                    return@use null
-                }
+            com.tvbox.app.data.network.HttpClients.content.executeCancellable(builder.build()).use { response ->
                 val body = response.peekBody(MAX_PAGE_BYTES).string()
                 pickPageMediaUrl(body)
             }
-        }.onFailure {
-            TLog.e("PlaybackSniffer") { "播放页静态提取失败(${it.javaClass.simpleName})" }
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            if (error is NetworkException.Http) {
+                // 把真实状态带出去：播放页 403/404 与「页面里没有直链」是两回事，提示不能都写成解析失败。
+                com.tvbox.app.spider.SpiderRuntime.setLastFailureHint("播放页 HTTP ${error.statusCode}")
+            }
+            TLog.e("PlaybackSniffer") { "播放页静态提取失败(${error.javaClass.simpleName})" }
         }.getOrNull()
     }
+
+/**
+ * 并行提取多个候选播放页的静态直链：首个命中即返回并取消其余请求，
+ * 避免一个慢/挂的代理页把起播拖到超时。
+ */
+private suspend fun firstPageMediaUrl(
+    targets: List<Pair<String, Map<String, String>>>,
+): Pair<String, Map<String, String>>? {
+    if (targets.isEmpty()) return null
+    if (targets.size == 1) {
+        val (url, headers) = targets[0]
+        return extractPageMediaUrl(url, headers)?.let { it to headers }
+    }
+    return coroutineScope {
+        val result = CompletableDeferred<Pair<String, Map<String, String>>?>()
+        val jobs = targets.map { (candidateUrl, candidateHeaders) ->
+            launch {
+                val media = extractPageMediaUrl(candidateUrl, candidateHeaders)
+                if (media != null) result.complete(media to candidateHeaders)
+            }
+        }
+        launch {
+            jobs.joinAll()
+            result.complete(null)
+        }
+        val hit = result.await()
+        jobs.forEach { it.cancel() }
+        hit
+    }
+}
 
 /**
  * 播放页请求头：按浏览器口径补齐 UA / Referer。
@@ -371,7 +408,7 @@ internal suspend fun resolvePlaybackTarget(
 }
 
 /**
- * 解析当前集的可选清晰度：多候选包装逐个解析为可播放目标，失败候选跳过；
+ * 解析当前集的可选清晰度：多候选包装并行解析为可播放目标（保持候选顺序），失败候选跳过；
  * 单地址/旧包装/嗅探包装保持原 [resolvePlaybackTarget] 行为并返回单候选。
  */
 internal suspend fun resolvePlaybackVariants(
@@ -380,36 +417,51 @@ internal suspend fun resolvePlaybackVariants(
     allowSniff: Boolean,
 ): PlaybackVariants? {
     if (rawUrl.isBlank()) return null
+    val cacheKey = PlaybackTargetCache.key(rawUrl)
+    PlaybackTargetCache.get(cacheKey)?.let { return it }
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded != null && decoded.qualities.size > 1 && !decoded.needsSniff) {
         val mainIndex = decoded.qualities.indexOfFirst { it.url == decoded.url }
             .takeIf { it >= 0 } ?: decoded.qualities.lastIndex
+        val resolved = coroutineScope {
+            decoded.qualities.mapIndexed { index, quality ->
+                async {
+                    val single = com.tvbox.app.spider.PlaybackPlayUrl.encode(
+                        url = quality.url,
+                        headers = decoded.headers,
+                        needsSniff = false,
+                        flag = decoded.flag,
+                        parseDirective = decoded.parseDirective,
+                        clickScript = decoded.clickScript,
+                        timeoutSec = decoded.timeoutSec,
+                        lineId = decoded.lineId,
+                        mime = decoded.mime,
+                    )
+                    val target = resolvePlaybackTarget(context, single, allowSniff)
+                    if (target == null) {
+                        null
+                    } else {
+                        index to PlaybackVariant(quality.label.ifBlank { "清晰度 ${index + 1}" }, target)
+                    }
+                }
+            }.awaitAll()
+        }
         val variants = mutableListOf<PlaybackVariant>()
         var selectedIndex = -1
-        decoded.qualities.forEachIndexed { index, quality ->
-            val single = com.tvbox.app.spider.PlaybackPlayUrl.encode(
-                url = quality.url,
-                headers = decoded.headers,
-                needsSniff = false,
-                flag = decoded.flag,
-                parseDirective = decoded.parseDirective,
-                clickScript = decoded.clickScript,
-                timeoutSec = decoded.timeoutSec,
-                lineId = decoded.lineId,
-                mime = decoded.mime,
-            )
-            val target = resolvePlaybackTarget(context, single, allowSniff) ?: return@forEachIndexed
-            if (index == mainIndex) selectedIndex = variants.size
-            variants.add(PlaybackVariant(quality.label.ifBlank { "清晰度 ${index + 1}" }, target))
+        resolved.forEach { entry ->
+            if (entry == null) return@forEach
+            if (entry.first == mainIndex) selectedIndex = variants.size
+            variants.add(entry.second)
         }
         if (variants.isEmpty()) return null
         return PlaybackVariants(
             variants = variants,
             selectedIndex = if (selectedIndex >= 0) selectedIndex else variants.lastIndex,
-        )
+        ).also { PlaybackTargetCache.put(cacheKey, it) }
     }
     val target = resolvePlaybackTarget(context, rawUrl, allowSniff) ?: return null
     return PlaybackVariants(listOf(PlaybackVariant("默认", target)), 0)
+        .also { PlaybackTargetCache.put(cacheKey, it) }
 }
 
 /**
@@ -455,16 +507,9 @@ private suspend fun resolvePageTarget(
             add(proxyPageUrl to if (resolved.sniffHeaders.isEmpty()) baseHeaders else resolved.sniffHeaders)
         }
     }
-    var pageMedia: String? = null
-    var pageMediaHeaders: Map<String, String> = baseHeaders
-    for ((candidateUrl, candidateHeaders) in extractionTargets) {
-        pageMedia = extractPageMediaUrl(candidateUrl, candidateHeaders)
-        if (pageMedia != null) {
-            pageMediaHeaders = candidateHeaders
-            break
-        }
-    }
-    if (pageMedia != null) {
+    val pageHit = firstPageMediaUrl(extractionTargets)
+    if (pageHit != null) {
+        val (pageMedia, pageMediaHeaders) = pageHit
         val pageHeaders = normalizePlaybackHeaders(baseHeaders + pageMediaHeaders)
         val pageMediaUrl = SpiderProxyServer.normalizePlaybackUrl(pageMedia)
         return PlaybackTarget(
@@ -541,8 +586,14 @@ private suspend fun probeVodContainerMime(
     if (!url.startsWith("http", ignoreCase = true)) return ""
     // 带明确扩展名交由 media3 自行判断（probeLiveLineMimeType 内部对已知扩展名也直接返回未知）。
     if (com.tvbox.app.domain.hasKnownMediaExtension(url)) return ""
-    return com.tvbox.app.domain.probeLiveLineMimeType(url, headers)
+    // 探测只是起播前的优化：慢/挂的地址最多等 2s，超时回退 ExoPlayer 自行判断，不拖住首帧。
+    return withTimeoutOrNull(VOD_MIME_PROBE_TIMEOUT_MS) {
+        com.tvbox.app.domain.probeLiveLineMimeType(url, headers)
+    }.orEmpty()
 }
+
+/** 起播前容器类型探测上限：超时回退播放器自判，避免慢探测阻塞首帧。 */
+private const val VOD_MIME_PROBE_TIMEOUT_MS = 2_000L
 
 /**
  * parse=1 网页嗅探（参考 webtv/FongMi CustomWebView + Sniffer）：

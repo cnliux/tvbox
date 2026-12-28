@@ -1,6 +1,12 @@
 package com.tvbox.app.spider
 
+import com.tvbox.app.data.network.executeCancellable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -57,6 +63,9 @@ private val PARSE_HEADER_ALLOWED = setOf("user-agent", "ua", "referer", "cookie"
 
 /** 多解析接口串行尝试的总预算（对齐 FongMi Constant.TIMEOUT_PARSE_DEF 量级）。 */
 private const val PARSE_BUDGET_MS = 8_000L
+
+/** type 1 JSON 解析接口并行竞速的总预算：首个有效直链胜出，超时退回 WebView 嗅探。 */
+private const val PARSE_JSON_RACE_BUDGET_MS = 5_000L
 
 /**
  * 把 config.json 的 parses 段转成强类型列表。type 兼容数字与数字字符串
@@ -348,36 +357,16 @@ internal suspend fun resolveViaParses(
         ) {
             listOf(selected)
         } else {
-            // 对齐 superParse：所有 JSON 接口竞速（这里顺序尝试，首个成功即止，预算整体受调用方控制）。
+            // 对齐 superParse：所有 JSON 接口并行竞速，首个有效直链胜出。
             buildList {
                 add(selected)
                 filterParsesByFlag(all, 1, flag).forEach { if (it !== selected) add(it) }
             }
         }
         val client = com.tvbox.app.data.network.HttpClients.content
-        // 多接口串行尝试套总预算：超时退回 WebView 嗅探，不阻塞播放流程。
-        val hit = withTimeoutOrNull(PARSE_BUDGET_MS) {
-            for (parse in candidates) {
-                if (parse.type != 1) continue
-                val parsed = runCatching {
-                    val request = okhttp3.Request.Builder()
-                        .url(parseProxyUrl(parse, webUrl))
-                        .get()
-                        .apply {
-                            (headers + parse.headers).forEach { (key, value) -> header(key, value) }
-                        }
-                        .build()
-                    client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) return@use null
-                        response.body?.string()?.let(::parseJsonApiResponse)
-                    }
-                }.onFailure { com.tvbox.app.util.TLog.w("ParseRegistry") { "JSON 解析接口失败 ${parse.name}: ${it.message}" } }
-                    .getOrNull()
-                if (parsed != null && parsed.url.isNotBlank() && isDirectPlayableUrl(parsed.url)) {
-                    return@withTimeoutOrNull parse to parsed
-                }
-            }
-            null
+        // 多接口并行竞速套总预算：超时退回 WebView 嗅探，不阻塞播放流程。
+        val hit = withTimeoutOrNull(PARSE_JSON_RACE_BUDGET_MS) {
+            raceJsonParses(client, candidates.filter { it.type == 1 }, webUrl, headers)
         }
         if (hit != null) {
             val (parse, parsed) = hit
@@ -403,6 +392,61 @@ internal suspend fun resolveViaParses(
         ParseResolution(null, webUrl, headers, "")
     }
 }
+
+/**
+ * 并行请求全部 type 1 JSON 解析接口：首个返回有效直链的接口胜出，其余请求立即取消。
+ * 单个接口失败/超时不影响其它接口；全部失败返回 null 交给后续兜底。
+ */
+private suspend fun raceJsonParses(
+    client: okhttp3.OkHttpClient,
+    candidates: List<WebParse>,
+    webUrl: String,
+    headers: Map<String, String>,
+): Pair<WebParse, ParseHit>? {
+    if (candidates.isEmpty()) return null
+    if (candidates.size == 1) {
+        val parse = candidates[0]
+        return fetchJsonParse(client, parse, webUrl, headers)?.let { parse to it }
+    }
+    return coroutineScope {
+        val result = CompletableDeferred<Pair<WebParse, ParseHit>?>()
+        val jobs = candidates.map { parse ->
+            launch {
+                val parsed = fetchJsonParse(client, parse, webUrl, headers)
+                if (parsed != null) result.complete(parse to parsed)
+            }
+        }
+        launch {
+            jobs.joinAll()
+            result.complete(null)
+        }
+        val hit = result.await()
+        jobs.forEach { it.cancel() }
+        hit
+    }
+}
+
+/** 请求单个 type 1 JSON 解析接口并解析直链；非直链/失败返回 null。 */
+private suspend fun fetchJsonParse(
+    client: okhttp3.OkHttpClient,
+    parse: WebParse,
+    webUrl: String,
+    headers: Map<String, String>,
+): ParseHit? = runCatching {
+    val request = okhttp3.Request.Builder()
+        .url(parseProxyUrl(parse, webUrl))
+        .get()
+        .apply {
+            (headers + parse.headers).forEach { (key, value) -> header(key, value) }
+        }
+        .build()
+    client.executeCancellable(request).use { response ->
+        parseJsonApiResponse(response.body.string())
+    }
+}.onFailure { error ->
+    if (error is CancellationException) throw error
+    com.tvbox.app.util.TLog.w("ParseRegistry") { "JSON 解析接口失败 ${parse.name}: ${error.message}" }
+}.getOrNull()?.takeIf { it.url.isNotBlank() && isDirectPlayableUrl(it.url) }
 
 /** 依次调用 type 3 聚合解析（jar Mix 实现）；首个产出有效 url 的结果生效。 */
 private fun resolveViaMixParses(

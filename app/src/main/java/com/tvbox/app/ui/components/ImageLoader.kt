@@ -47,6 +47,9 @@ private object TvImageLoaderHolder {
             .build()
         return ImageLoader.Builder(context)
             .callFactory(client)
+            // 海报 CDN 常带 no-cache/短缓存头：忽略响应缓存头，统一按本地磁盘缓存策略复用，
+            // 首页/历史/搜索重复出现的海报不再重复下载。
+            .respectCacheHeaders(false)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .memoryCache {
                 // S5-28：内存缓存降到可用内存的 15%（硬上限 64MB），TV 盒子 2~4GB 时

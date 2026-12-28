@@ -1,3 +1,25 @@
+## v1.0.146
+
+**你会感觉到**：
+
+- 点播起播更快：起播缓冲阈值从 2.5 秒降到 1 秒，无扩展名直链的容器探测最多等 2 秒，慢探测不再拖住首帧。
+- 切集与重进更快：同一集解析结果跨会话缓存 10 分钟，播放页首帧后后台预取下一集，详情页提前预取当前集，jar 站点 `playerContent` 并发请求合并为一次。
+- 多清晰度与解析接口更快：多清晰度候选并行解析，播放页静态直链多目标并行提取，JSON 解析接口并行竞速；海报磁盘缓存不再被 CDN 的 no-cache 头绕过。
+
+### 优化
+
+- 播放器：`PlayerSafety.kt` 抽出 `bufferLoadControlParams`，起播阈值 `min(1000, target*0.15)`、重缓冲阈值 `min(3000, target*0.3)`，最小缓冲保持目标一半；新增 `BufferLoadControlParamsTest`。
+- 播放解析：`PlaybackSniffer.kt` 新增跨会话 `PlaybackTargetCache`（64 条 / TTL 10 分钟，订阅切换与账号变化时清空）；多清晰度候选并行解析；播放页静态提取多目标并行且首个命中即取消其余；`probeVodContainerMime` 增加 2 秒上限。
+- 解析接口：`WebParse.kt` type 1 JSON 解析接口改为并行竞速（首个有效直链胜出，总预算 5 秒），请求改用可取消执行器。
+- 预取与单飞：`SpiderApi.resolvePlayback` 同 key 并发请求合并；`TvBoxViewModel.prefetchPlaybackForEpisode` 在详情页选中集变化与 `openPlayer` 时后台预取 jar 占位集；`PlayerScreen` 首帧后后台预取下一集。
+- 播放列表构建：`headerAwareMediaSourceFactory` 按 UA/请求头指纹复用 `DefaultMediaSourceFactory`；`PlaybackPlayUrl.decode` 增加 LRU 解码缓存；整季 `MediaItem` 列表在 `Dispatchers.Default` 预构建。
+- 海报：`ImageLoader.kt` 增加 `respectCacheHeaders(false)`，CDN 返回 no-cache 时仍复用本地磁盘缓存。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:verifyVersionName`、`:app:verifyVersionCode`、`:app:assembleRelease` 通过。
+- 静态门禁：audit_all（--fail-on P1）、pending_todo_lint、check_direct_log、check_action_pins、check_schema、release_checklist 通过。
+
 ## v1.0.145
 
 **你会感觉到**：
