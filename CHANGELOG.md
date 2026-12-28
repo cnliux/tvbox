@@ -1,3 +1,31 @@
+## v1.0.147
+
+**你会感觉到**：
+
+- 这类加密订阅恢复解析：AES 解密尾部填充残留不再导致 JSON 解析失败，普通订阅里的 spider/parses/doh/rules/proxy/ads 辅助段也会保留生效，部分站点分类恢复。
+- 启动只刷新当前订阅（合并模式刷新所有启用订阅），不再每次打开 App 把所有订阅重新拉一遍。
+- 切换订阅时 IPTV 直播源跟着切换；合并模式下聚合所有启用订阅的 IPTV，播放器内可按名称切换多个 IPTV 源。
+- IPTV「全部」模式真正合并多个源的频道与线路；合并订阅下各订阅的 jar 与 webtv 辅助配置一起生效。
+
+### 修复
+
+- 订阅解析：`SubscriptionDecoder.extractJsonPayload` 去掉 JSON 尾部控制字符（AES 填充残留 0x0e）并按 JSON 边界截断，修复 `Extra data` 导致的整份订阅无法解析；`SourceConfigCodec.parseObject` 对带 `spider/parses/doh/rules/proxy/ads/hosts/headers/flags/ijk/service` 的普通订阅保留原文，不再丢弃 webtv 辅助段；订阅地址不写入日志。
+- 启动刷新：`TvBoxViewModel.startAutoRefreshSources` 非合并模式只刷新当前订阅，合并模式刷新所有启用订阅；`importSourceConfigInternal` 增加 `activate` 参数，同步/后台刷新非当前订阅不再改写 `activeSubscriptionId`。
+- 合并订阅 jar：`WebTvConfig.mergeWebTvConfigs` 合并多份配置；`SpiderRuntime.applyWebTvConfigs` 统一登记所有启用订阅的 jar 信任锚点、JS 声明、解析组、嗅探规则、DoH/代理/hosts 与 flags；`ensureDeclaredJarsLoaded` 遍历全部生效配置；`SpiderApi`/`SpiderPlaybackResolver` 按站点 key 取 `vipFlags`。
+
+### 新增与优化
+
+- IPTV 条目解析：`lives[]` 保留 `name/url/ua/timeout/playerType`，支持 `#` 多地址与 `./`、`../`、`/` 相对地址按订阅基址解析，过滤非 http/空地址并去重；新增 `AppSettings.liveSourceMeta` 持久化元数据。
+- 订阅切换与 IPTV：新增 `effectiveLiveSources`，非合并模式取当前订阅的直播源 + 无主手动源，合并模式聚合所有启用订阅的直播源 + 无主手动源；切订阅、开关合并、启停订阅、删除订阅、导入后立即重算并刷新直播页。
+- 播放器直播源切换：TV `LiveLineOverlay` 增加「直播源」入口与源列表浮层；手机 `MobileLiveLinePanel` 增加直播源切换区与播放器「直播源」按钮；按 `lives[].name` 展示，按各源 UA/timeout 拉取。
+- IPTV 合并：新增 `mergeLiveChannels`，同频道按 `tvgId`/`groupName|name` 合并线路并按 URL 去重，过滤空名/无有效线路/非法 scheme，重排频道号；`DefaultLiveRepository` 在「全部」模式合并所有成功源，单源失败继续，全部失败才报错，`bundledEpgUrl` 取首个成功源。
+- 测试：新增 `SourceConfigCodecLiveTest`、`LiveSourceMergeTest`、`LiveMergeTest`、`WebTvConfigMergeTest`，扩展 `LiveRepositoryTest` 与 `SubscriptionDecoderTest`。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:verifyVersionName`、`:app:verifyVersionCode`、`:app:assembleRelease` 通过。
+- 静态门禁：audit_all（--fail-on P1，仅既有 P2 T-Q22）、pending_todo_lint、check_direct_log、check_action_pins、check_schema、release_checklist 通过。
+
 ## v1.0.146
 
 **你会感觉到**：

@@ -521,19 +521,50 @@ class TvBoxViewModel(
     private val webTvConfigStore by lazy { com.tvbox.app.spider.WebTvConfigStore(appContext) }
 
     /**
-     * 应用当前生效订阅的 webtv 配置：raw/辅助段写入存储，同时刷新全局解析组、嗅探规则、
-     * jar 信任锚点与 DoH；传 null/空表示切到不含 webtv 配置的订阅，清空全局副作用避免串配置。
+     * 按当前生效订阅应用 webtv 配置：合并模式取所有启用订阅的并集，单订阅模式只取当前订阅；
+     * 无有效配置时清空全局副作用避免串配置。
      */
-    private fun applyWebTvConfig(raw: String?) {
-        val rawText = raw.orEmpty()
+    private fun applyActiveWebTvConfigs(settings: AppSettings = _state.value.appSettings) {
+        val subscriptions = settings.subscriptionSources
+        val activeIds = if (settings.mergeMultiSourceEnabled) {
+            subscriptions.filter { it.enabled }.map { it.id }
+        } else {
+            val active = subscriptions.firstOrNull { it.id == settings.activeSubscriptionId }
+            when {
+                active != null -> if (active.enabled) listOf(active.id) else emptyList()
+                else -> subscriptions.filter { it.enabled }.map { it.id }
+            }
+        }
+        val perSubRaws = activeIds.mapNotNull { id ->
+            runCatching { webTvConfigStore.rawFor(id) }.getOrDefault("").takeIf { it.isNotBlank() }
+        }
+        val rawList = if (perSubRaws.isNotEmpty()) {
+            perSubRaws
+        } else if (subscriptions.isEmpty() || settings.activeSubscriptionId.isBlank()) {
+            // 兼容订阅记录上线前的旧数据：没有按订阅隔离的备份时回退当前生效 raw。
+            listOfNotNull(runCatching { webTvConfigStore.raw() }.getOrDefault("").takeIf { it.isNotBlank() })
+        } else {
+            emptyList()
+        }
+        val configs = rawList.mapNotNull { raw ->
+            runCatching { com.tvbox.app.spider.WebTvConfig.parse(raw) }.getOrNull()?.takeIf { it.msg.isBlank() }
+        }
+        applyWebTvConfigs(configs, rawList, settings)
+    }
+
+    /**
+     * 应用一组 webtv 配置：raw/辅助段写入存储，同时刷新全局解析组、嗅探规则、
+     * jar 信任锚点/声明与 DoH；空列表表示清空全局副作用。
+     */
+    private fun applyWebTvConfigs(
+        configs: List<com.tvbox.app.spider.WebTvConfig>,
+        rawList: List<String>,
+        settings: AppSettings,
+    ) {
         // 用户 DoH 档位先同步：install 内部据此决定 FALLBACK / PREFER / OFF（system 档同时关闭 jar 侧 DoH）。
-        com.tvbox.app.data.network.SubscriptionNetworkOverrides.setDohPreference(
-            _state.value.appSettings.dohMode,
-        )
-        val parsed = rawText.takeIf { it.isNotBlank() }?.let { com.tvbox.app.spider.WebTvConfig.parse(it) }
-        // FongMi VodConfig：`msg` 是订阅下发的停止载入错误讯息，等同于无有效配置。
-        val config = parsed?.takeIf { it.msg.isBlank() }
-        if (config == null) {
+        com.tvbox.app.data.network.SubscriptionNetworkOverrides.setDohPreference(settings.dohMode)
+        val merged = com.tvbox.app.spider.mergeWebTvConfigs(configs)
+        if (merged == null) {
             webTvConfigStore.clearActive()
             com.tvbox.app.data.network.SubscriptionNetworkOverrides.clear()
             _state.update { it.copy(webTvDanmakuTemplate = "") }
@@ -542,12 +573,18 @@ class TvBoxViewModel(
             com.tvbox.app.spider.SpiderRuntime.clear()
             return
         }
-        webTvConfigStore.save(rawText)
-        com.tvbox.app.data.network.SubscriptionNetworkOverrides.install(config)
-        _state.update { it.copy(webTvDanmakuTemplate = config.danmaku) }
-        com.tvbox.app.spider.SpiderRuntime.clear()
-        com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(config)
-        com.tvbox.app.spider.SpiderRuntime.invalidateLoaders()
+        val rawForSave = if (configs.size == 1 && rawList.size == 1) {
+            rawList[0]
+        } else {
+            com.tvbox.app.spider.WebTvConfig.json.encodeToString(merged)
+        }
+        webTvConfigStore.save(rawForSave)
+        com.tvbox.app.data.network.SubscriptionNetworkOverrides.install(merged)
+        _state.update { it.copy(webTvDanmakuTemplate = merged.danmaku) }
+        com.tvbox.app.spider.SpiderRuntime.applyWebTvConfigs(
+            configs = configs,
+            importedBaseUrls = settings.customVideoApiLines.map { it.baseUrl },
+        )
         com.tvbox.app.spider.ParseRegistry.install(
             com.tvbox.app.spider.parseWebParses(
                 com.tvbox.app.data.network.SubscriptionNetworkOverrides.currentParses(),
@@ -560,10 +597,12 @@ class TvBoxViewModel(
         )
     }
 
-    /** 切订阅/删订阅后从隔离备份恢复该订阅的 webtv 配置；无备份则清空。 */
-    private fun activateStoredWebTvConfig(subscriptionId: String) {
-        val raw = runCatching { webTvConfigStore.rawFor(subscriptionId) }.getOrDefault("")
-        applyWebTvConfig(raw.takeIf { it.isNotBlank() })
+    /** 订阅/合并模式变化后，若当前在直播页则重置选中源并重新加载频道。 */
+    private fun refreshLiveAfterSourceChange() {
+        if (_state.value.screen != TvScreen.Live) return
+        _state.update { it.copy(live = it.live.copy(selectedSourceIndex = -1)) }
+        liveRepository.setSourceSelection(-1)
+        refreshLive()
     }
 
     /** 搜索记录存储懒创建：JVM 单测无 Android Context 时不触发。 */
@@ -847,13 +886,9 @@ class TvBoxViewModel(
             val settings = runCatching { appSettingsRepository.getSettings() }
                 .getOrDefault(AppSettings())
             applySourceSettings(settings)
-            // 进程重启后 SpiderRuntime 的 jar 信任锚点是空的：从已导入源（spider 伪 URL）重放，
-            // 否则爬虫源会在 JarLoader 的信任检查处被拒，表现正是「源能显示、点进去没有数据」。
-            com.tvbox.app.spider.SpiderRuntime.trustImportedSources(
-                settings.customVideoApiLines.map { it.baseUrl },
-            )
-            // 进程重启恢复当前生效 webtv 配置的 DoH/锚点（Application 已预热一次，这里兜底）。
-            runCatching { webTvConfigStore.config()?.let { com.tvbox.app.spider.SpiderRuntime.restoreWebTvConfig(it) } }
+            // 进程重启后 SpiderRuntime 的 jar 信任锚点是空的：按当前生效订阅（合并模式为全部启用订阅）
+            // 重放 webtv 辅助配置与已导入源的 jar 锚点，否则爬虫源会在 JarLoader 的信任检查处被拒。
+            runCatching { applyActiveWebTvConfigs(settings) }
             // S5-29：ANR 保守模式下把搜索/详情源并发上限压到策略档位（6→3）；
             // 用户设置值更低时以用户值为准，取 min 即可，不写回设置（降级不落盘）。
             repository.setMaxParallelSourceRequests(
@@ -925,9 +960,7 @@ class TvBoxViewModel(
     }
 
     /**
-     * 启动后自动后台刷新全部订阅源：对每个有可拉取地址的订阅记录重新执行导入/同步，
-     * 使点播源与订阅内声明的直播源在每次打开 App 时自动获取最新版本。
-     *
+     * 启动后自动后台刷新订阅源：非合并模式只刷新当前订阅；合并模式刷新所有启用订阅。
      * 串行执行（[importSourceConfigInternal] 的 importing 标志是单次互斥的），延后到首屏之后
      * 避开取数高峰；某个订阅失败只跳过自身，不中断其余订阅，也不阻塞启动流程。
      */
@@ -935,10 +968,22 @@ class TvBoxViewModel(
         viewModelScope.launch {
             if (!enabled) return@launch
             delay(startupDeferralMs(StartupTask.LiveEpg))
-            val entries = _state.value.appSettings.subscriptionSources.filter { it.url.isNotBlank() }
+            val settings = _state.value.appSettings
+            val entries = if (settings.mergeMultiSourceEnabled) {
+                settings.subscriptionSources.filter { it.enabled && it.url.isNotBlank() }
+            } else {
+                val active = settings.subscriptionSources.firstOrNull {
+                    it.id == settings.activeSubscriptionId && it.url.isNotBlank()
+                }
+                listOfNotNull(active ?: settings.subscriptionSources.firstOrNull { it.enabled && it.url.isNotBlank() })
+            }
+            val activeId = settings.activeSubscriptionId
             for (entry in entries) {
                 try {
-                    importSourceConfigInternal(entry.url)
+                    importSourceConfigInternal(
+                        entry.url,
+                        activate = activeId.isBlank() || entry.id == activeId,
+                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -4952,12 +4997,14 @@ class TvBoxViewModel(
         loadLiveEpg(force = true)
     }
 
-    /** 订阅地址标签：第 0 项"全部"，之后为各订阅地址。 */
+    /** 订阅地址标签：第 0 项"全部"，之后为各订阅地址（优先显示 lives[].name）。 */
     fun liveSourceLabels(): List<String> = buildList {
         add("全部")
-        addAll(liveRepository.sourceUrls.mapIndexed { i, url ->
-            "源${i + 1} · ${url.substringAfterLast('/').take(18).ifBlank { url.take(18) }}"
-        })
+        val meta = _state.value.appSettings.liveSourceMeta
+        liveRepository.sourceUrls.forEachIndexed { index, url ->
+            val key = com.tvbox.app.domain.liveSourceUrlKey(url)
+            add(com.tvbox.app.domain.liveSourceLabel(url, meta[key]?.name.orEmpty(), index))
+        }
     }
 
     /**
@@ -6355,7 +6402,7 @@ class TvBoxViewModel(
                         ""
                     }
                     val decoded = SubscriptionDecoder.decode(url = if (isUrl) effectiveUrl else "", payload)
-                    val result = SourceConfigCodec.parseImport(decoded)
+                    val result = SourceConfigCodec.parseImport(decoded, baseUrl = if (isUrl) effectiveUrl else "")
                     val imported = result.imported
                     val summary = if (imported == null) {
                         // m3u/TXT 直播订阅兜底预览：JSON 解析失败时内容若能解析出频道，给出直播订阅摘要。
@@ -6423,7 +6470,7 @@ class TvBoxViewModel(
     }
 
     /** 导入 JSON / TVBox 订阅（地址或内容），返回可直接展示的提示文本。 */
-    private suspend fun importSourceConfigInternal(input: String): String {
+    private suspend fun importSourceConfigInternal(input: String, activate: Boolean = true): String {
         val text = input.trim()
         if (text.isBlank()) {
             val message = "请粘贴配置内容或输入订阅地址"
@@ -6460,7 +6507,7 @@ class TvBoxViewModel(
                     _state.update { it.copy(source = it.source.copy(importing = false, importMessage = message)) }
                     return@withContext message
                 }
-                val result = SourceConfigCodec.parseImport(decoded)
+                val result = SourceConfigCodec.parseImport(decoded, baseUrl = if (isUrl) effectiveUrl else "")
                 val importedBase = result.imported
                 if (result.error != null || importedBase == null) {
                     // JSON 解析失败后兜底：内容若是可解析的 m3u/TXT 直播订阅，按直播订阅导入。
@@ -6611,10 +6658,41 @@ class TvBoxViewModel(
                 }
                 // 导入即把该订阅设为当前订阅：内容页按订阅分组筛选时默认落在刚导入的这批源上。
                 // 多仓展开时取第一条子配置（其余子配置各自成组，可在下拉里单独切换）。
-                val activeSubId = subscriptionEntries.firstOrNull()?.id ?: subscriptionEntryId
+                // 后台刷新/同步非当前订阅时保持原 active，避免把用户正在看的订阅切走。
+                val importedSubId = subscriptionEntries.firstOrNull()?.id ?: subscriptionEntryId
+                val currentActiveId = current.appSettings.activeSubscriptionId
+                val activeSubId = if (!activate && currentActiveId.isNotBlank() &&
+                    current.appSettings.subscriptionSources.any { it.id == currentActiveId }
+                ) {
+                    currentActiveId
+                } else {
+                    importedSubId
+                }
+                val importedLiveSources = buildList {
+                    addAll(imported.liveSources)
+                    warehouseChildren.forEach { child -> addAll(child.data?.liveSources.orEmpty()) }
+                }
+                val mergedLiveMeta = current.appSettings.liveSourceMeta.toMutableMap().apply {
+                    importedLiveSources.forEach { entry ->
+                        val key = com.tvbox.app.domain.liveSourceUrlKey(entry.url)
+                        val existing = this[key]
+                        val meta = com.tvbox.app.domain.LiveSourceMeta(
+                            name = entry.name.ifBlank { existing?.name.orEmpty() },
+                            userAgent = entry.userAgent.ifBlank { existing?.userAgent.orEmpty() },
+                            timeoutSec = if (entry.timeoutSec > 0) entry.timeoutSec else existing?.timeoutSec ?: 0,
+                            playerType = if (entry.playerType != 0) entry.playerType else existing?.playerType ?: 0,
+                        )
+                        if (meta.name.isNotBlank() || meta.userAgent.isNotBlank() ||
+                            meta.timeoutSec > 0 || meta.playerType != 0
+                        ) {
+                            this[key] = meta
+                        }
+                    }
+                }
                 val settings = current.appSettings.copy(
                     customVideoApiLines = mergedCustom,
                     liveSourceUrls = current.appSettings.liveSourceUrls + newLiveUrls,
+                    liveSourceMeta = mergedLiveMeta,
                     epgUrl = if (adoptImportedEpg) imported.liveEpgUrls.first() else current.appSettings.epgUrl,
                     activeSubscriptionId = activeSubId,
                     subscriptionSources = mergedSubscriptions,
@@ -6622,7 +6700,7 @@ class TvBoxViewModel(
                 applySourceSettings(settings)
                 applyLiveSourceConfig(settings)
                 // webtv config 按订阅隔离：每份原文按订阅 id 备份，jar 信任锚点全部登记；
-                // 解析组/嗅探规则/DoH 只应用当前订阅的那一份，切到无 webtv 配置的订阅时清空，避免串配置。
+                // 合并模式下所有启用订阅的辅助段合并生效，单订阅模式只应用当前订阅。
                 val webTvPairs: List<Pair<String, String>> = if (warehouseChildren.isNotEmpty()) {
                     warehouseChildren.mapNotNull { child ->
                         val childRaw = child.data?.webTvConfigRaw?.takeIf { it.isNotBlank() }
@@ -6645,9 +6723,7 @@ class TvBoxViewModel(
                         }
                     }.onFailure { com.tvbox.app.util.TLog.w("WebTvConfig") { "辅助段保存失败：${it.message}" } }
                 }
-                val activeWebTvRaw = webTvPairs.firstOrNull { it.first == activeSubId }?.second
-                    ?: webTvPairs.firstOrNull()?.second
-                runCatching { applyWebTvConfig(activeWebTvRaw) }
+                runCatching { applyActiveWebTvConfigs(settings) }
                     .onFailure { com.tvbox.app.util.TLog.w("WebTvConfig") { "当前订阅辅助段应用失败：${it.message}" } }
                 val ordered = availableApiLinesFor(settings)
                 val allLines = allApiLinesFor(settings)
@@ -6749,7 +6825,7 @@ class TvBoxViewModel(
             val message = if (current == null) {
                 "订阅记录不存在，请刷新后重试。"
             } else {
-                importSourceConfigInternal(current.url)
+                importSourceConfigInternal(current.url, activate = false)
             }
             // 写回健康态：导入失败消息以「导入失败：」开头，否则视为同步成功。
             if (current != null && current.url.isNotBlank()) {
@@ -6801,17 +6877,19 @@ class TvBoxViewModel(
                 val marked = SubscriptionSourceStore.pinTo(before, id)
                 saveSettings(marked)
                 _state.update {
-                    it.copy(appSettings = it.appSettings.copy(activeSubscriptionId = id, mergeMultiSourceEnabled = false))
+                    it.copy(appSettings = marked)
                 }
-                // 切订阅先恢复该订阅的 webtv 辅助配置（解析组/规则/DoH）；有地址的订阅随后重新拉取时再刷新。
-                runCatching { activateStoredWebTvConfig(id) }
+                // 切订阅先应用该订阅的 webtv 辅助配置与 IPTV 源；有地址的订阅随后重新拉取时再刷新。
+                runCatching { applyActiveWebTvConfigs(marked) }
+                applyLiveSourceConfig(marked)
+                refreshLiveAfterSourceChange()
             }
             val message = if (current.url.isNotBlank()) {
                 importSourceConfigInternal(current.url)
             } else {
                 "已切换到订阅“${current.name}”（粘贴导入，没有可重新拉取的地址）"
             }
-            val mergeNote = if (mergeWasOn) "（已关闭多订阅合并，首页/搜索固定只加载该订阅）" else ""
+            val mergeNote = if (mergeWasOn) "（已关闭多订阅合并，首页/搜索/直播固定只加载该订阅）" else ""
             _state.update {
                 it.copy(source = it.source.copy(managerMessage = "$message$mergeNote；可在首页源下拉按该订阅选源"))
             }
@@ -6870,6 +6948,9 @@ class TvBoxViewModel(
             )
         }
         applySourceSettings(settings)
+        applyLiveSourceConfig(settings)
+        runCatching { applyActiveWebTvConfigs(settings) }
+        refreshLiveAfterSourceChange()
     }
 
     /**
@@ -6885,11 +6966,14 @@ class TvBoxViewModel(
             it.copy(
                 appSettings = settings,
                 source = it.source.copy(
-                    managerMessage = if (enabled) "已开启多订阅合并：首页/搜索将聚合全部启用订阅的源。" else "已关闭多订阅合并：仅加载当前订阅的源。",
+                    managerMessage = if (enabled) "已开启多订阅合并：首页/搜索/直播将聚合全部启用订阅的源。" else "已关闭多订阅合并：仅加载当前订阅的源。",
                 ),
             )
         }
         applySourceSettings(settings)
+        applyLiveSourceConfig(settings)
+        runCatching { applyActiveWebTvConfigs(settings) }
+        refreshLiveAfterSourceChange()
     }
     fun deleteSubscriptionSource(id: String) {
         viewModelScope.launch {
@@ -6923,7 +7007,7 @@ class TvBoxViewModel(
             // 撤直播源：与远程 live-delete 相同的默认源下标重算逻辑。
             val liveSettings = run {
                 val removedLive = removeLiveUrls
-                if (removedLive.isEmpty()) settings else {
+                val base = if (removedLive.isEmpty()) settings else {
                     val defaultUrl = settings.liveSourceUrls.getOrNull(settings.liveSourceDefaultIndex)
                     val remaining = settings.liveSourceUrls - removedLive
                     val nextDefaultIndex = defaultUrl
@@ -6932,16 +7016,19 @@ class TvBoxViewModel(
                         ?: -1
                     settings.copy(liveSourceUrls = remaining, liveSourceDefaultIndex = nextDefaultIndex)
                 }
+                val remainingLiveKeys = (base.subscriptionSources.flatMap { it.liveUrls } + base.liveSourceUrls)
+                    .mapTo(mutableSetOf()) { com.tvbox.app.domain.liveSourceUrlKey(it) }
+                val cleanedMeta = base.liveSourceMeta.filterKeys { it in remainingLiveKeys }
+                if (cleanedMeta.size == base.liveSourceMeta.size) base else base.copy(liveSourceMeta = cleanedMeta)
             }
             applySourceSettings(liveSettings)
             applyLiveSourceConfig(liveSettings)
-            // 删除订阅时清理其 webtv 配置备份；若删的是当前订阅，切到新订阅对应的辅助配置（无则清空）。
+            // 删除订阅时清理其 webtv 配置备份，并按剩余生效订阅重新应用辅助配置（无则清空）。
             runCatching {
                 webTvConfigStore.removeFor(id)
-                if (current.activeSubscriptionId == id) {
-                    activateStoredWebTvConfig(liveSettings.activeSubscriptionId)
-                }
+                applyActiveWebTvConfigs(liveSettings)
             }
+            refreshLiveAfterSourceChange()
             val available = availableApiLinesFor(liveSettings)
             val allLines = allApiLinesFor(liveSettings)
             val (finalSettings, selectionMissing) = resolveHomeSelection(liveSettings, available)
@@ -6986,7 +7073,7 @@ class TvBoxViewModel(
         try {
             val payload = withTimeout(WAREHOUSE_FETCH_TIMEOUT_MS) { fetcher.fetch(entry.url) }
             val decodedBody = SubscriptionDecoder.decode(url = entry.url, payload)
-            SourceConfigCodec.parseImport(decodedBody).imported
+            SourceConfigCodec.parseImport(decodedBody, baseUrl = entry.url).imported
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -7055,9 +7142,15 @@ class TvBoxViewModel(
         commitSettings(settings)
     }
 
-    /** 把设置中的电视直播源应用到仓库。 */
+    /** 把当前生效的电视直播源（当前订阅/合并订阅 + 无主手动源）应用到仓库。 */
     private fun applyLiveSourceConfig(settings: AppSettings) {
-        liveRepository.setSourceConfig(settings.liveSourceUrls, settings.liveSourceDefaultGroup, settings.liveSourceDefaultIndex)
+        val specs = com.tvbox.app.domain.effectiveLiveSources(settings)
+        val defaultKey = settings.liveSourceUrls.getOrNull(settings.liveSourceDefaultIndex)
+            ?.let { com.tvbox.app.domain.liveSourceUrlKey(it) }
+        val defaultIndex = defaultKey?.let { key ->
+            specs.indexOfFirst { com.tvbox.app.domain.liveSourceUrlKey(it.url) == key }
+        } ?: -1
+        liveRepository.setSourceSpecs(specs, settings.liveSourceDefaultGroup, defaultIndex)
     }
 
     /** 设置电视直播默认源：为指定下标的源标记为默认（同一时间只有一个默认源）。 */
@@ -7659,7 +7752,7 @@ class TvBoxViewModel(
         syncDlnaRenderer()
         if (settings.dohMode != previous.dohMode) {
             // DoH 档位变化需要重装网络覆盖（install 内按新档位构造 DNS policy）。
-            applyWebTvConfig(webTvConfigStore.raw().takeIf { it.isNotBlank() })
+            applyActiveWebTvConfigs(settings)
         }
     }
 

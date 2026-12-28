@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -777,6 +778,8 @@ internal fun LiveLineOverlay(
         // PB-10：浮层打开期间后台自动换台（容错切台）会带入新频道，remember 必须按频道重建，
         // 否则 pickedIndex 仍是旧频道下标，新频道线路更少时确认键静默无效。
         var pickedIndex by remember(channel) { mutableIntStateOf(state.liveLineIndex.coerceIn(0, channel.lines.lastIndex.coerceAtLeast(0))) }
+        val sourceLabels = actions.liveSourceLabels()
+        var showSources by remember { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .width(420.dp)
@@ -800,12 +803,48 @@ internal fun LiveLineOverlay(
                 .padding(16.dp),
         ) {
             Text(
-                text = "切换线路 · ${channel.name}",
+                text = if (showSources) "切换直播源" else "切换线路 · ${channel.name}",
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(10.dp))
+            if (showSources) {
+                LazyColumn(
+                    modifier = Modifier.height(220.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(sourceLabels, key = { index, _ -> "live_source_$index" }) { index, label ->
+                        val isPicked = index == state.live.selectedSourceIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isPicked) LiveTvFocusBg else Color.White.copy(alpha = 0.04f))
+                                .border(
+                                    width = if (isPicked) 2.dp else 0.dp,
+                                    color = if (isPicked) LiveTvAccent else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp),
+                                )
+                                .clickable {
+                                    actions.selectLiveSource(index)
+                                    onClose()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            } else {
             LazyColumn(
                 modifier = Modifier.height(220.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -878,6 +917,7 @@ internal fun LiveLineOverlay(
                     }
                 }
             }
+            }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ControlButton(
@@ -889,6 +929,9 @@ internal fun LiveLineOverlay(
                 ControlButton("复制 URL", onCopyUrl)
                 ControlButton("查看 URL", onViewUrl)
                 ControlButton("重新测速", { actions.testLiveChannelLines() })
+                if (sourceLabels.size > 2) {
+                    ControlButton(if (showSources) "返回线路" else "直播源", { showSources = !showSources })
+                }
                 ControlButton("关闭", onClose)
             }
         }

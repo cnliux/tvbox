@@ -3,11 +3,13 @@
 聚合视频是面向 Android TV、电视盒子与手机的单包多端播放应用，兼容 Android 7.0（API 24）及以上。
 同一份 APK 在运行时按设备模式切换界面：电视端优先遥控器远距离操作，手机端使用触屏手势与竖屏布局。
 
-构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.146` / `20146`；
+应用本身不内置任何影视源或直播源，只提供播放、解析、管理与同步能力；用户通过订阅地址或配置文件导入自己的源。
+
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.147` / `20147`；
 用户实际收到的版本以仓库根目录 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
 并启用 R8 full mode 与资源压缩。
 
-## 认准官方包
+## 官方渠道与安全
 
 | 项目 | 说明 |
 | --- | --- |
@@ -23,17 +25,107 @@
 许可证为 GPL-3.0；第三方清单见 [NOTICE.md](NOTICE.md) 与应用内「设置 → 关于 → 开源许可」。
 本应用只提供播放能力，不内置也不托管任何影视内容，请确保使用的接口与直播源具备合法授权。
 
-## 主要能力
+## 功能总览
 
-- **影视浏览**：豆瓣热播列表、海报评分与分页加载；进入详情后才按片名到数据源查找播放资源。
-- **源管理**：不内置视频源，接口由用户通过订阅地址或 JSON 文件导入。
-- **搜索与详情**：多源并行搜索、增量去重；详情优先展示主来源，后台补齐播放源与选集。
-- **播放器**：Media3 ExoPlayer 负责解码，遥控器快进快退、切集、倍速、画面比例、自动下一集与手机手势由应用处理。
-- **观看历史**：记录影片、线路、集数与进度；首页「继续观看」优先沿用原来源。
-- **电视直播**：支持 TVBox 文本与 M3U 订阅、分组、多线路、数字选台与自动换线容错；标准 IPTV 频道浮层与节目单。
-- **平台直播**：哔哩哔哩、抖音、快手、网易 CC、猫耳 FM、SHOWROOM、映客、微博，统一走平台 → 分类 → 房间 → 播放器流程。
-- **OTA 更新**：后台下载 APK，拒绝 HTTPS→HTTP 降级跳转，下载完成后交给系统安装器校验并安装。
-- **设备模式与主题**：电视/手机模式可手动覆盖；主题强调色与字号可单独调节。
+| 模块 | 能力 |
+| --- | --- |
+| 影视浏览 | 豆瓣热播列表、海报评分与分页加载；进入详情后才按片名到数据源查找播放资源 |
+| 订阅与源管理 | TVBox 配置、webtv config、多仓子配置、加密订阅、多订阅记录、启用/禁用、重命名、同步、删除 |
+| 多订阅合并 | 开启后首页、搜索、播放与 IPTV 直播源聚合所有启用订阅；关闭时只加载当前订阅 |
+| 搜索与详情 | 多源并行搜索、增量去重；详情优先展示主来源，后台补齐播放源与选集 |
+| 点播播放器 | Media3 ExoPlayer 解码；遥控器快进快退、切集、倍速、画面比例、自动下一集与手机手势 |
+| 爬虫与解析 | jar 爬虫站点、JS 站点、解析接口（type 0/1/2/3）、DoH/代理/hosts/headers/flags 辅助段 |
+| 观看历史 | 记录影片、线路、集数与进度；首页「继续观看」优先沿用原来源；支持隐私模式与 TTL |
+| 电视直播（IPTV） | TVBox 文本与 M3U 订阅、分组、多线路、数字选台、自动换线容错、EPG、多 IPTV 源切换与频道合并 |
+| 平台直播 | 哔哩哔哩、抖音、快手、网易 CC、猫耳 FM、SHOWROOM、映客、微博 |
+| OTA 更新 | 后台下载 APK，拒绝 HTTPS→HTTP 降级跳转，下载完成后交给系统安装器校验并安装 |
+| 设备与主题 | 电视/手机模式可手动覆盖；主题强调色、字号、播放器手势与隐藏控件可单独调节 |
+
+## 快速开始
+
+1. 从 GitHub Release 下载并安装 `juhe-video-v<版本>.apk`。
+2. 打开应用，进入「设置 → 视频接口」或首页源管理，粘贴订阅地址或配置 JSON 导入。
+3. 导入成功后，订阅会登记为一条订阅记录；首页源下拉可按订阅筛选，也可在源管理中切换、同步、启用/禁用或删除。
+4. 进入电视直播页前，确保订阅包含 `lives[]` 或已在直播源管理中手动添加 IPTV 地址。
+5. 需要同时使用多个订阅时，在源管理中开启「多订阅合并」。
+
+## 订阅与源管理
+
+### 支持的订阅格式
+
+- **TVBox / webtv config**：`sites[]` 支持 MacCMS 直连接口、`csp_` jar 站点、`.js` 站点与 `.py` 站点（保留建模，暂不执行）；`lives[]` 解析为 IPTV 源；`spider`、`parses`、`doh`、`rules`、`proxy`、`ads`、`hosts`、`headers`、`flags`、`ijk`、`service` 等辅助段按订阅隔离保存。
+- **多仓配置**：`storeHouse[]` 与 `urls[]` 子配置按需加载，每条子配置独立登记为订阅记录。
+- **加密订阅**：支持 `**` Base64（含 URL-Safe 与伪图片内嵌）、多层壳与 `2423` Hex-AES-CBC；解密结果尾部的填充残留与 `//` 注释行会被清理后再解析。
+- **普通 MacCMS 订阅**：`sites[]` 为 type 1 接口时按 MacCMS 直连处理；若配置同时带 `spider/parses/doh/rules/proxy/ads` 等辅助段，会保留原文并应用辅助段。
+- **直播订阅兜底**：JSON 解析失败时，若内容是合法 M3U/TXT 直播源且输入为 URL，会按直播订阅导入。
+
+### 多订阅与隔离
+
+- 每条订阅记录保存视频源 id、直播源地址、导入时间、健康态与启用状态。
+- 每份订阅的 webtv 配置按订阅 id 备份；单订阅模式只应用当前订阅，合并模式合并所有启用订阅的 jar 信任锚点、JS 声明、解析组、嗅探规则、DoH/代理/hosts 与 `flags`。
+- 启动自动刷新：非合并模式只刷新当前订阅；合并模式刷新所有启用订阅。后台刷新或同步非当前订阅不会改写当前订阅。
+- 切换订阅时，IPTV 直播源跟随切换；合并模式下聚合所有启用订阅的 IPTV 源。
+- 删除订阅时，只撤下不再被其他订阅认领的视频源与直播源，并清理对应 webtv 备份与直播源元数据。
+
+### 订阅地址与日志
+
+- 订阅地址、直播源地址与播放地址属于敏感链接，应用不会把订阅地址写入日志；日志中的 URL 统一经脱敏处理。
+- 复制到剪贴板的地址会提示用户及时清理剪贴板。
+
+## IPTV 直播
+
+### `lives[]` 条目
+
+| 字段 | 说明 |
+| --- | --- |
+| `name` | 播放器直播源切换列表中的展示名称 |
+| `url` | 直播源地址；支持 `#` 分隔多个地址，支持 `./`、`../`、`/` 相对地址按订阅基址解析 |
+| `ua` | 该 IPTV 源拉取时使用的 User-Agent（行内 `|User-Agent=` 参数优先） |
+| `timeout` | 该 IPTV 源拉取超时（秒） |
+| `playerType` | 播放器类型提示（随元数据保存） |
+| `epg` | 节目单地址（http/https） |
+
+- 非 http/https 地址、空地址、无基址的相对地址会被过滤；重复 URL 去重并补全空元数据。
+- 手动添加且不属于任何订阅的直播源在切换订阅后保留；订阅自带直播源随订阅切换。
+- 直播源地址支持行内参数：`url|User-Agent=xxx|Referer=xxx|Origin=xxx|Cookie=xxx`。
+
+### 多 IPTV 源与合并
+
+- 一个订阅可包含多个 `lives[]` 条目；合并模式下可聚合多个启用订阅的 IPTV 源。
+- 播放器内存在多个 IPTV 源时显示「直播源」切换入口：TV 在线路浮层，手机在线路面板与播放器按钮；按 `lives[].name` 展示。
+- 「全部」模式合并多个直播源的频道：同频道按 `tvgId` 或 `分组|频道名` 合并线路并按 URL 去重，过滤空名、无有效线路与非法 scheme，频道号重排。
+- 选中单个 IPTV 源时只加载该源；单源失败继续尝试其他源，全部失败才报错。
+- 源自带 EPG（M3U 头部 `url-tvg` 等）取首个成功源；用户显式配置的 EPG 优先级最高。
+
+### 电视直播界面
+
+电视直播采用标准 IPTV 界面：默认全屏播放 + 顶部/底部信息栏（6 秒无操作自动隐藏）；
+按确认键呼出频道浮层——左侧为分组条（全部 + 各分组，左右键/焦点移动即切分组）与频道列表
+（台标 + 频道名 + 正在播节目 + 频道号），右侧为聚焦频道的节目单（正在播出 + 接下来 8 档）。
+
+EPG 查找使用预建规范化索引（`EpgLookupIndex`）：频道名精确 → 去空格 → tvg-id → 分组组合键，
+节目单加载后全部查找为 HashMap 命中，主线程零正则、零全表扫描，浮层与换台不再卡顿。
+
+触屏设备：上下滑动换台，单击呼出 / 关闭浮层。
+手机直播页另有左右滑动调亮度 / 音量、横滑进度等手势。
+
+## 播放器
+
+- **点播播放器**：Media3 ExoPlayer 解码；支持硬解/软解策略、画面比例、倍速、音轨/字幕、自动下一集、片头片尾跳过、手势控制、投屏与 DLNA 接收端。
+- **直播播放器**：多线路切换、线路测速、首帧统计、自动换线容错、解码策略切换、收藏、EPG 信息、直播源切换。
+- **平台直播播放器**：平台 → 分类 → 房间 → 播放器；支持清晰度切换、候选线路、收藏与断流重连。
+- **爬虫站点**：jar 站点通过 `SpiderRuntime` 加载，按订阅声明登记 jar 信任锚点与 hash；JS 站点由 `JsSpiderRuntime` 执行；解析接口按 type 0/1/2/3 分发。
+- **播放缓存**：同集解析结果跨会话缓存、播放页首帧后后台预取下一集、详情页提前预取当前集、`playerContent` 并发请求合并。
+
+## 设置
+
+- **设备模式**：自动 / 电视 / 手机；可手动覆盖。
+- **外观**：主题强调色、字号、播放器隐藏控件、按场景隐藏。
+- **网络**：自定义 UA、UA 作用域、DoH 档位、订阅 DoH/代理/hosts/headers、局域网解析、FLV 代理模式。
+- **播放**：解码策略、硬解设备白名单、画面比例、倍速、手势、快进/快退步长、首包超时、重连次数、缓冲目标、后台播放模式。
+- **历史与隐私**：观看历史策略、历史/搜索 TTL、访客模式、搜索隐私、历史隐私、崩溃日志仅本地。
+- **更新**：稳定/预发布渠道、启动检查更新、仅 Wi-Fi 更新、更新前导出、回滚时长、强提醒。
+- **源管理**：订阅记录、启用/禁用、重命名、同步、删除、多订阅合并、视频源健康检查、源失败熔断。
 
 ## 遥控器操作
 
@@ -58,10 +150,6 @@
 
 ### 电视直播
 
-电视直播采用标准 IPTV 界面：默认全屏播放 + 顶部/底部信息栏（6 秒无操作自动隐藏）；
-按确认键呼出频道浮层——左侧为分组条（全部 + 各分组，左右键/焦点移动即切分组）与频道列表
-（台标 + 频道名 + 正在播节目 + 频道号），右侧为聚焦频道的节目单（正在播出 + 接下来 8 档）。
-
 | 按键 | 功能 |
 | --- | --- |
 | 方向上 / 下 | 上一个 / 下一个频道 |
@@ -73,12 +161,6 @@
 | 数字 0-9 / 小键盘 | 频道号直选，超时或确认键跳转，返回键清空 |
 | 返回键 | 清空台号 → 关闭浮层 → 退出直播 |
 
-EPG 查找使用预建规范化索引（`EpgLookupIndex`）：频道名精确 → 去空格 → tvg-id → 分组组合键，
-节目单加载后全部查找为 HashMap 命中，主线程零正则、零全表扫描，浮层与换台不再卡顿。
-
-触屏设备：上下滑动换台，单击呼出 / 关闭浮层。
-手机直播页另有左右滑动调亮度 / 音量、横滑进度等手势。
-
 ### 平台直播
 
 | 按键 | 功能 |
@@ -89,22 +171,27 @@ EPG 查找使用预建规范化索引（`EpgLookupIndex`）：频道名精确 �
 | 节目列表内 ▲ / ▼ | 上下切换房间，确认键播放并返回播放页 |
 | 返回键 | 逐层收起浮层，最后退出播放页 |
 
-## 目录结构
+## 架构与目录
 
 ```text
 app/src/main/java/com/tvbox/app
-├── data       # 仓库、网络、直播数据、OTA、历史
-├── domain     # 领域模型与解析规则
-├── ui         # Compose 页面、播放器、直播页与浮层
-├── util       # 通用工具
-├── crash      # 崩溃捕获
+├── data          # 仓库、网络、直播数据、OTA、历史、设置持久化
+├── domain        # 领域模型、解析规则、订阅/直播合并纯函数
+├── ui            # Compose 页面、播放器、直播页与浮层、设置页
+├── spider        # jar/JS 爬虫运行时、webtv 配置与解析接口
+├── platformlive  # 平台直播纯 Kotlin 适配器
+├── util          # 通用工具
+├── crash         # 崩溃捕获
 ├── MainActivity.kt
 └── TvBoxApplication.kt
 ```
 
-电视直播的关键界面集中在 `ui/LiveScreen.kt`（播放器与状态机）、
-`ui/LiveTvChannelPanel.kt`（标准 IPTV 频道浮层：分组条 + 频道列表 + 节目单）和
-`ui/LiveRemoteKeyRouter.kt`（遥控语义路由）；EPG 查找索引在 `domain/EpgParser.kt`。
+- 电视直播关键界面：`ui/LiveScreen.kt`（播放器与状态机）、`ui/LiveTvChannelPanel.kt`（频道浮层：分组条 + 频道列表 + 节目单）、`ui/LiveRemoteKeyRouter.kt`（遥控语义路由）。
+- EPG 查找索引：`domain/EpgParser.kt`。
+- IPTV 源派生与频道合并：`domain/LiveSource.kt`、`domain/LiveMerge.kt`。
+- 订阅解析与解码：`data/SourceConfigCodec.kt`、`data/SubscriptionDecoder.kt`。
+- 直播仓库：`data/LiveRepository.kt`（支持按源 UA/timeout 拉取与「全部」模式合并）。
+- webtv 配置与运行时：`spider/WebTvConfig.kt`、`spider/WebTvConfigStore.kt`、`spider/SpiderRuntime.kt`。
 
 ## 平台直播解析
 
@@ -119,32 +206,44 @@ pure_live（Flutter/Dart）的站点适配器逻辑迁移：分类、房间列�
 - 断流恢复：官方流地址直连 ExoPlayer，断流后由 `resolve(forceRefresh = true)` 重新解析
   签名并自动重连。历史 Go 续流代理已删除——它本身有卡顿/重连问题。
 
-## 构建
+## 构建与测试
 
 环境要求：JDK 17、Android SDK（compileSdk 36 / minSdk 24）、项目内 Gradle Wrapper。
 平台直播已无原生依赖，不再需要 Go、gomobile 或 NDK。
 
 ```powershell
 .\gradlew.bat testDebugUnitTest --console=plain
+.\gradlew.bat lintDebug --console=plain
 .\gradlew.bat assembleDebug --console=plain
 ```
 
 模拟器调试可加 `-PtvboxEmulatorAbis=true`（仅 Debug 额外产出 x86 / x86_64）。
 Release 由 CI 构建；本地可执行 `./gradlew assembleRelease` 做冒烟（需配置签名）。
 
-## 发布流程
+静态门禁：
 
-1. 更新 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，README 版本行同步。
-2. 提交并推送 `main`，然后打 tag：
-
-```powershell
-git tag -a v1.0.72 -m "聚合视频 v1.0.72"
-git push origin v1.0.72
+```bash
+python tools/audit_all.py --fail-on P1
+python tools/pending_todo_lint.py --root .
+python tools/check_direct_log.py --root .
+python tools/check_action_pins.py --root .
+bash tools/check_schema.sh
 ```
 
-3. `.github/workflows/release.yml` 由 `v*` tag 触发，校验三方版本一致后构建签名 APK，
+## 发布流程
+
+1. 更新 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，同步更新 `README.md` 版本行、`CHANGELOG.md` 顶部条目与 `PENDING_ITEMS.md` 基线。
+2. 运行 `python tools/release_checklist.py --tag vX.Y.Z` 与本地测试/lint/静态门禁。
+3. 提交并推送 `main`，然后打 tag：
+
+```powershell
+git tag -a v1.0.147 -m "聚合视频 v1.0.147"
+git push origin v1.0.147
+```
+
+4. `.github/workflows/release.yml` 由 `v*` tag 触发，校验版本一致后构建签名 APK，
    发布 Release，并自动提交包含 SHA-256 与文件大小的 `update.json`。
-4. 发布后核对 Release 资产与线上 `update.json`，不要仅凭 tag 判定成功。
+5. 发布后核对 Release 资产与线上 `update.json`，不要仅凭 tag 判定成功。
 
 签名信息从 `local.properties`、Gradle 属性或环境变量读取，密钥文件不入库：
 

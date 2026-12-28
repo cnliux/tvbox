@@ -413,6 +413,8 @@ internal object SpiderPlaybackResolver {
         timeoutSec: Int = 0,
         /** 站点级 header（sites[].header）：作为 playerContent 头的底，显式头覆盖。 */
         siteHeaders: Map<String, String> = emptyMap(),
+        /** 站点 key：用于按站点所属订阅取 vipFlags。 */
+        siteKey: String = "",
     ): String? = withContext(Dispatchers.IO) {
         val flags = vodPlayFrom.split("$$$")
         val groups = vodPlayUrl.split("$$$")
@@ -441,7 +443,7 @@ internal object SpiderPlaybackResolver {
                         async {
                             semaphore.withPermit {
                                 if (cache.size >= MAX_CACHE_ENTRIES) cache.clear()
-                                val raw = runCatching { spider.playerContent(ph.flag, ph.id, SpiderRuntime.currentVipFlags()) }
+                                val raw = runCatching { spider.playerContent(ph.flag, ph.id, SpiderRuntime.vipFlagsFor(siteKey)) }
                                     .onFailure {
                                         val err = it::class.java.name + (it.message?.let { m -> ": $m" } ?: "")
                                         TLog.w("SpiderApi") { "playerContent ${ph.flag}/${ph.id} 抛异常[${err}]" }

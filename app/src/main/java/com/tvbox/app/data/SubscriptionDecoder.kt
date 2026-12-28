@@ -122,18 +122,26 @@ object SubscriptionDecoder {
             .filterNot { it.trimStart().startsWith("//") }
             .joinToString("\n")
             .trim()
-        if (stripped.startsWith("{") || stripped.startsWith("[")) return stripped
-        val objectStart = stripped.indexOf('{')
-        val arrayStart = stripped.indexOf('[')
+        // AES 解密结果末尾可能带 PKCS#7 填充字节（如 0x0e），String.trim() 不把它们当空白；
+        // 先去掉尾部控制字符，再按 JSON 边界截断，避免 parseToJsonElement 报 Extra data。
+        val cleaned = stripped.trimEnd { it <= ' ' || it == '\uFEFF' }
+        if (cleaned.startsWith("{") || cleaned.startsWith("[")) {
+            val end = maxOf(cleaned.lastIndexOf('}'), cleaned.lastIndexOf(']'))
+            if (end == cleaned.lastIndex) return cleaned
+            if (end > 0) return cleaned.substring(0, end + 1)
+            return cleaned
+        }
+        val objectStart = cleaned.indexOf('{')
+        val arrayStart = cleaned.indexOf('[')
         val start = when {
-            objectStart < 0 && arrayStart < 0 -> return stripped
+            objectStart < 0 && arrayStart < 0 -> return cleaned
             objectStart < 0 -> arrayStart
             arrayStart < 0 -> objectStart
             else -> minOf(objectStart, arrayStart)
         }
-        val end = maxOf(stripped.lastIndexOf('}'), stripped.lastIndexOf(']'))
-        if (end <= start) return stripped
-        return stripped.substring(start, end + 1)
+        val end = maxOf(cleaned.lastIndexOf('}'), cleaned.lastIndexOf(']'))
+        if (end <= start) return cleaned
+        return cleaned.substring(start, end + 1)
     }
 
     /** android.util.Base64 的适配实现；与既有 [peelLayer] 的 Base64.DEFAULT 解码一致。 */

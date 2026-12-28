@@ -1309,12 +1309,24 @@ private fun MobileLivePlayerScreen(
                         debugActive = showDebugOverlay,
                         onToggleDebug = { showDebugOverlay = !showDebugOverlay; chrome.bump() },
                         // 横屏全屏时没有下方 EPG 区，补一个「节目单」入口打开浮层。
-                        actions = if (!isPortrait) listOf(
-                            PlayerChromeAction("节目单") {
-                                showEpgPanel = true
-                                chrome.bump()
-                            },
-                        ) else emptyList(),
+                        actions = buildList {
+                            if (actions.liveSourceLabels().size > 2) {
+                                add(
+                                    PlayerChromeAction("直播源") {
+                                        showLinePanel = true
+                                        chrome.bump()
+                                    },
+                                )
+                            }
+                            if (!isPortrait) {
+                                add(
+                                    PlayerChromeAction("节目单") {
+                                        showEpgPanel = true
+                                        chrome.bump()
+                                    },
+                                )
+                            }
+                        },
                     ),
                     hiddenControls = state.appSettings.playerHiddenControls,
                     hiddenControlsBySurface = state.appSettings.playerHiddenControlsBySurface,
@@ -1890,6 +1902,35 @@ private fun MobileLiveLinePanel(
                 }
             }
             Spacer(Modifier.height(8.dp))
+            val sourceLabels = actions.liveSourceLabels()
+            if (sourceLabels.size > 2) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(sourceLabels, key = { index, _ -> "mobile_live_source_$index" }) { index, label ->
+                        val selected = index == state.live.selectedSourceIndex
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) LiveAccent.copy(alpha = 0.25f) else LiveField)
+                                .clickable(role = Role.Button) {
+                                    actions.selectLiveSource(index)
+                                    onClose()
+                                }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = LocalMobileTypography.current.meta,
+                                color = if (selected) LiveAccent else Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),

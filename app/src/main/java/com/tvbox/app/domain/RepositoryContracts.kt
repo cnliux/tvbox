@@ -164,10 +164,18 @@ interface LiveRepository {
     fun setSourceConfig(customUrls: List<String>, defaultGroup: String, defaultIndex: Int)
 
     /**
+     * 更新直播源配置（带每个源的展示名、请求头与拉取超时）。
+     * 默认实现回退到 [setSourceConfig] 的纯 URL 列表，便于测试替身只实现旧方法。
+     */
+    fun setSourceSpecs(sources: List<LiveSourceSpec>, defaultGroup: String, defaultIndex: Int) {
+        setSourceConfig(sources.map { it.url }, defaultGroup, defaultIndex)
+    }
+
+    /**
      * 选择仅加载某一个订阅地址（直播页订阅切换）。
      *
-     * @param index [sourceUrls] 中的下标；-1 表示按默认源优先**逐个回退**尝试全部订阅
-     *   （首个解析出频道的源生效，不做跨源合并，避免不同订阅的频道号互相污染）。
+     * @param index [sourceUrls] 中的下标；-1 表示「全部」：按默认源优先遍历全部订阅，
+     *   合并各成功源的频道与同频道线路（同 URL 去重、过滤无效条目）。
      */
     fun setSourceSelection(index: Int) {}
 

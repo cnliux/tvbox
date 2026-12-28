@@ -1,5 +1,8 @@
 package com.tvbox.app.data
 
+import com.tvbox.app.domain.LiveSourceSpec
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,5 +79,170 @@ class LiveRepositoryTest {
         repository.setSourceConfig(listOf("a", "b", "c"), defaultGroup = "", defaultIndex = -1)
         repository.setSourceConfig(listOf("x", "y"), defaultGroup = "直播", defaultIndex = 0)
         assertEquals(listOf("x", "y"), repository.sourceUrls)
+    }
+
+    private fun txt(vararg channels: Pair<String, String>): String =
+        channels.joinToString("\n") { (name, url) -> "$name,$url" }
+
+    @Test
+    fun allModeMergesChannelsAndLinesAcrossSources() = runTest {
+        val bodies = mapOf(
+            "https://a.test/1.txt" to txt("CCTV-1" to "https://a.test/1.m3u8", "CCTV-2" to "https://a.test/2.m3u8"),
+            "https://b.test/1.txt" to txt("CCTV-1" to "https://b.test/1.m3u8", "CCTV-3" to "https://b.test/3.m3u8"),
+        )
+        val repository = DefaultLiveRepository { spec -> bodies.getValue(spec.url) }
+        repository.setSourceSpecs(
+            listOf(LiveSourceSpec("https://a.test/1.txt"), LiveSourceSpec("https://b.test/1.txt")),
+            defaultGroup = "",
+            defaultIndex = -1,
+        )
+
+        val channels = repository.getChannels()
+        assertEquals(listOf("CCTV-1", "CCTV-2", "CCTV-3"), channels.map { it.name })
+        assertEquals(
+            listOf("https://a.test/1.m3u8", "https://b.test/1.m3u8"),
+            channels.first { it.name == "CCTV-1" }.lines.map { it.url },
+        )
+    }
+
+    @Test
+    fun allModeContinuesWhenOneSourceFails() = runTest {
+        val repository = DefaultLiveRepository { spec ->
+            if (spec.url.contains("bad")) throw IOException("boom")
+            txt("CCTV-1" to "https://good.test/1.m3u8")
+        }
+        repository.setSourceSpecs(
+            listOf(LiveSourceSpec("https://bad.test/1.txt"), LiveSourceSpec("https://good.test/1.txt")),
+            defaultGroup = "",
+            defaultIndex = -1,
+        )
+
+        val channels = repository.getChannels()
+        assertEquals(listOf("CCTV-1"), channels.map { it.name })
+    }
+
+    @Test
+    fun allModeThrowsWhenAllSourcesFail() = runTest {
+        val repository = DefaultLiveRepository { throw IOException("boom") }
+        repository.setSourceSpecs(
+            listOf(LiveSourceSpec("https://a.test/1.txt"), LiveSourceSpec("https://b.test/1.txt")),
+            defaultGroup = "",
+            defaultIndex = -1,
+        )
+
+        val error = runCatching { repository.getChannels() }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertTrue(error!!.message!!.contains("所有直播源均加载失败"))
+    }
+
+    @Test
+    fun singleSelectionLoadsOnlySelectedSource() = runTest {
+        val requested = mutableListOf<String>()
+        val repository = DefaultLiveRepository { spec ->
+            requested += spec.url
+            txt("频道-${spec.url.substringAfterLast('/')}" to "https://${spec.url.substringAfter("//").substringBefore('/')}/1.m3u8")
+        }
+        repository.setSourceSpecs(
+            listOf(LiveSourceSpec("https://a.test/1.txt"), LiveSourceSpec("https://b.test/2.txt")),
+            defaultGroup = "",
+            defaultIndex = -1,
+        )
+        repository.setSourceSelection(1)
+
+        val channels = repository.getChannels()
+        assertEquals(listOf("https://b.test/2.txt"), requested)
+        assertEquals(listOf("频道-2.txt"), channels.map { it.name })
+    }
+
+    @Test
+    fun defaultSourceIsTriedFirstInAllMode() = runTest {
+        val requested = mutableListOf<String>()
+        val repository = DefaultLiveRepository { spec ->
+            requested += spec.url
+            txt("CCTV-1" to "https://${spec.url.substringAfter("//").substringBefore('/')}/1.m3u8")
+        }
+        repository.setSourceSpecs(
+            listOf(LiveSourceSpec("https://a.test/1.txt"), LiveSourceSpec("https://b.test/2.txt")),
+            defaultGroup = "",
+            defaultIndex = 1,
+        )
+
+        val channels = repository.getChannels()
+        assertEquals(listOf("https://b.test/2.txt", "https://a.test/1.txt"), requested)
+        assertEquals(
+            listOf("https://b.test/1.m3u8", "https://a.test/1.m3u8"),
+            channels.single().lines.map { it.url },
+        )
+    }
+
+    @Test
+    fun perSourceHeadersAndTimeoutAreApplied() = runTest {
+        val seen = mutableListOf<LiveSourceSpec>()
+        val repository = DefaultLiveRepository { spec ->
+            seen += spec
+            if (spec.url.contains("slow")) {
+                delay(5_000)
+            }
+            txt("频道" to "https://${spec.url.substringAfter("//").substringBefore('/')}/1.m3u8")
+        }
+        repository.setSourceSpecs(
+            listOf(
+                LiveSourceSpec(
+                    url = "https://slow.test/1.txt",
+                    headers = mapOf("User-Agent" to "slow-ua"),
+                    timeoutSec = 1,
+                ),
+                LiveSourceSpec(
+                    url = "https://fast.test/2.txt",
+                    headers = mapOf("User-Agent" to "fast-ua"),
+                    timeoutSec = 10,
+                ),
+            ),
+            defaultGroup = "",
+            defaultIndex = -1,
+        )
+
+        val channels = repository.getChannels()
+        assertEquals(listOf("频道"), channels.map { it.name })
+        assertEquals("slow-ua", seen[0].headers["User-Agent"])
+        assertEquals(1, seen[0].timeoutSec)
+        assertEquals("fast-ua", seen[1].headers["User-Agent"])
+        assertEquals(10, seen[1].timeoutSec)
+    }
+
+    @Test
+    fun bundledEpgUrlComesFromFirstSuccessfulSource() = runTest {
+        val repository = DefaultLiveRepository { spec ->
+            if (spec.url.contains("a.")) {
+                "#EXTM3U url-tvg=\"https://epg.a.test/a.xml\"\n#EXTINF:-1,CCTV-1\nhttps://a.test/1.m3u8\n"
+            } else {
+                "#EXTM3U url-tvg=\"https://epg.b.test/b.xml\"\n#EXTINF:-1,CCTV-2\nhttps://b.test/2.m3u8\n"
+            }
+        }
+        repository.setSourceSpecs(
+            listOf(LiveSourceSpec("https://a.test/1.m3u"), LiveSourceSpec("https://b.test/2.m3u")),
+            defaultGroup = "",
+            defaultIndex = -1,
+        )
+
+        repository.getChannels()
+        assertEquals("https://epg.a.test/a.xml", repository.bundledEpgUrl)
+    }
+
+    @Test
+    fun setSourceSpecsNormalizesDeduplicatesAndKeepsMetadata() {
+        val repository = DefaultLiveRepository { "" }
+        repository.setSourceSpecs(
+            listOf(
+                LiveSourceSpec("https://a.test/1.m3u/", name = "综合", headers = mapOf("User-Agent" to "ua1")),
+                LiveSourceSpec("https://a.test/1.m3u", name = "重复", headers = mapOf("Referer" to "https://ref.test")),
+                LiveSourceSpec("   "),
+                LiveSourceSpec("https://b.test/2.txt|User-Agent=inline"),
+            ),
+            defaultGroup = "",
+            defaultIndex = -1,
+        )
+
+        assertEquals(listOf("https://a.test/1.m3u", "https://b.test/2.txt"), repository.sourceUrls)
     }
 }

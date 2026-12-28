@@ -44,6 +44,14 @@ object SpiderRuntime {
     @Volatile
     private var vipFlags: List<String> = emptyList()
 
+    /** 当前生效的全部 webtv 配置（合并订阅模式下为所有启用订阅的并集）。 */
+    @Volatile
+    private var activeConfigs: List<WebTvConfig> = emptyList()
+
+    /** 站点 key -> 该站点所属订阅的 flags；用于 playerContent 按站点透传。 */
+    @Volatile
+    private var siteVipFlags: Map<String, List<String>> = emptyMap()
+
     /** 已导入配置声明的 jar 信任锚点：url -> "type:hash"。仅这些 jar 允许加载。 */
     private val trustedJars = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -119,11 +127,49 @@ object SpiderRuntime {
         trustedJars.clear()
         JsSpiderRuntime.clear()
         registerConfigAnchors(config)
+        activeConfigs = listOf(config)
+        siteVipFlags = buildSiteVipFlags(activeConfigs)
+        vipFlags = config.flags
         // 把 config 的 doh/proxy 段注入 catvod 自己的 OkHttp/spider 网络栈。
         applyNetworkConfig(config)
         // 记录声明的 hash 后，旧 loader 缓存需失效（jar 内容可能已变）。
         loader?.clear()
         SpiderApi.clearCaches()
+    }
+
+    /**
+     * 应用一组生效的 webtv 配置（合并订阅模式为所有启用订阅的并集）：
+     * 清空旧状态后逐个登记 jar 信任锚点/JS 声明，重放已导入源的 jar 锚点，
+     * 合并 vipFlags/站点 flags 与网络配置，并失效旧 loader 缓存。
+     */
+    fun applyWebTvConfigs(configs: List<WebTvConfig>, importedBaseUrls: Collection<String> = emptyList()) {
+        val valid = configs.filter { it.msg.isBlank() }
+        clear()
+        if (valid.isEmpty()) {
+            applyNetworkConfig(null)
+            return
+        }
+        valid.forEach { registerConfigAnchors(it) }
+        trustImportedSources(importedBaseUrls)
+        activeConfigs = valid
+        siteVipFlags = buildSiteVipFlags(valid)
+        vipFlags = valid.flatMap { it.flags }.distinct()
+        applyNetworkConfig(mergeWebTvConfigs(valid))
+        invalidateLoaders()
+    }
+
+    private fun buildSiteVipFlags(configs: List<WebTvConfig>): Map<String, List<String>> {
+        val map = linkedMapOf<String, MutableList<String>>()
+        configs.forEach { config ->
+            if (config.flags.isEmpty()) return@forEach
+            config.sites.forEach { site ->
+                val key = site.key.trim()
+                if (key.isEmpty()) return@forEach
+                val list = map.getOrPut(key) { mutableListOf() }
+                config.flags.forEach { flag -> if (flag !in list) list += flag }
+            }
+        }
+        return map.mapValues { it.value.toList() }
     }
 
     /** 只登记 config 中声明的 jar 信任锚点，不触发 loader 清空/网络配置重排（多订阅隔离时用）。 */
@@ -153,16 +199,25 @@ object SpiderRuntime {
     fun restoreWebTvConfig(config: WebTvConfig?) {
         if (config != null) {
             registerConfigAnchors(config)
+            activeConfigs = listOf(config)
+            siteVipFlags = buildSiteVipFlags(activeConfigs)
+            vipFlags = config.flags
         } else {
             trustedJars.clear()
             JsSpiderRuntime.clear()
+            activeConfigs = emptyList()
+            siteVipFlags = emptyMap()
+            vipFlags = emptyList()
         }
-        vipFlags = config?.flags.orEmpty()
         applyNetworkConfig(config)
     }
 
     /** 当前订阅声明的 vipFlags（playerContent 第三参）。 */
     fun currentVipFlags(): List<String> = vipFlags
+
+    /** 按站点 key 取该站点所属订阅的 vipFlags；无专属配置时回落全局合并 flags。 */
+    fun vipFlagsFor(siteKey: String): List<String> =
+        vipFlagsForSite(siteKey, siteVipFlags, vipFlags)
 
     /**
      * 最近一次 `playerContent` 的站点自述提示（FongMi `Result.msg`）。
@@ -452,10 +507,15 @@ object SpiderRuntime {
         val previous = declaredJarsAttemptAtMs.get()
         if (previous > 0L && now - previous < DECLARED_JARS_RETRY_MS) return
         if (!declaredJarsAttemptAtMs.compareAndSet(previous, now)) return
-        val config = runCatching { WebTvConfigStore(ctx).config() }.getOrNull() ?: return
+        val configs = activeConfigs.ifEmpty {
+            listOfNotNull(runCatching { WebTvConfigStore(ctx).config() }.getOrNull())
+        }
+        if (configs.isEmpty()) return
         val jars = buildList {
-            if (config.spider.isNotBlank()) add(config.spider)
-            config.sites.forEach { site -> if (site.jar.isNotBlank()) add(site.jar) }
+            configs.forEach { config ->
+                if (config.spider.isNotBlank()) add(config.spider)
+                config.sites.forEach { site -> if (site.jar.isNotBlank()) add(site.jar) }
+            }
         }.distinct()
         jars.forEach { jar ->
             registerJar(jar)
@@ -482,6 +542,9 @@ object SpiderRuntime {
         loader?.clear()
         JsSpiderRuntime.clear()
         trustedJars.clear()
+        activeConfigs = emptyList()
+        siteVipFlags = emptyMap()
+        vipFlags = emptyList()
         SpiderApi.clearCaches()
         declaredJarsAttemptAtMs.set(0L)
     }

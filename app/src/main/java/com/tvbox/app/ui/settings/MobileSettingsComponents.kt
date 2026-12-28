@@ -560,7 +560,7 @@ internal fun MobileSubscriptionSwitcherSheet(
                         )
                         Text(
                             text = if (state.appSettings.mergeMultiSourceEnabled) {
-                                "已开启：首页/搜索聚合全部启用订阅的源"
+                                "已开启：首页/搜索/直播聚合全部启用订阅的源"
                             } else {
                                 "关闭：仅加载当前订阅的源"
                             },

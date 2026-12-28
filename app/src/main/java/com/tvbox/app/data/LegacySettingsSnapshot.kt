@@ -10,6 +10,7 @@ import com.tvbox.app.domain.FastSeekSetting
 import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.HistoryPolicy
 import com.tvbox.app.domain.LiveInfoBannerDuration
+import com.tvbox.app.domain.LiveSourceMeta
 import com.tvbox.app.domain.DirectTuneTimeout
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.PerSourceTimeout
@@ -48,6 +49,7 @@ internal object SettingsStorageKeys {
     const val SOURCE_ORDER = "source_order"
     const val BLOCKED_SOURCE_IDS = "blocked_source_ids"
     const val LIVE_SOURCE_URLS = "live_source_urls"
+    const val LIVE_SOURCE_META = "live_source_meta"
     const val BLOCKED_PLATFORM_SITE_IDS = "blocked_platform_site_ids"
     const val BLOCKED_VIDEO_CATEGORIES = "blocked_video_categories"
     const val SUBSCRIPTION_SOURCES = "subscription_sources"
@@ -231,6 +233,11 @@ internal fun readLegacySettings(
         sourceOrder = stringList(SettingsStorageKeys.SOURCE_ORDER),
         blockedSourceIds = stringList(SettingsStorageKeys.BLOCKED_SOURCE_IDS),
         liveSourceUrls = stringList(SettingsStorageKeys.LIVE_SOURCE_URLS),
+        liveSourceMeta = decodeLegacyLiveSourceMeta(
+            string(SettingsStorageKeys.LIVE_SOURCE_META, ""),
+            json,
+            onWarning,
+        ),
         blockedPlatformSiteIds = stringList(SettingsStorageKeys.BLOCKED_PLATFORM_SITE_IDS),
         blockedVideoCategories = snapshot.blockedCategoriesFromFile
             ?: stringList(SettingsStorageKeys.BLOCKED_VIDEO_CATEGORIES),
@@ -426,6 +433,18 @@ internal fun decodeLegacySubscriptionSources(
     return runCatching { json.decodeFromString<List<SubscriptionSource>>(raw) }
         .onFailure { error -> onWarning("订阅源记录解码失败，已回退为空列表", error) }
         .getOrDefault(emptyList())
+}
+
+/** IPTV 条目元数据解码：损坏/未知版本一律回退空表，不阻塞其它设置项。 */
+internal fun decodeLegacyLiveSourceMeta(
+    raw: String,
+    json: Json = legacySettingsJson,
+    onWarning: (String, Throwable) -> Unit = { _, _ -> },
+): Map<String, LiveSourceMeta> {
+    if (raw.isBlank()) return emptyMap()
+    return runCatching { json.decodeFromString<Map<String, LiveSourceMeta>>(raw) }
+        .onFailure { error -> onWarning("直播源元数据解码失败，已回退为空表", error) }
+        .getOrDefault(emptyMap())
 }
 
 /** 测速延迟：存储用 -1 表示测速失败，读回时还原为 null。 */

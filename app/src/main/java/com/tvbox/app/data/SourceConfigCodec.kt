@@ -29,6 +29,8 @@ object SourceConfigCodec {
         val lines: List<CustomVideoApiLine>,
         val liveUrls: List<String>,
         val skipped: Int,
+        /** 解析出的 IPTV 条目（保留 name/ua/timeout/playerType），liveUrls 为其 URL 派生列表。 */
+        val liveSources: List<com.tvbox.app.domain.LiveSourceEntry> = emptyList(),
         /** TVBox 订阅 `lives[].epg` 声明的节目单地址（http 才收），供导入时自动启用。 */
         val liveEpgUrls: List<String> = emptyList(),
         /** webtv config.json 原文；非空表示这是一份含 spider 站点的完整配置。 */
@@ -60,7 +62,7 @@ object SourceConfigCodec {
         coerceInputValues = true
     }
 
-    fun parseImport(raw: String): Result {
+    fun parseImport(raw: String, baseUrl: String = ""): Result {
         val text = raw.trim()
         if (text.isBlank()) return Result(imported = null, error = "配置内容为空，请粘贴或输入 URL 后再导入")
         val root = try {
@@ -77,8 +79,8 @@ object SourceConfigCodec {
                     val stopMessage = root.stringOrNull("msg")?.trim().orEmpty()
                     if (stopMessage.isNotEmpty()) return Result(imported = null, error = stopMessage)
                     // webtv config.json（含 spider 站点）优先；否则按普通 TVBox / sources 处理。
-                    if (isWebTvConfig(root)) parseWebTvConfig(text, root)
-                    else parseObject(root)
+                    if (isWebTvConfig(root)) parseWebTvConfig(text, root, baseUrl)
+                    else parseObject(root, baseUrl, text)
                 }
                 else -> Result(imported = null, error = "配置格式不合法，请提供 TVBox JSON 或 sources.json")
             }
@@ -113,7 +115,7 @@ object SourceConfigCodec {
      * - lives[].url 作为直播源、epg 作为节目单；
      * - 原文回传，由导入流程写入 WebTvConfigStore 供辅助段消费。
      */
-    private fun parseWebTvConfig(raw: String, root: JsonObject): Result {
+    private fun parseWebTvConfig(raw: String, root: JsonObject, baseUrl: String = ""): Result {
         val config = com.tvbox.app.spider.WebTvConfig.parse(raw)
             ?: return Result(imported = null, error = "webtv 配置解析失败")
         val globalSpider = config.spider.trim()
@@ -178,26 +180,14 @@ object SourceConfigCodec {
                 }
             }
         }
-        val liveUrls = mutableListOf<String>()
-        val liveEpgUrls = mutableListOf<String>()
-        config.lives.forEach { item ->
-            item["epg"]?.let { epg ->
-                val text = (epg as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim()
-                if (text != null && (text.startsWith("http://", true) || text.startsWith("https://", true))) {
-                    if (text !in liveEpgUrls) liveEpgUrls += text
-                }
-            }
-            val url = (item["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-            url?.split('#')
-                ?.mapNotNull { fragment -> normalizeLiveUrl(fragment) }
-                ?.forEach { normalized -> if (normalized !in liveUrls) liveUrls += normalized }
-        }
+        val parsedLives = parseLiveEntries(config.lives, baseUrl)
         return Result(
             imported = ImportedSources(
                 lines = normalizeLines(lines),
-                liveUrls = liveUrls.distinct(),
+                liveUrls = parsedLives.sources.map { it.url },
+                liveSources = parsedLives.sources,
                 skipped = skipped,
-                liveEpgUrls = liveEpgUrls,
+                liveEpgUrls = parsedLives.epgUrls,
                 webTvConfigRaw = raw,
                 pyCount = pyCount,
             ),
@@ -252,12 +242,10 @@ object SourceConfigCodec {
         return payload
     }
 
-    private fun parseObject(root: JsonObject): Result {
+    private fun parseObject(root: JsonObject, baseUrl: String = "", raw: String = ""): Result {
         val tvboxSites = root["sites"] as? JsonArray
         if (tvboxSites != null) {
             val lines = mutableListOf<CustomVideoApiLine>()
-            val liveUrls = mutableListOf<String>()
-            val liveEpgUrls = mutableListOf<String>()
             var skipped = 0
             var pyCount = 0
             // 普通订阅也可能带全局 spider 声明（jar 多段串）：type 0 的 csp_ 站点依赖它实例化。
@@ -327,29 +315,19 @@ object SourceConfigCodec {
             }
             // 排除 URL 重复的源（与 TVBox/网页版导入一致，带 query 的地址按去掉 query 后比对）。
             val distinctLines = normalizeLines(lines)
-            root["lives"]?.let { livesElement ->
-                if (livesElement is JsonArray) {
-                    livesElement.forEach { element ->
-                        val item = element as? JsonObject ?: return@forEach
-                        // TVBox 标准 lives 条目自带 `epg` 字段（XMLTV 地址）：此前被静默丢弃，
-                        // 导入含该字段的订阅后节目单永远空白。收集后由导入流程在用户未配置时启用。
-                        item.stringOrNull("epg")?.trim()
-                            ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
-                            ?.let { if (it !in liveEpgUrls) liveEpgUrls += it }
-                        val url = item.stringOrNull("url") ?: return@forEach
-                        // 直播订阅是文件地址：不能补尾斜杠，否则 xxx.m3u/ 必然 404。
-                        url.split('#')
-                            .mapNotNull { fragment -> normalizeLiveUrl(fragment) }
-                            .forEach { normalized -> if (normalized !in liveUrls) liveUrls += normalized }
-                    }
-                }
-            }
+            val lives = (root["lives"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+            val parsedLives = parseLiveEntries(lives, baseUrl)
+            // 普通订阅也可能带 spider/parses/doh/rules/proxy/ads 等 webtv 辅助段：
+            // 保留原文供 WebTvConfigStore 消费，否则这些段会被静默丢弃（部分源依赖 DoH/代理/解析）。
+            val hasWebTvAux = WEBTV_AUX_KEYS.any { key -> root[key] != null }
             return Result(
                 imported = ImportedSources(
                     lines = distinctLines,
-                    liveUrls = liveUrls.distinct(),
+                    liveUrls = parsedLives.sources.map { it.url },
+                    liveSources = parsedLives.sources,
                     skipped = skipped,
-                    liveEpgUrls = liveEpgUrls,
+                    liveEpgUrls = parsedLives.epgUrls,
+                    webTvConfigRaw = if (hasWebTvAux) raw else "",
                     pyCount = pyCount,
                 ),
                 error = null,
@@ -431,6 +409,11 @@ object SourceConfigCodec {
     /** 裸类名 api：生态里部分配置直接写 jar 入口类名（省略 `csp_` 前缀）。 */
     private val BARE_CLASS_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*$")
 
+    /** webtv 辅助段字段：普通订阅出现任一字段时保留原文供 WebTvConfigStore 消费。 */
+    private val WEBTV_AUX_KEYS = listOf(
+        "spider", "parses", "doh", "rules", "proxy", "ads", "hosts", "headers", "flags", "ijk", "service",
+    )
+
     /**
      * 归一化站点 api 形态：把「裸 jar 类名」补成 `csp_<类名>`。
      *
@@ -453,6 +436,66 @@ object SourceConfigCodec {
      * 绝不能走这里，否则会得到 `xxx.m3u/` 这种必然 404 的地址（见 [normalizeLiveUrl]）。
      */
     private fun normalize(rawUrl: String): String? = normalizeMacCmsApiUrl(rawUrl)
+
+    private data class ParsedLiveEntries(
+        val sources: List<com.tvbox.app.domain.LiveSourceEntry>,
+        val epgUrls: List<String>,
+    )
+
+    /**
+     * 解析 TVBox `lives[]`：保留 name/ua/timeout/playerType，按 `#` 拆分多地址，
+     * 相对地址按订阅基址解析，过滤非 http/空地址，同 URL 去重并补全空元数据。
+     */
+    private fun parseLiveEntries(lives: List<JsonObject>, baseUrl: String): ParsedLiveEntries {
+        val sources = mutableListOf<com.tvbox.app.domain.LiveSourceEntry>()
+        val byUrl = linkedMapOf<String, Int>()
+        val epgUrls = mutableListOf<String>()
+        lives.forEach { item ->
+            item.stringOrNull("epg")?.trim()
+                ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                ?.let { if (it !in epgUrls) epgUrls += it }
+            val rawUrl = item.stringOrNull("url") ?: return@forEach
+            val name = item.stringOrNull("name")?.trim().orEmpty()
+            val ua = item.stringOrNull("ua")?.trim().orEmpty()
+            val timeout = item.intOrNull("timeout")?.toInt()?.coerceAtLeast(0) ?: 0
+            val playerType = item.intOrNull("playerType")?.toInt() ?: 0
+            rawUrl.split('#').forEach { fragment ->
+                val resolved = resolveLiveUrl(fragment, baseUrl) ?: return@forEach
+                val normalized = normalizeLiveUrl(resolved) ?: return@forEach
+                val existingIndex = byUrl[normalized]
+                if (existingIndex == null) {
+                    byUrl[normalized] = sources.size
+                    sources += com.tvbox.app.domain.LiveSourceEntry(
+                        url = normalized,
+                        name = name,
+                        userAgent = ua,
+                        timeoutSec = timeout,
+                        playerType = playerType,
+                    )
+                } else {
+                    val existing = sources[existingIndex]
+                    val merged = existing.copy(
+                        name = existing.name.ifBlank { name },
+                        userAgent = existing.userAgent.ifBlank { ua },
+                        timeoutSec = if (existing.timeoutSec > 0) existing.timeoutSec else timeout,
+                        playerType = if (existing.playerType != 0) existing.playerType else playerType,
+                    )
+                    if (merged != existing) sources[existingIndex] = merged
+                }
+            }
+        }
+        return ParsedLiveEntries(sources = sources, epgUrls = epgUrls)
+    }
+
+    /** 相对直播地址（`./lib/iptv.m3u`、`../`、`/path`）按订阅基址解析；无基址返回 null。 */
+    private fun resolveLiveUrl(raw: String, baseUrl: String): String? {
+        val trimmed = raw.trim().trim('"')
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) return trimmed
+        val base = baseUrl.trim()
+        if (base.isBlank()) return null
+        return runCatching { java.net.URL(java.net.URL(base), trimmed).toString() }.getOrNull()
+    }
 
     /**
      * 归一化直播订阅地址：只做 trim、去 query/fragment 与**去掉尾部斜杠**。

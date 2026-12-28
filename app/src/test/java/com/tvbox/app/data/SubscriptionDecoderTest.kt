@@ -207,6 +207,26 @@ class SubscriptionDecoderTest {
         assertEquals(payload, decoder(jvmBase64)("https://x.example", raw))
     }
 
+    /** 明文 JSON 末尾带控制字符（AES 填充残留 0x0e）：必须截到 JSON 边界，否则解析报 Extra data。 */
+    @Test
+    fun trailingControlBytesAfterJsonAreStripped() {
+        val json = """{"sites":[{"name":"源G"}]}"""
+        val raw = json + "\u000E".repeat(14)
+        assertEquals(json, decoder(jvmBase64)("https://x.example", raw))
+    }
+
+    /** 2423 解密结果末尾带 0x0e 填充残留（cnliux.github.io/1 实测形态）。 */
+    @Test
+    fun trailingControlBytesAfterCbcDecryptAreStripped() {
+        val json = """{"sites":[{"key":"A","name":"源H","type":1,"api":"https://api.example/vod"}]}"""
+        val payload = encryptForTest(
+            key = "123456",
+            iv13 = "1794290634541",
+            plain = json + "\u000E".repeat(14),
+        )
+        assertEquals(json, decoder(jvmBase64)("https://x.example", payload))
+    }
+
     @Test
     fun embeddedImageBase64IsExtracted() {
         // 伪图片解密：JPEG/PNG/BMP 二进制内嵌 "**" Base64 配置，需先抽出密文段再解壳。

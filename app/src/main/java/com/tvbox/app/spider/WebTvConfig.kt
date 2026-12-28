@@ -123,3 +123,51 @@ fun WebSite.resolveJar(globalSpider: String): String = jar.takeIf { it.isNotBlan
 
 /** 是否是可由 spider 运行时承载的 csp_ 站点（jar 由站点级或全局 spider 提供，另由 resolveJar 决定）。 */
 fun WebSite.isCsp(): Boolean = type == 3 && api.startsWith("csp_")
+
+/**
+ * 合并多份 webtv 配置（合并订阅模式）：sites/parses/lives/rules/headers/hosts/ads/proxy/doh/flags
+ * 合并去重（同 key 先出现优先），spider 合并，service/danmaku 等取首个非空。
+ * 过滤 `msg` 非空的错误配置；全部无效返回 null。
+ */
+fun mergeWebTvConfigs(configs: List<WebTvConfig>): WebTvConfig? {
+    val valid = configs.filter { it.msg.isBlank() }
+    if (valid.isEmpty()) return null
+    if (valid.size == 1) return valid[0]
+    fun <T> mergeDistinct(lists: List<List<T>>): List<T> {
+        val seen = linkedSetOf<T>()
+        lists.forEach { seen.addAll(it) }
+        return seen.toList()
+    }
+    val spider = valid.map { it.spider.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(";")
+    val sites = valid.flatMap { it.sites }.distinctBy { it.key.ifBlank { it.api } }
+    return WebTvConfig(
+        spider = spider,
+        wallpaper = valid.firstNotNullOfOrNull { it.wallpaper.takeIf { w -> w.isNotBlank() } }.orEmpty(),
+        logo = valid.firstNotNullOfOrNull { it.logo.takeIf { l -> l.isNotBlank() } }.orEmpty(),
+        notice = valid.firstNotNullOfOrNull { it.notice.takeIf { n -> n.isNotBlank() } }.orEmpty(),
+        danmaku = valid.firstNotNullOfOrNull { it.danmaku.takeIf { d -> d.isNotBlank() } }.orEmpty(),
+        sites = sites,
+        parses = mergeDistinct(valid.map { it.parses }),
+        lives = mergeDistinct(valid.map { it.lives }),
+        proxy = mergeDistinct(valid.map { it.proxy }),
+        rules = mergeDistinct(valid.map { it.rules }),
+        doh = mergeDistinct(valid.map { it.doh }),
+        headers = mergeDistinct(valid.map { it.headers }),
+        ijk = mergeDistinct(valid.map { it.ijk }),
+        ads = mergeDistinct(valid.map { it.ads }),
+        hosts = mergeDistinct(valid.map { it.hosts }),
+        flags = mergeDistinct(valid.map { it.flags }),
+        service = valid.firstNotNullOfOrNull { it.service },
+    )
+}
+
+/** 按站点 key 取该站点所属订阅的 vipFlags；无站点专属配置时回落全局合并 flags。 */
+fun vipFlagsForSite(
+    siteKey: String,
+    siteFlags: Map<String, List<String>>,
+    globalFlags: List<String>,
+): List<String> {
+    val key = siteKey.trim()
+    if (key.isNotEmpty()) siteFlags[key]?.let { return it }
+    return globalFlags
+}

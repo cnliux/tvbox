@@ -364,7 +364,7 @@ internal class SpiderApi(
     private suspend fun resolvePlaybackUncached(key: String, flag: String, id: String): String? = withContext(Dispatchers.IO) {
         SpiderRuntime.setLastPlaybackMessage(null)
         val spider = spider() ?: return@withContext null
-        var raw = runCatching { spider.playerContent(flag, id, SpiderRuntime.currentVipFlags()) }
+        var raw = runCatching { spider.playerContent(flag, id, SpiderRuntime.vipFlagsFor(source.siteKey)) }
             .onFailure { TLog.w("SpiderApi") { "playerContent $flag/$id 抛异常: ${it.message}" } }
             .getOrNull()?.trim().orEmpty()
         var content = parsePlayerContentJson(raw)
@@ -422,7 +422,7 @@ internal class SpiderApi(
      */
     override suspend fun probePlayback(flag: String, id: String): String? = withContext(Dispatchers.IO) {
         val spider = spider() ?: return@withContext null
-        runCatching { spider.playerContent(flag, id, SpiderRuntime.currentVipFlags()) }
+        runCatching { spider.playerContent(flag, id, SpiderRuntime.vipFlagsFor(source.siteKey)) }
             .onFailure { TLog.w("SpiderApi") { "playerContent 探针 $flag/$id 抛异常: ${it.message}" } }
             .getOrNull()
             ?.trim()

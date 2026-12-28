@@ -14,6 +14,11 @@ data class AppSettings(
     val sourceOrder: List<String> = emptyList(),
     val blockedSourceIds: List<String> = emptyList(),
     val liveSourceUrls: List<String> = emptyList(),
+    /**
+     * IPTV 订阅条目元数据（key 为归一化纯 URL）：来自 TVBox `lives[]` 的
+     * name/ua/timeout/playerType，用于播放器按名称切换与按源 UA/超时拉取。
+     */
+    val liveSourceMeta: Map<String, LiveSourceMeta> = emptyMap(),
     /** 已删除（屏蔽）的平台直播站点 ID，例如斗鱼、虎牙。 */
     val blockedPlatformSiteIds: List<String> = emptyList(),
     /** 已屏蔽的视频源分类（MacCms 分类名），例如“伦理片”。 */
@@ -267,7 +272,7 @@ data class AppSettings(
      */
     val activeSubscriptionId: String = "",
     /**
-     * 多订阅合并开关：开启后首页/搜索/播放的源为所有「启用」订阅的并集；
+     * 多订阅合并开关：开启后首页/搜索/播放与 IPTV 直播源为所有「启用」订阅的并集；
      * 关闭（默认）则保持「仅当前订阅」的隔离语义。仅当存在多个订阅时才有差异。
      */
     val mergeMultiSourceEnabled: Boolean = false,
