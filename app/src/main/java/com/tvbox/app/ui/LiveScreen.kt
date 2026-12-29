@@ -177,6 +177,7 @@ private fun LivePlayerScreen(
     val latestLineUrl = rememberUpdatedState(currentLine.url)
     var showUrlOverlay by remember { mutableStateOf(false) }
     var showLineControl by remember { mutableStateOf(false) }
+    var showSourceControl by remember { mutableStateOf(false) }
     // 画面比例按频道记忆；未记忆时回退设置里的全局默认值。
     val liveScaleContentKey = liveVideoScaleKey(currentChannel.groupName, currentChannel.name)
     val videoScaleMode = state.appSettings.resolveVideoScaleMode(liveScaleContentKey)
@@ -640,7 +641,7 @@ private fun LivePlayerScreen(
     LaunchedEffect(streamBlocked) {
         if (!isTelevision) return@LaunchedEffect
         // 浮层打开时容错卡不得抢焦，否则用户正在操作的浮层会突然失去响应。
-        if (channelListVisible || showLineControl || showUrlOverlay) return@LaunchedEffect
+        if (channelListVisible || showLineControl || showSourceControl || showUrlOverlay) return@LaunchedEffect
         runCatching {
             if (streamBlocked) blockedRetryFocus.requestFocus()
             else playerFocusRequester.requestFocus()
@@ -687,6 +688,7 @@ private fun LivePlayerScreen(
             // 不再穿透到背景换台或打开看不见的面板；BACK 走 ClosePanel 收起浮层。
             showUrlOverlay -> UIState.CONTROLLER
             showLineControl -> UIState.CONTROLLER
+            showSourceControl -> UIState.CONTROLLER
             else -> UIState.FULLSCREEN
         },
         numberInput = channelNumberInput,
@@ -718,11 +720,13 @@ private fun LivePlayerScreen(
             LiveRemoteEffect.NextSource -> actions.playNextLiveLine()
             LiveRemoteEffect.OpenController -> {
                 channelListVisible = false
+                showSourceControl = false
                 showLineControl = true
             }
             LiveRemoteEffect.OpenSettings -> {
-                // 设置键 = 打开「线路/切源」独立面板（LiveLineOverlay），与频道列表互斥。
+                // 设置键 = 打开「线路」独立面板（LiveLineOverlay），与频道列表/IPTV 订阅面板互斥。
                 channelListVisible = false
+                showSourceControl = false
                 showLineControl = true
             }
             LiveRemoteEffect.OpenChannelList -> {
@@ -731,6 +735,7 @@ private fun LivePlayerScreen(
             }
             LiveRemoteEffect.ClosePanel -> {
                 showLineControl = false
+                showSourceControl = false
                 // PB-9：URL 浮层与线路/频道浮层共用 ClosePanel 收起语义。
                 showUrlOverlay = false
                 channelListVisible = false
@@ -1046,6 +1051,20 @@ private fun LivePlayerScreen(
                 onViewUrl = {
                     showUrlOverlay = true
                     showLineControl = false
+                },
+                onOpenSourcePicker = {
+                    showLineControl = false
+                    showSourceControl = true
+                },
+            )
+        }
+        if (showSourceControl) {
+            LiveSourceOverlay(
+                state = state,
+                actions = actions,
+                onClose = {
+                    showSourceControl = false
+                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
                 },
             )
         }

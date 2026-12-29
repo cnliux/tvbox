@@ -176,10 +176,43 @@ class DefaultMovieRepository(
         val line = requireLine(apiLineId)
         val key = "categories:${line.id}"
         categoriesCache.get(key, nowMs())?.let { return@withContext it }
-        val categories = withFallback(line) { api ->
-            api.getVod(action = "list").categories.mapNotNull { it.toDomainOrNull() }
+        val primary = try {
+            Result.success(withFallback(line) { api -> api.getCategories().categoriesOrDerived() })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
         }
-        categoriesCache.put(key, categories, nowMs() + MOVIES_CACHE_TTL_MS)
+        val primaryCategories = primary.getOrNull().orEmpty()
+        val categories = if (primaryCategories.isNotEmpty()) {
+            primaryCategories
+        } else if (primary.isFailure) {
+            // 分类接口失败时退回列表接口：部分 MacCMS 源 ac=list 很慢或只返回 list，
+            // 但 ac=videolist 的条目自带 type_id/type_name，可反推出可用分类。
+            val fallback = try {
+                Result.success(
+                    withFallback(line) { api ->
+                        api.getVod(action = "videolist", page = 1).categoriesOrDerived()
+                    },
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                Result.failure(error)
+            }
+            val fallbackCategories = fallback.getOrNull().orEmpty()
+            if (fallbackCategories.isEmpty() && fallback.isFailure) {
+                throw fallback.exceptionOrNull() ?: primary.exceptionOrNull()!!
+            }
+            fallbackCategories
+        } else {
+            emptyList()
+        }
+        // 分类接口成功返回空也按既有语义缓存；但主接口失败后兜底仍为空时不缓存，
+        // 避免慢源/瞬时失败恢复后要等 TTL 过期才能看到分类。
+        if (primary.isSuccess || categories.isNotEmpty()) {
+            categoriesCache.put(key, categories, nowMs() + MOVIES_CACHE_TTL_MS)
+        }
         categories
     }
 

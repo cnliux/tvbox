@@ -60,4 +60,10 @@ data class LiveUiState(
     val lineLatencies: Map<String, Long?> = emptyMap(),
     /** 线路测速是否进行中，供线路浮层展示"测速中"。 */
     val lineTesting: Boolean = false,
+    /** IPTV 订阅地址测试进行中（直播源管理/切换面板共用）。 */
+    val sourceTesting: Boolean = false,
+    /** IPTV 订阅地址测试结果：key 为归一化 URL，value 为频道数/失败原因。 */
+    val sourceTestResults: Map<String, String> = emptyMap(),
+    /** IPTV 订阅地址测试汇总（含合并后频道/线路数）。 */
+    val sourceTestSummary: String? = null,
 )

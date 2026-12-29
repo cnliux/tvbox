@@ -2414,6 +2414,65 @@ private fun LiveSourceSetting(
             maxLines = 8,
         )
 
+        val effectiveSources = remember(state.appSettings) {
+            com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
+        }
+        if (effectiveSources.isNotEmpty()) {
+            Text(
+                text = "当前生效的 IPTV 订阅地址（来自订阅与手动添加）",
+                style = MaterialTheme.typography.titleSmall,
+                color = TvColors.TextSecondary,
+            )
+            effectiveSources.forEach { spec ->
+                val key = com.tvbox.app.domain.liveSourceUrlKey(spec.url)
+                val result = state.live.sourceTestResults[key]
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = spec.name.ifBlank { spec.url },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                    )
+                    if (spec.name.isNotBlank()) {
+                        Text(
+                            text = spec.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvColors.TextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                    if (!result.isNullOrBlank()) {
+                        Text(
+                            text = result,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (result.contains("频道 /")) TvColors.Accent else TvColors.Danger,
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsActionButton(
+                    text = if (state.live.sourceTesting) "测试中…" else "测试直播源",
+                    enabled = !state.live.sourceTesting,
+                    onClick = actions::testLiveSources,
+                )
+            }
+            state.live.sourceTestSummary?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvColors.Accent,
+                )
+            }
+            Text(
+                text = "直播页的「合并全部」会把以上多个 IPTV 地址的频道合并去重。",
+                style = MaterialTheme.typography.bodySmall,
+                color = TvColors.TextSecondary,
+            )
+        }
+
         // 默认直播源设置区
         if (currentUrls.isNotEmpty()) {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

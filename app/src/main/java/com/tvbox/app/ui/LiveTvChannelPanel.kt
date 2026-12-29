@@ -754,6 +754,7 @@ internal fun LiveLineOverlay(
     onClose: () -> Unit,
     onCopyUrl: () -> Unit,
     onViewUrl: () -> Unit,
+    onOpenSourcePicker: () -> Unit,
 ) {
     val focusRequester = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 2)
     // 测速只在用户点击「重新测速」时执行，不在浮层打开期间后台轮询。
@@ -778,8 +779,6 @@ internal fun LiveLineOverlay(
         // PB-10：浮层打开期间后台自动换台（容错切台）会带入新频道，remember 必须按频道重建，
         // 否则 pickedIndex 仍是旧频道下标，新频道线路更少时确认键静默无效。
         var pickedIndex by remember(channel) { mutableIntStateOf(state.liveLineIndex.coerceIn(0, channel.lines.lastIndex.coerceAtLeast(0))) }
-        val sourceLabels = actions.liveSourceLabels()
-        var showSources by remember { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .width(420.dp)
@@ -803,48 +802,12 @@ internal fun LiveLineOverlay(
                 .padding(16.dp),
         ) {
             Text(
-                text = if (showSources) "切换直播源" else "切换线路 · ${channel.name}",
+                text = "切换线路 · ${channel.name}",
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(10.dp))
-            if (showSources) {
-                LazyColumn(
-                    modifier = Modifier.height(220.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    itemsIndexed(sourceLabels, key = { index, _ -> "live_source_$index" }) { index, label ->
-                        val isPicked = index == state.live.selectedSourceIndex
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isPicked) LiveTvFocusBg else Color.White.copy(alpha = 0.04f))
-                                .border(
-                                    width = if (isPicked) 2.dp else 0.dp,
-                                    color = if (isPicked) LiveTvAccent else Color.Transparent,
-                                    shape = RoundedCornerShape(6.dp),
-                                )
-                                .clickable {
-                                    actions.selectLiveSource(index)
-                                    onClose()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = label,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            } else {
             LazyColumn(
                 modifier = Modifier.height(220.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -917,7 +880,6 @@ internal fun LiveLineOverlay(
                     }
                 }
             }
-            }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ControlButton(
@@ -929,9 +891,128 @@ internal fun LiveLineOverlay(
                 ControlButton("复制 URL", onCopyUrl)
                 ControlButton("查看 URL", onViewUrl)
                 ControlButton("重新测速", { actions.testLiveChannelLines() })
-                if (sourceLabels.size > 2) {
-                    ControlButton(if (showSources) "返回线路" else "直播源", { showSources = !showSources })
+                if (actions.liveSourceLabels().size > 2) {
+                    ControlButton("IPTV订阅", onOpenSourcePicker)
                 }
+                ControlButton("关闭", onClose)
+            }
+        }
+    }
+}
+
+/**
+ * IPTV 订阅地址切换浮层：与「切换线路」分离的独立入口。
+ * 第 0 项「合并全部」把当前生效的多个 IPTV 地址频道合并去重；其余项切换单个订阅地址。
+ */
+@Composable
+internal fun LiveSourceOverlay(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onClose: () -> Unit,
+) {
+    val focusRequester = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 2)
+    val labels = actions.liveSourceLabels()
+    val urls = actions.liveSourceUrls()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+            ) { onClose() },
+        contentAlignment = Alignment.Center,
+    ) {
+        BackHandler { onClose() }
+        Column(
+            modifier = Modifier
+                .width(460.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(LiveTvPanelBg)
+                .then(focusRequester.anchor)
+                .onPreviewKeyEvent { event ->
+                    if (event.key == ComposeKey.Back) {
+                        onClose()
+                        return@onPreviewKeyEvent true
+                    }
+                    false
+                }
+                .focusable()
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                ) { }
+                .padding(16.dp),
+        ) {
+            Text(
+                text = "切换 IPTV 订阅地址",
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "「合并全部」会把多个 IPTV 地址的频道合并去重",
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.height(240.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(labels, key = { index, _ -> "live_source_$index" }) { index, label ->
+                    val isPicked = if (index == 0) state.live.selectedSourceIndex <= 0 else index == state.live.selectedSourceIndex
+                    val url = if (index == 0) "" else urls.getOrNull(index - 1).orEmpty()
+                    val result = if (url.isBlank()) {
+                        state.live.sourceTestSummary
+                    } else {
+                        state.live.sourceTestResults[com.tvbox.app.domain.liveSourceUrlKey(url)]
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isPicked) LiveTvFocusBg else Color.White.copy(alpha = 0.04f))
+                            .border(
+                                width = if (isPicked) 2.dp else 0.dp,
+                                color = if (isPicked) LiveTvAccent else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                            )
+                            .clickable {
+                                actions.selectLiveSource(index)
+                                onClose()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!result.isNullOrBlank()) {
+                                Text(
+                                    text = result,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ControlButton(
+                    if (state.live.sourceTesting) "测试中…" else "测试直播源",
+                    { actions.testLiveSources() },
+                )
                 ControlButton("关闭", onClose)
             }
         }

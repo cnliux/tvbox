@@ -107,6 +107,39 @@ class WebTvConfigTest {
     }
 
     @Test
+    fun `辅助段兼容对象写法与异常站点`() {
+        val raw = """
+        {
+          "flags": ["qq", {"name": "tx"}],
+          "hosts": {"static.example": "93.184.216.34", "multi.example": ["1.1.1.1", "8.8.8.8"]},
+          "doh": {"name": "d", "url": "https://doh.example/dns-query"},
+          "headers": {"cdn.example": {"Referer": "https://site.example/"}},
+          "parses": {"name": "p", "type": 1, "url": "https://jx.example/?url="},
+          "sites": "not-array",
+          "ads": ["ads.example"]
+        }
+        """.trimIndent()
+        val config = WebTvConfig.parse(raw)
+        assertNotNull(config)
+        assertEquals(listOf("qq", "tx"), config!!.flags)
+        assertEquals(3, config.hosts.size)
+        assertEquals(1, config.doh.size)
+        assertEquals(1, config.headers.size)
+        assertEquals(1, config.parses.size)
+        assertEquals(1, config.ads.size)
+        // 个别站点字段类型异常只跳过该站点，不影响辅助段。
+        assertTrue(config.sites.isEmpty())
+    }
+
+    @Test
+    fun `尾部控制字符不影响 webtv 配置解析`() {
+        val raw = """{"flags":["qq"],"sites":[]}""" + ""
+        val config = WebTvConfig.parse(raw)
+        assertNotNull(config)
+        assertEquals(listOf("qq"), config!!.flags)
+    }
+
+    @Test
     fun `ext 为字符串时按原文透传`() {
         val config = WebTvConfig.parse(sample)!!
         val site = config.sites.first { it.key == "juzhi" }

@@ -326,7 +326,11 @@ object SubscriptionNetworkOverrides {
                 .mapNotNull { normalizePattern(it) }
             if (hosts.isEmpty()) return@mapNotNull null
             // catvod bean 的 urls 是 string[]；本类同时接受 {scheme,host,port} 对象写法（见 parseProxyRules）。
-            val urls = (obj["urls"] as? JsonArray).orEmpty().mapNotNull { element ->
+            val urls = when (val rawUrls = obj["urls"]) {
+                is JsonArray -> rawUrls
+                is JsonPrimitive -> JsonArray(listOf(rawUrls))
+                else -> JsonArray(emptyList())
+            }.mapNotNull { element ->
                 when (element) {
                     is JsonPrimitive -> element.content.trim().takeIf { it.isNotEmpty() }
                     is JsonObject -> {
@@ -346,7 +350,11 @@ object SubscriptionNetworkOverrides {
         val hosts = stringList(obj, "hosts").ifEmpty { stringList(obj, "host") }
             .mapNotNull { normalizePattern(it) }
         if (hosts.isEmpty()) return@mapNotNull null
-        val urls = obj["urls"] as? JsonArray ?: return@mapNotNull null
+        val urls = when (val rawUrls = obj["urls"]) {
+            is JsonArray -> rawUrls
+            is JsonPrimitive -> JsonArray(listOf(rawUrls))
+            else -> return@mapNotNull null
+        }
         val proxy = urls.mapNotNull { element ->
             val address = when (element) {
                 is JsonPrimitive -> parseProxyAddress(element.content)
@@ -436,6 +444,7 @@ object SubscriptionNetworkOverrides {
         }
     }
 
+    /** FongMi hosts 目标既可以是 IP，也可以是目标主机名（`原主机=目标主机或IP`）。 */
     private fun isValidIp(value: String): Boolean {
         val v = value.trim()
         if (v.isEmpty()) return false
@@ -444,8 +453,16 @@ object SubscriptionNetworkOverrides {
             return runCatching { java.net.InetAddress.getByName(v) }.isSuccess
         }
         val parts = v.split('.')
-        return parts.size == 4 && parts.all { part ->
-            part.isNotEmpty() && part.length <= 3 && part.all(Char::isDigit) && part.toInt() in 0..255
+        if (parts.size == 4 && parts.all { part ->
+                part.isNotEmpty() && part.length <= 3 && part.all(Char::isDigit) && part.toInt() in 0..255
+            }
+        ) {
+            return true
+        }
+        return v.length <= 253 && parts.all { label ->
+            label.isNotEmpty() && label.length <= 63 &&
+                label.all { it.isLetterOrDigit() || it == '-' } &&
+                !label.startsWith('-') && !label.endsWith('-')
         }
     }
 

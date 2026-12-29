@@ -5,8 +5,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 
 /**
  * webtv/motao123 config.json 的完整数据模型。未知字段一律忽略（配置源会增删字段）。
@@ -50,9 +54,114 @@ data class WebTvConfig(
             explicitNulls = false
         }
 
-        fun parse(raw: String): WebTvConfig? = runCatching {
-            json.decodeFromString<WebTvConfig>(raw)
-        }.getOrNull()
+        /**
+         * 容错解析：顶层各段独立解析，某一段类型不标准（如 hosts 写成对象、flags 混入对象、
+         * 个别 site 字段异常）只跳过该段/该条，不拖垮整份配置。订阅里的 flags/parses/hosts/doh
+         * 等辅助段因此不会因为一个字段格式差异被整体丢弃。
+         */
+        fun parse(raw: String): WebTvConfig? {
+            val text = trimJsonPayload(raw)
+            if (text.isBlank()) return null
+            val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+            fun stringField(key: String): String = when (val element = root[key]) {
+                is JsonPrimitive -> if (element is JsonNull) "" else element.content
+                else -> ""
+            }
+            fun elementList(key: String): List<JsonElement> = when (val element = root[key]) {
+                null, is JsonNull -> emptyList()
+                is JsonArray -> element.toList()
+                is JsonObject -> when (key) {
+                    "hosts" -> element.entries.flatMap { (host, value) -> hostEntries(host, value) }
+                    "headers" -> element.entries.map { (host, header) ->
+                        JsonObject(mapOf("host" to JsonPrimitive(host), "header" to header))
+                    }
+                    "doh" -> if (element.containsKey("url")) {
+                        listOf(element)
+                    } else {
+                        element.entries.mapNotNull { (name, value) ->
+                            val url = (value as? JsonPrimitive)?.content?.trim().orEmpty()
+                            if (url.isBlank()) null else JsonObject(
+                                mapOf("name" to JsonPrimitive(name), "url" to JsonPrimitive(url)),
+                            )
+                        }
+                    }
+                    else -> listOf(element)
+                }
+                is JsonPrimitive -> listOf(element)
+            }
+            fun stringList(key: String): List<String> = when (val element = root[key]) {
+                null, is JsonNull -> emptyList()
+                is JsonArray -> element.mapNotNull { stringFromElement(it) }
+                is JsonObject -> element.entries.mapNotNull { (name, value) ->
+                    stringFromElement(value) ?: name.takeIf { it.isNotBlank() }
+                }
+                is JsonPrimitive -> listOf(element.content).map { it.trim() }.filter { it.isNotEmpty() }
+            }
+            val sites = runCatching {
+                json.decodeFromJsonElement<List<WebSite>>(root["sites"] ?: JsonArray(emptyList()))
+            }.getOrElse {
+                (root["sites"] as? JsonArray).orEmpty().mapNotNull { element ->
+                    runCatching { json.decodeFromJsonElement<WebSite>(element) }.getOrNull()
+                }
+            }
+            val lives = runCatching {
+                json.decodeFromJsonElement<List<JsonObject>>(root["lives"] ?: JsonArray(emptyList()))
+            }.getOrElse {
+                (root["lives"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            }
+            val service = when (val element = root["service"]) {
+                is JsonObject -> element
+                is JsonArray -> element.firstOrNull() as? JsonObject
+                else -> null
+            }
+            return WebTvConfig(
+                spider = stringField("spider"),
+                wallpaper = stringField("wallpaper"),
+                logo = stringField("logo"),
+                msg = stringField("msg"),
+                notice = stringField("notice"),
+                danmaku = stringField("danmaku"),
+                sites = sites,
+                parses = elementList("parses"),
+                lives = lives,
+                proxy = elementList("proxy"),
+                rules = elementList("rules"),
+                doh = elementList("doh"),
+                headers = elementList("headers"),
+                ijk = elementList("ijk"),
+                ads = stringList("ads"),
+                hosts = elementList("hosts"),
+                flags = stringList("flags"),
+                service = service,
+            )
+        }
+
+        private fun trimJsonPayload(raw: String): String {
+            val trimmed = raw.trim { it <= ' ' || it == '\uFEFF' }
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                val end = maxOf(trimmed.lastIndexOf('}'), trimmed.lastIndexOf(']'))
+                if (end >= 0) return trimmed.substring(0, end + 1)
+            }
+            return trimmed
+        }
+
+        private fun stringFromElement(element: JsonElement): String? = when (element) {
+            is JsonNull -> null
+            is JsonPrimitive -> element.content.trim().takeIf { it.isNotEmpty() && it != "null" }
+            is JsonObject -> listOf("host", "name", "flag", "value", "url")
+                .firstNotNullOfOrNull { key -> (element[key] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() } }
+            is JsonArray -> element.mapNotNull { stringFromElement(it) }.joinToString(",").takeIf { it.isNotEmpty() }
+        }
+
+        private fun hostEntries(host: String, value: JsonElement): List<JsonElement> {
+            val ips = when (value) {
+                is JsonPrimitive -> listOf(value.content)
+                is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.content }
+                else -> emptyList()
+            }
+            return ips.map { it.trim() }.filter { it.isNotEmpty() }
+                .map { JsonPrimitive("$host=$it") }
+        }
     }
 }
 
@@ -115,7 +224,6 @@ internal fun jsonElementAsString(element: JsonElement?): String = when (element)
     is JsonObject -> WebTvConfig.json.encodeToString(JsonObject.serializer(), element)
     is kotlinx.serialization.json.JsonArray ->
         WebTvConfig.json.encodeToString(kotlinx.serialization.json.JsonArray.serializer(), element)
-    else -> element.toString()
 }
 
 /** 站点使用哪个 jar：站点级 jar 优先，否则回落全局 spider。 */

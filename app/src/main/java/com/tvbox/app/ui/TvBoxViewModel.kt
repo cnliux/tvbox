@@ -538,13 +538,20 @@ class TvBoxViewModel(
         val perSubRaws = activeIds.mapNotNull { id ->
             runCatching { webTvConfigStore.rawFor(id) }.getOrDefault("").takeIf { it.isNotBlank() }
         }
-        val rawList = if (perSubRaws.isNotEmpty()) {
-            perSubRaws
-        } else if (subscriptions.isEmpty() || settings.activeSubscriptionId.isBlank()) {
-            // 兼容订阅记录上线前的旧数据：没有按订阅隔离的备份时回退当前生效 raw。
-            listOfNotNull(runCatching { webTvConfigStore.raw() }.getOrDefault("").takeIf { it.isNotBlank() })
-        } else {
-            emptyList()
+        val legacyRaw = runCatching { webTvConfigStore.raw() }.getOrDefault("").takeIf { it.isNotBlank() }
+        val rawList = when {
+            perSubRaws.isNotEmpty() -> perSubRaws
+            // 兼容旧版本只保存了全局 raw、尚未按订阅隔离的数据：回退并迁移到当前订阅，
+            // 否则升级后 flags/parses/hosts/doh 等辅助段会被误判为“未配置”而整体清空。
+            legacyRaw != null -> {
+                val targetId = settings.activeSubscriptionId.takeIf { it.isNotBlank() }
+                    ?: activeIds.firstOrNull()
+                if (targetId != null) {
+                    runCatching { webTvConfigStore.saveFor(targetId, legacyRaw) }
+                }
+                listOf(legacyRaw)
+            }
+            else -> emptyList()
         }
         val configs = rawList.mapNotNull { raw ->
             runCatching { com.tvbox.app.spider.WebTvConfig.parse(raw) }.getOrNull()?.takeIf { it.msg.isBlank() }
@@ -4281,7 +4288,7 @@ class TvBoxViewModel(
         _state.update {
             it.copy(live = it.live.copy(lineIndex = newIndex))
         }
-        liveLinePrefs?.saveLineIndex(channel.key(), newIndex)
+        rememberLiveLine(channel, newIndex)
         return true
     }
 
@@ -4299,7 +4306,7 @@ class TvBoxViewModel(
         _state.update {
             it.copy(live = it.live.copy(lineIndex = previousIndex))
         }
-        liveLinePrefs?.saveLineIndex(channel.key(), previousIndex)
+        rememberLiveLine(channel, previousIndex)
         return true
     }
 
@@ -4440,7 +4447,7 @@ class TvBoxViewModel(
         autoSwitchThrottle = resetAutoSwitchThrottle()
         TLog.i(VM_LIVE_LOG_TAG) { "【手动切换线路】select channel=${channel.name}, from=${state.live.lineIndex}, to=$lineIndex, url=${logSafeUrl(channel.lines[lineIndex].url)}" }
         _state.update { it.copy(live = it.live.copy(lineIndex = lineIndex)) }
-        liveLinePrefs?.saveLineIndex(channel.key(), lineIndex)
+        rememberLiveLine(channel, lineIndex)
     }
 
     /**
@@ -4496,7 +4503,7 @@ class TvBoxViewModel(
         }
         _state.update { it.copy(live = it.live.copy(lineIndex = nextIndex)) }
         if (reason == LiveLineFallbackReason.Error) {
-            liveLinePrefs?.saveLineIndex(channel.key(), nextIndex)
+            rememberLiveLine(channel, nextIndex)
         }
         TLog.i(VM_LIVE_LOG_TAG) { "【自动切换成功】切换到线路 ${nextIndex + 1}/${lines.size}, url=${logSafeUrl(lines[nextIndex].url)}" }
         return true
@@ -4570,9 +4577,10 @@ class TvBoxViewModel(
             val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
             liveLineQualityRecords?.record(lineQualityKey("${channel.groupName}#${channel.name}", lineIndex), elapsed, true)
         }
-        // 起播成功即证明该线路当前是活的：清零会话隔离计数，并预热相邻频道。
+        // 起播成功即证明该线路当前是活的：清零会话隔离计数，并记住该频道上次播放的线路地址。
         if (channel != null) {
             liveLineQuarantine.recordSuccess("${channel.groupName}#${channel.name}", lineIndex)
+            rememberLiveLine(channel, lineIndex)
         }
         prewarmAdjacentLiveChannels()
     }
@@ -4997,13 +5005,89 @@ class TvBoxViewModel(
         loadLiveEpg(force = true)
     }
 
-    /** 订阅地址标签：第 0 项"全部"，之后为各订阅地址（优先显示 lives[].name）。 */
+    /** 订阅地址标签：第 0 项"合并全部"，之后为各 IPTV 订阅地址（优先显示 lives[].name）。 */
     fun liveSourceLabels(): List<String> = buildList {
-        add("全部")
+        add("合并全部")
         val meta = _state.value.appSettings.liveSourceMeta
         liveRepository.sourceUrls.forEachIndexed { index, url ->
             val key = com.tvbox.app.domain.liveSourceUrlKey(url)
             add(com.tvbox.app.domain.liveSourceLabel(url, meta[key]?.name.orEmpty(), index))
+        }
+    }
+
+    /** 当前生效的 IPTV 订阅地址列表（与 [liveSourceLabels] 第 1 项起一一对应）。 */
+    fun liveSourceUrls(): List<String> = liveRepository.sourceUrls
+
+    /**
+     * 测试当前生效的全部 IPTV 订阅地址：逐个拉取并解析频道数，同时给出合并后的频道/线路数。
+     * 结果写入 [LiveUiState.sourceTestResults]/[LiveUiState.sourceTestSummary]，供直播源管理页与切换面板展示。
+     */
+    fun testLiveSources() {
+        if (_state.value.live.sourceTesting) return
+        val specs = com.tvbox.app.domain.effectiveLiveSources(_state.value.appSettings)
+        if (specs.isEmpty()) {
+            _state.update {
+                it.copy(live = it.live.copy(sourceTestSummary = "没有可测试的 IPTV 订阅地址"))
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                live = it.live.copy(
+                    sourceTesting = true,
+                    sourceTestResults = emptyMap(),
+                    sourceTestSummary = "正在测试 ${specs.size} 个 IPTV 订阅地址…",
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val results = java.util.Collections.synchronizedMap(linkedMapOf<String, String>())
+            val rawTexts = java.util.Collections.synchronizedList(mutableListOf<String>())
+            coroutineScope {
+                specs.map { spec ->
+                    async(Dispatchers.IO) {
+                        val key = com.tvbox.app.domain.liveSourceUrlKey(spec.url)
+                        val timeoutMs = spec.timeoutSec.takeIf { it > 0 }?.times(1000L) ?: 15_000L
+                        val outcome = try {
+                            val raw = withTimeoutOrNull(timeoutMs) {
+                                com.tvbox.app.data.HttpLiveSourceFetcher.fetch(spec)
+                            }
+                            if (raw == null) {
+                                "超时（${timeoutMs / 1000}s）"
+                            } else {
+                                val dry = dryRunLiveSource(raw)
+                                if (dry.ok) {
+                                    rawTexts += raw
+                                    "${dry.format} · ${dry.channelCount} 频道 / ${dry.lineCount} 线路 / ${dry.groupCount} 分组"
+                                } else {
+                                    dry.headline()
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            error.message?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+                        }
+                        results[key] = outcome
+                        _state.update { it.copy(live = it.live.copy(sourceTestResults = results.toMap())) }
+                    }
+                }.awaitAll()
+            }
+            val merged = runCatching {
+                com.tvbox.app.domain.mergeLiveChannels(
+                    rawTexts.toList().map { com.tvbox.app.domain.parseLiveChannels(it) },
+                )
+            }.getOrDefault(emptyList())
+            val okCount = results.values.count { it.contains("频道 /") }
+            val summary = buildString {
+                append("测试完成：可用 $okCount/${specs.size}")
+                if (merged.isNotEmpty()) {
+                    append("，合并后 ${merged.size} 频道 / ${merged.sumOf { it.lines.size }} 线路")
+                }
+            }
+            _state.update {
+                it.copy(live = it.live.copy(sourceTesting = false, sourceTestSummary = summary))
+            }
         }
     }
 
@@ -7825,6 +7909,12 @@ class TvBoxViewModel(
      *    （[rankLiveLineIndicesByDomain]），源里通道多时能直接跳过近期塌掉的域名；
      * 3. 都没有记录时回第 1 条，保持源内原顺序。
      */
+    /** 记住频道上次播放的线路地址与下标；地址优先，源更新后线路顺序变化也能回到原线路。 */
+    private fun rememberLiveLine(channel: com.tvbox.app.domain.LiveChannel, lineIndex: Int) {
+        val url = channel.lines.getOrNull(lineIndex)?.url.orEmpty()
+        liveLinePrefs?.saveLine(channel.key(), lineIndex, url)
+    }
+
     private fun TvBoxUiState.rememberedLineIndexOf(channel: com.tvbox.app.domain.LiveChannel): Int {
         val preferred = rememberedLineCandidateOf(channel)
         // 会话隔离：首选线路若已连续失败到阈值，进台改取首个未隔离线路；
@@ -7835,8 +7925,10 @@ class TvBoxViewModel(
     }
 
     private fun TvBoxUiState.rememberedLineCandidateOf(channel: com.tvbox.app.domain.LiveChannel): Int {
-        val saved = liveLinePrefs?.getSavedLineIndex(channel.key()) ?: -1
-        if (saved in channel.lines.indices) return saved
+        val savedUrl = liveLinePrefs?.getSavedLineUrl(channel.key()).orEmpty()
+        val savedIndex = liveLinePrefs?.getSavedLineIndex(channel.key()) ?: -1
+        val remembered = com.tvbox.app.data.resolveRememberedLineIndex(channel.lines, savedUrl, savedIndex)
+        if (remembered >= 0) return remembered
         val now = System.currentTimeMillis()
         val scores = liveDomainScores?.snapshot().orEmpty()
         if (scores.isNotEmpty()) {
@@ -7886,7 +7978,9 @@ class TvBoxViewModel(
                         val rememberedLine = channels.getOrNull(
                             it.live.channelIndex.coerceIn(0, (channels.lastIndex).coerceAtLeast(0)),
                         )?.let { channel ->
-                            liveLinePrefs?.getSavedLineIndex(channel.key()) ?: -1
+                            val savedUrl = liveLinePrefs?.getSavedLineUrl(channel.key()).orEmpty()
+                            val savedIndex = liveLinePrefs?.getSavedLineIndex(channel.key()) ?: -1
+                            com.tvbox.app.data.resolveRememberedLineIndex(channel.lines, savedUrl, savedIndex)
                         } ?: -1
                         val lineCount = channels.getOrNull(it.live.channelIndex)?.lines?.size ?: 0
                         // 订阅切换：尽量保持原分类名；新订阅没有该分类时回"全部"。

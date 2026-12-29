@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 interface MacCmsApi {
     /**
@@ -24,6 +25,12 @@ interface MacCmsApi {
         ids: String? = null,
         extend: Map<String, String> = emptyMap(),
     ): MacCmsResponse
+
+    /**
+     * 分类接口（`ac=list`）。部分 MacCMS 站点分类接口明显慢于列表接口，
+     * 默认实现复用 [getVod]；HTTP 实现会使用更宽的超时预算，避免慢源分类整块为空。
+     */
+    suspend fun getCategories(): MacCmsResponse = getVod(action = "list")
 
     /**
      * FongMi 口径：jar 站点在**播放时**按 flag/id 调一次 playerContent。
@@ -76,39 +83,85 @@ object MacCmsNetwork {
                     hours: Int?,
                     ids: String?,
                     extend: Map<String, String>,
-                ): MacCmsResponse {
-                    val url = endpoint.newBuilder().apply {
-                        addQueryParameter("ac", action)
-                        page?.let { addQueryParameter("pg", it.toString()) }
-                        typeId?.let { addQueryParameter("t", it.toString()) }
-                        keyword?.takeIf { it.isNotBlank() }?.let { addQueryParameter("wd", it) }
-                        hours?.let { addQueryParameter("h", it.toString()) }
-                        ids?.takeIf { it.isNotBlank() }?.let { addQueryParameter("ids", it) }
-                        // 生态约定：普通 MacCMS 源筛选值以 `+` 连接进 `f` 参数（如 喜剧+大陆+2024）。
-                        if (extend.isNotEmpty()) {
-                            addQueryParameter("f", extend.values.joinToString("+"))
-                        }
-                    }.build()
-                    val request = Request.Builder().url(url).get().apply {
-                        // 站点级 header（Referer/Cookie/UA 等）优先，部分源缺它会 403/空数据。
-                        val siteHeaders = headersByUrl[baseUrl].orEmpty()
-                        siteHeaders.forEach { (key, value) -> header(key, value) }
-                        // 自定义 UA：站点未声明 UA 时用全局 UA 兜底。
-                        if (siteHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                            com.tvbox.app.data.network.GlobalUserAgent.value.takeIf { it.isNotBlank() }
-                                ?.let { header("User-Agent", it) }
-                        }
-                    }.build()
-                    // PE-4：内容接口走带响应体上限的 client（20MiB），恶意/被劫持源返回
-                    // 超大响应体不再全量读入内存（default 无 cap，OTA 下载依赖它）。
-                    return HttpClients.content
-                        .executeCancellable(request, NetworkRetryPolicy.IdempotentGet)
-                        .use { response ->
-                            parseNetworkPayload { json.decodeFromString<MacCmsResponse>(response.body.string()) }
-                        }
-                }
+                ): MacCmsResponse = requestVod(
+                    baseUrl = baseUrl,
+                    endpoint = endpoint,
+                    action = action,
+                    page = page,
+                    typeId = typeId,
+                    keyword = keyword,
+                    hours = hours,
+                    ids = ids,
+                    extend = extend,
+                    slow = false,
+                )
+
+                override suspend fun getCategories(): MacCmsResponse = requestVod(
+                    baseUrl = baseUrl,
+                    endpoint = endpoint,
+                    action = "list",
+                    page = null,
+                    typeId = null,
+                    keyword = null,
+                    hours = null,
+                    ids = null,
+                    extend = emptyMap(),
+                    slow = true,
+                )
             }
         }
+    }
+
+    /** 分类接口慢源专用：读 15s / 整次 20s，避免 7.5s 默认预算把慢源分类直接判失败。 */
+    private val slowContent by lazy {
+        HttpClients.content.newBuilder()
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun requestVod(
+        baseUrl: String,
+        endpoint: okhttp3.HttpUrl,
+        action: String,
+        page: Int?,
+        typeId: Int?,
+        keyword: String?,
+        hours: Int?,
+        ids: String?,
+        extend: Map<String, String>,
+        slow: Boolean,
+    ): MacCmsResponse {
+        val url = endpoint.newBuilder().apply {
+            addQueryParameter("ac", action)
+            page?.let { addQueryParameter("pg", it.toString()) }
+            typeId?.let { addQueryParameter("t", it.toString()) }
+            keyword?.takeIf { it.isNotBlank() }?.let { addQueryParameter("wd", it) }
+            hours?.let { addQueryParameter("h", it.toString()) }
+            ids?.takeIf { it.isNotBlank() }?.let { addQueryParameter("ids", it) }
+            // 生态约定：普通 MacCMS 源筛选值以 `+` 连接进 `f` 参数（如 喜剧+大陆+2024）。
+            if (extend.isNotEmpty()) {
+                addQueryParameter("f", extend.values.joinToString("+"))
+            }
+        }.build()
+        val request = Request.Builder().url(url).get().apply {
+            // 站点级 header（Referer/Cookie/UA 等）优先，部分源缺它会 403/空数据。
+            val siteHeaders = headersByUrl[baseUrl].orEmpty()
+            siteHeaders.forEach { (key, value) -> header(key, value) }
+            // 自定义 UA：站点未声明 UA 时用全局 UA 兜底。
+            if (siteHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                com.tvbox.app.data.network.GlobalUserAgent.value.takeIf { it.isNotBlank() }
+                    ?.let { header("User-Agent", it) }
+            }
+        }.build()
+        // PE-4：内容接口走带响应体上限的 client（20MiB），恶意/被劫持源返回
+        // 超大响应体不再全量读入内存（default 无 cap，OTA 下载依赖它）。
+        val client = if (slow) slowContent else HttpClients.content
+        return client
+            .executeCancellable(request, NetworkRetryPolicy.IdempotentGet)
+            .use { response ->
+                parseNetworkPayload { json.decodeFromString<MacCmsResponse>(response.body.string()) }
+            }
     }
 }
 

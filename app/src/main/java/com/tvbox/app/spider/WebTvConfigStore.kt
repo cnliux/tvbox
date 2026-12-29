@@ -16,24 +16,26 @@ class WebTvConfigStore(context: Context) {
         .getSharedPreferences("tvbox_webtv_config", Context.MODE_PRIVATE)
 
     fun save(rawJson: String): Boolean {
-        val config = WebTvConfig.parse(rawJson) ?: return false
-        val editor = prefs.edit()
-            .putString(KEY_RAW, rawJson)
-            .putString(KEY_SPIDER, config.spider)
-            .putString(KEY_NOTICE, config.notice)
-            .putString(KEY_DANMAKU, config.danmaku)
-            .putString(KEY_WALLPAPER, config.wallpaper)
-            .putString(KEY_LOGO, config.logo)
-            .putString(KEY_PARSES, encodeObjects(config.parses))
-            .putString(KEY_RULES, encodeObjects(config.rules))
-            .putString(KEY_DOH, encodeObjects(config.doh))
-            .putString(KEY_PROXY, encodeObjects(config.proxy))
-            .putString(KEY_HEADERS, encodeObjects(config.headers))
-            .putString(KEY_IJK, encodeObjects(config.ijk))
-            .putString(KEY_ADS, encodeStrings(config.ads))
-            .putString(KEY_HOSTS, encodeObjects(config.hosts))
-            .putString(KEY_FLAGS, encodeStrings(config.flags))
-            .putString(KEY_SERVICE, encodeObjects(listOfNotNull(config.service)))
+        val config = WebTvConfig.parse(rawJson)
+        val editor = prefs.edit().putString(KEY_RAW, rawJson)
+        if (config != null) {
+            editor
+                .putString(KEY_SPIDER, config.spider)
+                .putString(KEY_NOTICE, config.notice)
+                .putString(KEY_DANMAKU, config.danmaku)
+                .putString(KEY_WALLPAPER, config.wallpaper)
+                .putString(KEY_LOGO, config.logo)
+                .putString(KEY_PARSES, encodeObjects(config.parses))
+                .putString(KEY_RULES, encodeObjects(config.rules))
+                .putString(KEY_DOH, encodeObjects(config.doh))
+                .putString(KEY_PROXY, encodeObjects(config.proxy))
+                .putString(KEY_HEADERS, encodeObjects(config.headers))
+                .putString(KEY_IJK, encodeObjects(config.ijk))
+                .putString(KEY_ADS, encodeStrings(config.ads))
+                .putString(KEY_HOSTS, encodeObjects(config.hosts))
+                .putString(KEY_FLAGS, encodeStrings(config.flags))
+                .putString(KEY_SERVICE, encodeObjects(listOfNotNull(config.service)))
+        }
         return editor.commit()
     }
 
@@ -45,7 +47,7 @@ class WebTvConfigStore(context: Context) {
      */
     fun saveFor(sourceId: String, rawJson: String): Boolean {
         if (sourceId.isBlank()) return save(rawJson)
-        if (WebTvConfig.parse(rawJson) == null) return false
+        if (rawJson.isBlank()) return false
         return prefs.edit().putString(KEY_SOURCE_PREFIX + sourceId, rawJson).commit()
     }
 

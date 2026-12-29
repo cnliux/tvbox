@@ -483,6 +483,71 @@ class MovieRepositoryTest {
         assertTrue(movie!!.playSources.any { it.episodes.isNotEmpty() })
     }
 
+    @Test
+    fun categoriesDerivedFromListWhenClassMissing() = runBlocking {
+        val line = line("ty")
+        val repo = repository(listOf(line), mapOf(
+            line.baseUrls.single() to fakeApi { _, _, _, _, _, _ ->
+                MacCmsResponse(
+                    list = listOf(
+                        VodDto(vodId = "1", vodName = "片1", typeId = 1, typeName = "电影"),
+                        VodDto(vodId = "2", vodName = "片2", typeId = 2, typeName = "电视剧"),
+                        VodDto(vodId = "3", vodName = "片3", typeId = 1, typeName = "电影"),
+                    ),
+                )
+            },
+        ))
+        val categories = repo.getCategories("ty")
+        assertEquals(listOf("电影", "电视剧"), categories.map { it.name })
+        assertEquals(listOf(1, 2), categories.map { it.id })
+    }
+
+    @Test
+    fun categoriesFallbackToVideolistWhenCategoryEndpointFails() = runBlocking {
+        val line = line("ty")
+        val api = object : MacCmsApi {
+            override suspend fun getVod(
+                action: String,
+                page: Int?,
+                typeId: Int?,
+                keyword: String?,
+                hours: Int?,
+                ids: String?,
+                extend: Map<String, String>,
+            ): MacCmsResponse = if (action == "videolist") {
+                MacCmsResponse(
+                    list = listOf(VodDto(vodId = "1", vodName = "片1", typeId = 7, typeName = "短剧")),
+                )
+            } else {
+                MacCmsResponse()
+            }
+
+            override suspend fun getCategories(): MacCmsResponse = throw java.io.IOException("ac=list 超时")
+        }
+        val repo = repository(listOf(line), mapOf(line.baseUrls.single() to api))
+        val categories = repo.getCategories("ty")
+        assertEquals(listOf("短剧"), categories.map { it.name })
+    }
+
+    @Test
+    fun emptyCategoriesAfterPrimaryFailureAreNotCached() = runBlocking {
+        val line = line("ty")
+        var calls = 0
+        val repo = repository(listOf(line), mapOf(
+            line.baseUrls.single() to fakeApi { action, _, _, _, _, _ ->
+                if (action == "list") {
+                    calls++
+                    if (calls == 1) throw java.io.IOException("ac=list 超时")
+                    MacCmsResponse(categories = listOf(CategoryDto(typeId = 1, typeName = "电影")))
+                } else {
+                    MacCmsResponse()
+                }
+            },
+        ))
+        assertTrue(repo.getCategories("ty").isEmpty())
+        assertEquals(listOf("电影"), repo.getCategories("ty").map { it.name })
+    }
+
     private fun repository(
         lines: List<ApiLine>,
         apiByBaseUrl: Map<String, MacCmsApi>,

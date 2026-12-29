@@ -1,3 +1,30 @@
+## v1.0.148
+
+**你会感觉到**：
+
+- 天涯影院这类慢源/无 `class` 的 MacCMS 站点恢复分类显示：分类接口超时预算放宽，失败时自动从列表接口反推分类，`type_pid: null` 不再把分类挂到错误父级。
+- IPTV 线路切换与订阅地址切换彻底分开：线路面板只切线路，独立的「IPTV订阅」/「IPTV」按钮切换订阅地址；支持「合并全部」与逐源测试。
+- 直播播放器按频道记住上次播放的线路地址，源更新后线路顺序变化也能回到原线路。
+- 订阅里的 `flags`/`parses`/`hosts`/`doh`/`headers`/`rules` 等辅助段按 FongMi 标准格式解析并生效；旧版本只保存全局 raw 的订阅会自动回退迁移，不再被误判为未配置。
+
+### 修复
+
+- 分类获取：`MacCmsApi.getCategories` 为 `ac=list` 使用独立慢请求客户端（读 15s / 整次 20s）；`MovieRepository.getCategories` 在分类接口失败时回退 `ac=videolist` 并从条目 `type_id/type_name` 反推分类；`MacCmsResponse.categoriesOrDerived` 在 `class` 缺失时同样从列表反推；主接口失败且兜底为空时不缓存空分类。
+- 分类解析：`FlexibleTypeId`/`FlexibleVodId` 正确处理 JSON `null`，避免 `type_pid: null` 被哈希成非零父级导致分类栏为空。
+- 订阅辅助段：`WebTvConfig.parse` 改为逐段容错解析，支持 `flags`/`ads` 字符串数组与对象混排、`hosts` 对象写法、`doh`/`parses`/`headers` 对象写法、尾部控制字符清理；`WebTvConfigStore.save/saveFor` 保留原始配置；`applyActiveWebTvConfigs` 在按订阅备份缺失时回退旧全局 raw 并迁移到当前订阅；`SubscriptionNetworkOverrides` 支持字符串 `proxy.urls` 与主机名形式的 `hosts` 目标。
+- 直播线路记忆：`LiveLinePreference` 新增按频道保存线路 URL，`resolveRememberedLineIndex` 优先按 URL 匹配、旧下标兜底；手动切线路、自动容错、起播成功都会更新记忆。
+
+### 新增与优化
+
+- IPTV 订阅切换：TV `LiveLineOverlay` 移除直播源列表，新增独立「IPTV订阅」按钮与 `LiveSourceOverlay`；手机 `MobileLiveLinePanel` 移除直播源区，播放器按钮改为独立「IPTV」并新增 `MobileLiveSourcePanel`；第 0 项「合并全部」合并多个 IPTV 地址频道。
+- IPTV 测试：`TvBoxViewModel.testLiveSources` 并发拉取当前生效的全部 IPTV 地址，输出每源频道/线路/分组与合并后总数；直播源管理页与 IPTV 切换面板均可触发并展示结果。
+- 测试：新增 `LiveLinePreferenceTest`，扩展 `MovieRepositoryTest`（分类反推/回退/空缓存）、`MacCmsVodIdTest`（`type_pid: null`/列表反推）、`WebTvConfigTest`（对象写法/异常站点/尾部控制字符）。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:verifyVersionName`、`:app:verifyVersionCode`、`:app:assembleRelease` 通过。
+- 静态门禁：audit_all（--fail-on P1，仅既有 P2 T-Q22）、pending_todo_lint、check_direct_log、check_action_pins、check_schema、release_checklist 通过。
+
 ## v1.0.147
 
 **你会感觉到**：

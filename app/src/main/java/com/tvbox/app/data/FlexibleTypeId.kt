@@ -7,6 +7,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -24,7 +25,11 @@ object FlexibleTypeId : KSerializer<Int> {
 
     override fun deserialize(decoder: Decoder): Int {
         val input = decoder as? JsonDecoder ?: return 0
-        return toInt(input.decodeJsonElement().jsonPrimitive.content)
+        val element = input.decodeJsonElement()
+        if (element is JsonNull) return 0
+        val raw = element.jsonPrimitive.content
+        if (raw == "null") return 0
+        return toInt(raw)
     }
 
     override fun serialize(encoder: Encoder, value: Int) {

@@ -158,6 +158,25 @@ class MacCmsVodIdTest {
     }
 
     @Test
+    fun nullTypePidBecomesRootCategory() {
+        val raw = """{"class":[{"type_id":1,"type_pid":null,"type_name":"电影"}]}"""
+        val response = json.decodeFromString<MacCmsResponse>(raw)
+        val category = response.categoriesOrDerived().single()
+        assertEquals(1, category.id)
+        assertEquals(0, category.parentId)
+        assertEquals("电影", category.name)
+    }
+
+    @Test
+    fun categoriesDerivedFromVodListWhenClassMissing() {
+        val raw = """{"list":[{"vod_id":1,"type_id":2,"type_name":"电视剧","vod_name":"片"}]}"""
+        val response = json.decodeFromString<MacCmsResponse>(raw)
+        val category = response.categoriesOrDerived().single()
+        assertEquals(2, category.id)
+        assertEquals("电视剧", category.name)
+    }
+
+    @Test
     fun stringVodIdProxyIsStableWithinSession() {
         val raw = """{"list":[{"vod_id":"https://pan.quark.cn/s/abc","vod_name":"同一条"}]}"""
         val first = json.decodeFromString<MacCmsResponse>(raw).list.single().toDomainOrNull(line)

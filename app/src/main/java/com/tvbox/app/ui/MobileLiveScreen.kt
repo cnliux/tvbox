@@ -1021,9 +1021,11 @@ private fun MobileLivePlayerScreen(
     // 会整个退出播放层，丢失播放现场；这里与 PlayerScreen / PlatformLive 统一。
     PlayerChromeBackHandler(state = chrome, onExit = onBack, dismissControls = false)
     var showLinePanel by remember { mutableStateOf(false) }
+    var showSourcePanel by remember { mutableStateOf(false) }
     var showEpgPanel by remember { mutableStateOf(false) }
-    BackHandler(enabled = showLinePanel || showEpgPanel) {
+    BackHandler(enabled = showLinePanel || showSourcePanel || showEpgPanel) {
         showLinePanel = false
+        showSourcePanel = false
         showEpgPanel = false
     }
     // 离开播放页（换台/切 Tab/退出）即停线路测速，避免后台继续占用网络并把旧频道的
@@ -1312,8 +1314,8 @@ private fun MobileLivePlayerScreen(
                         actions = buildList {
                             if (actions.liveSourceLabels().size > 2) {
                                 add(
-                                    PlayerChromeAction("直播源") {
-                                        showLinePanel = true
+                                    PlayerChromeAction("IPTV") {
+                                        showSourcePanel = true
                                         chrome.bump()
                                     },
                                 )
@@ -1462,6 +1464,13 @@ private fun MobileLivePlayerScreen(
                     actions = actions,
                     lineFirstFrameMs = lineFirstFrameMs,
                     onClose = { showLinePanel = false },
+                )
+            }
+            if (showSourcePanel) {
+                MobileLiveSourcePanel(
+                    state = state,
+                    actions = actions,
+                    onClose = { showSourcePanel = false },
                 )
             }
             if (showEpgPanel) {
@@ -1835,6 +1844,13 @@ private fun MobileLivePlayerScreen(
             onClose = { showLinePanel = false },
         )
     }
+    if (showSourcePanel) {
+        MobileLiveSourcePanel(
+            state = state,
+            actions = actions,
+            onClose = { showSourcePanel = false },
+        )
+    }
     if (showEpgPanel) {
         MobileLiveEpgPanel(
             channel = channel,
@@ -1902,35 +1918,6 @@ private fun MobileLiveLinePanel(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            val sourceLabels = actions.liveSourceLabels()
-            if (sourceLabels.size > 2) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(sourceLabels, key = { index, _ -> "mobile_live_source_$index" }) { index, label ->
-                        val selected = index == state.live.selectedSourceIndex
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) LiveAccent.copy(alpha = 0.25f) else LiveField)
-                                .clickable(role = Role.Button) {
-                                    actions.selectLiveSource(index)
-                                    onClose()
-                                }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                style = LocalMobileTypography.current.meta,
-                                color = if (selected) LiveAccent else Color.White.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-            }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1997,6 +1984,131 @@ private fun MobileLiveLinePanel(
                     text = if (state.liveLineTesting) "测速中…" else "重新测速",
                     style = LocalMobileTypography.current.bodyStrong,
                     color = Color.White.copy(alpha = if (state.liveLineTesting) 0.4f else 1f),
+                )
+            }
+        }
+    }
+}
+
+/** 手机直播 IPTV 订阅地址浮层：与线路切换分离，支持合并全部与逐源测试。 */
+@Composable
+private fun MobileLiveSourcePanel(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onClose: () -> Unit,
+) {
+    val labels = actions.liveSourceLabels()
+    val urls = actions.liveSourceUrls()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) { onClose() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(LiveCard)
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                ) { }
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "切换 IPTV 订阅地址",
+                    style = LocalMobileTypography.current.playerPanelTitle,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { onClose() }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("关闭", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Text(
+                text = "「合并全部」会把多个 IPTV 地址的频道合并去重",
+                style = LocalMobileTypography.current.meta,
+                color = Color.White.copy(alpha = 0.55f),
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(labels, key = { index, _ -> "mobile_live_source_$index" }) { index, label ->
+                    val selected = if (index == 0) state.live.selectedSourceIndex <= 0 else index == state.live.selectedSourceIndex
+                    val url = if (index == 0) "" else urls.getOrNull(index - 1).orEmpty()
+                    val result = if (url.isBlank()) {
+                        state.live.sourceTestSummary
+                    } else {
+                        state.live.sourceTestResults[com.tvbox.app.domain.liveSourceUrlKey(url)]
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) LiveAccent.copy(alpha = 0.2f) else LiveField)
+                            .clickable(role = Role.Button) {
+                                actions.selectLiveSource(index)
+                                onClose()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                style = LocalMobileTypography.current.bodyStrong,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!result.isNullOrBlank()) {
+                                Text(
+                                    text = result,
+                                    style = LocalMobileTypography.current.meta,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(LiveField)
+                    .clickable(role = Role.Button, enabled = !state.live.sourceTesting) {
+                        actions.testLiveSources()
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (state.live.sourceTesting) "测试中…" else "测试直播源",
+                    style = LocalMobileTypography.current.bodyStrong,
+                    color = Color.White.copy(alpha = if (state.live.sourceTesting) 0.4f else 1f),
                 )
             }
         }

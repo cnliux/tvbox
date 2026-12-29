@@ -66,6 +66,24 @@ data class MacCmsResponse(
     }
 }
 
+/**
+ * 分类提取：优先 `class[]`；部分 MacCMS 源 `ac=list` 不返回 `class`（或只返回影片列表），
+ * 此时从 `list[]` 的 `type_id/type_name` 反推分类，避免首页分类栏整块为空。
+ */
+fun MacCmsResponse.categoriesOrDerived(): List<Category> {
+    val fromClass = categories.mapNotNull { it.toDomainOrNull() }
+    if (fromClass.isNotEmpty()) return fromClass
+    return list.mapNotNull { vod ->
+        val id = vod.typeId
+        val name = cleanHtml(vod.typeName)
+        if (id <= 0 || name.isBlank() || isBlockedContent(name)) {
+            null
+        } else {
+            Category(id = id, parentId = 0, name = name)
+        }
+    }.distinctBy { it.id }
+}
+
 @Serializable
 data class CategoryDto(
     @SerialName("type_id")
