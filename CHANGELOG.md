@@ -1,3 +1,30 @@
+## v1.0.151
+
+**你会感觉到**：
+
+- 设置页「快捷切换」改为菜单切换：手机端用下拉菜单、电视端用遥控弹窗菜单选择订阅源与 IPTV 直播源，不再横向平铺 chips。
+- IPTV 直播源恢复聚合所有启用订阅的直播源（不限于当前订阅）：切换订阅不再改变 IPTV 源列表，「合并全部」合并全部启用订阅的直播源；禁用订阅不参与。
+- 「订阅仓库」从「数据源与网络」拆到独立页面：集中管理订阅地址、多订阅合并、切换、同步、改名与删除，设置页不再又长又乱。
+- 修复切换订阅源后返回卡住：设置 → 视频接口管理/直播源管理 → 切换订阅 → 返回设置 → 返回首页不再陷入死循环；切换订阅时立即关闭弹层并显示切换中状态。
+
+### 新增与优化
+
+- 快捷切换菜单化：手机 `MobileQuickSwitchCard` 改为「订阅源」「IPTV 直播源（聚合全部启用订阅）」两行下拉菜单（当前值 + ▾），保留「直播源管理」入口，切换中显示状态并禁用订阅菜单；TV `TvOverviewDetail` 改为两行 `TvARow` + 「切换 ▾」按钮 + `AlertDialog` 弹窗菜单（`TvFocusButton` 列表），保留回焦与直播源管理入口。
+- 订阅仓库独立页：手机 `SubscriptionRepositoryPageMobile` 与 TV `SubscriptionRepositoryPageTv` 集中展示当前订阅地址、添加/更换订阅地址、多订阅合并开关、全部订阅行（切换/同步/改名/删除）与最近操作；`SourcesDetail`/`TvSourcesDetail` 只保留「订阅仓库」入口行；手机切换订阅弹层新增「管理」入口；TV 概览「管理订阅」直接进入订阅仓库页。
+- IPTV 聚合：`effectiveLiveSources` 改为聚合所有启用订阅的 `liveUrls` + 无主手动源；`LiveSourceSetting`、播放器「订阅」面板、默认直播源列表与测试直播源均按全部启用订阅生效；更新合并开关、订阅卡、切换弹层与 README 文案。
+- 切换订阅体验：`MobileSubscriptionSwitcherSheet` 切换后立即关闭弹层；`VideoSourceManagementScreen` 在 `source.importing` 时显示切换/同步状态条。
+
+### 修复
+
+- 返回卡住：`TvBoxUiState` 新增 `navigationReturnStack`，新增 `ui/NavigationReturnStack.kt` 纯函数（`pushNavigationReturn`/`popNavigationReturn`）；`openHome` 清栈，`openSearch`/`openLive`/`openPlatformLive`/`openSettings`/`openSourceManager`/`openLiveSourceManager`/`openVideoSourceManager`/`openHistory`/`openFavorites`/`openEpgReminderChannel` 统一压栈，`goBack` 弹栈恢复；修复从设置进入视频接口管理/直播源管理后返回目标被覆盖成设置页自身导致的无法退出。
+- 移除 v1.0.150 的「切视频源联动切当前订阅」逻辑与 `subscriptionOwningVideoLine`：IPTV 源已聚合全部启用订阅，切视频源不再改写 `activeSubscriptionId`。
+- 测试：更新 `LiveSourceMergeTest`（全部启用订阅 + 手动源聚合、禁用订阅排除、跨订阅去重），新增 `NavigationReturnStackTest`（嵌套返回逐层恢复、空栈回退）。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`（1518 个测试 0 失败）、`:app:lintDebug`、`:app:verifyVersionName`、`:app:verifyVersionCode`、`:app:assembleRelease` 通过。
+- 静态门禁：audit_all（--fail-on P1，仅既有 P2 T-Q22）、pending_todo_lint、check_direct_log、check_action_pins、check_schema、release_checklist 通过。
+
 ## v1.0.150
 
 **你会感觉到**：

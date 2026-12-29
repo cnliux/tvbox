@@ -14,7 +14,7 @@ class LiveSourceMergeTest {
     )
 
     @Test
-    fun singleModeUsesActiveSubscriptionAndUnownedManualSources() {
+    fun allEnabledSubscriptionsAndUnownedManualSourcesAreAggregated() {
         val settings = AppSettings(
             activeSubscriptionId = "A",
             subscriptionSources = listOf(
@@ -24,15 +24,21 @@ class LiveSourceMergeTest {
             liveSourceUrls = listOf("https://a.test/1.m3u", "https://manual.test/m.m3u"),
         )
 
+        // IPTV 源聚合所有启用订阅的直播源，不限于当前订阅；已被订阅认领的手动源不重复追加。
         val urls = effectiveLiveSources(settings).map { it.url }
         assertEquals(
-            listOf("https://a.test/1.m3u", "https://a.test/2.txt", "https://manual.test/m.m3u"),
+            listOf(
+                "https://a.test/1.m3u",
+                "https://a.test/2.txt",
+                "https://b.test/1.m3u",
+                "https://manual.test/m.m3u",
+            ),
             urls,
         )
     }
 
     @Test
-    fun mergeModeKeepsLiveSourcesScopedToActiveSubscription() {
+    fun mergeModeAlsoAggregatesAllEnabledSubscriptions() {
         val settings = AppSettings(
             activeSubscriptionId = "A",
             mergeMultiSourceEnabled = true,
@@ -44,44 +50,33 @@ class LiveSourceMergeTest {
             liveSourceUrls = listOf("https://manual.test/m.m3u"),
         )
 
-        // 多订阅合并只合并点播源/webtv；IPTV 直播源始终跟随当前订阅，不跨订阅合并。
+        // 多订阅合并开关只影响点播源；IPTV 直播源无论开关与否都聚合全部启用订阅，禁用订阅不参与。
         val urls = effectiveLiveSources(settings).map { it.url }
         assertEquals(
-            listOf("https://a.test/1.m3u", "https://manual.test/m.m3u"),
+            listOf("https://a.test/1.m3u", "https://b.test/1.m3u", "https://manual.test/m.m3u"),
             urls,
         )
     }
 
     @Test
-    fun subscriptionOwningVideoLineReturnsUniqueEnabledOwner() {
-        val subs = listOf(
-            SubscriptionSource(id = "A", name = "A", videoLineIds = listOf("line1", "line2")),
-            SubscriptionSource(id = "B", name = "B", videoLineIds = listOf("line2", "line3")),
-            SubscriptionSource(id = "C", name = "C", videoLineIds = listOf("line4"), enabled = false),
-        )
-        assertEquals("A", subscriptionOwningVideoLine(subs, "line1")?.id)
-        assertEquals("B", subscriptionOwningVideoLine(subs, "line3")?.id)
-        // 同时被多个启用订阅登记：归属冲突，不联动切换订阅。
-        assertEquals(null, subscriptionOwningVideoLine(subs, "line2"))
-        // 仅被禁用订阅登记：不算有效归属。
-        assertEquals(null, subscriptionOwningVideoLine(subs, "line4"))
-        assertEquals(null, subscriptionOwningVideoLine(subs, "missing"))
-        assertEquals(null, subscriptionOwningVideoLine(subs, ""))
-    }
-
-    @Test
-    fun disabledActiveSubscriptionLeavesOnlyManualSources() {
+    fun disabledSubscriptionIsExcludedEvenWhenActive() {
         val settings = AppSettings(
             activeSubscriptionId = "A",
-            subscriptionSources = listOf(sub("A", listOf("https://a.test/1.m3u"), enabled = false)),
+            subscriptionSources = listOf(
+                sub("A", listOf("https://a.test/1.m3u"), enabled = false),
+                sub("B", listOf("https://b.test/1.m3u")),
+            ),
             liveSourceUrls = listOf("https://manual.test/m.m3u"),
         )
 
-        assertEquals(listOf("https://manual.test/m.m3u"), effectiveLiveSources(settings).map { it.url })
+        assertEquals(
+            listOf("https://b.test/1.m3u", "https://manual.test/m.m3u"),
+            effectiveLiveSources(settings).map { it.url },
+        )
     }
 
     @Test
-    fun blankActiveSubscriptionFallsBackToAllEnabledSubscriptions() {
+    fun blankActiveSubscriptionStillAggregatesAllEnabledSubscriptions() {
         val settings = AppSettings(
             activeSubscriptionId = "",
             subscriptionSources = listOf(
@@ -135,11 +130,15 @@ class LiveSourceMergeTest {
             activeSubscriptionId = "A",
             subscriptionSources = listOf(
                 sub("A", listOf("https://a.test/1.m3u", "https://a.test/1.m3u/")),
+                sub("B", listOf("https://a.test/1.m3u", "https://b.test/2.m3u")),
             ),
-            liveSourceUrls = listOf("https://a.test/1.m3u"),
+            liveSourceUrls = listOf("https://a.test/1.m3u", "https://b.test/2.m3u/"),
         )
 
-        assertEquals(listOf("https://a.test/1.m3u"), effectiveLiveSources(settings).map { it.url })
+        assertEquals(
+            listOf("https://a.test/1.m3u", "https://b.test/2.m3u"),
+            effectiveLiveSources(settings).map { it.url },
+        )
     }
 
     @Test

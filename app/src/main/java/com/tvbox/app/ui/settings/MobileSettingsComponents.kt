@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -49,14 +52,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.SubscriptionHealth
 import com.tvbox.app.domain.SubscriptionSource
+import com.tvbox.app.domain.effectiveLiveSources
+import com.tvbox.app.domain.liveSourceLabel
+import com.tvbox.app.domain.liveSourceUrlKey
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
-import com.tvbox.app.ui.components.ChoiceChips
 import com.tvbox.app.ui.components.DangerConfirmDialog
 import com.tvbox.app.ui.theme.LocalMobileTypography
 import com.tvbox.app.ui.theme.MobileDimens
@@ -222,7 +229,7 @@ internal fun MobileSubscriptionHeroCard(
             }
             if (state.appSettings.mergeMultiSourceEnabled) {
                 Text(
-                    text = "多订阅合并已开启：切换订阅会关闭合并并固定到所选订阅（IPTV 始终跟随当前订阅）",
+                    text = "多订阅合并已开启：切换订阅会关闭合并并固定到所选订阅（IPTV 始终聚合全部启用订阅的直播源）",
                     color = TvColors.Warning,
                     style = mobileType.secondary,
                 )
@@ -264,8 +271,8 @@ internal fun MobileSubscriptionHeroCard(
 }
 
 /**
- * 设置首页「快捷切换」卡：直接切换当前订阅源与当前订阅的 IPTV 直播源，
- * 无需进入二级页面；订阅切换弹层仍由顶部主卡的「切换订阅」入口打开。
+ * 设置首页「快捷切换」卡：以菜单方式切换当前订阅源与 IPTV 直播源（聚合全部启用订阅），
+ * 不再用横向 chips 平铺；订阅切换弹层仍由顶部主卡的「切换订阅」入口打开。
  */
 @Composable
 internal fun MobileQuickSwitchCard(
@@ -276,10 +283,26 @@ internal fun MobileQuickSwitchCard(
     val subs = state.appSettings.subscriptionSources
     val activeSub = subs.firstOrNull { it.id == state.appSettings.activeSubscriptionId } ?: subs.firstOrNull()
     val liveSources = remember(state.appSettings) {
-        com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
+        effectiveLiveSources(state.appSettings)
     }
+    val liveMeta = state.appSettings.liveSourceMeta
     val selectedLiveIndex = state.live.selectedSourceIndex
+    val selectedLiveLabel = if (selectedLiveIndex <= 0) {
+        "合并全部"
+    } else {
+        liveSources.getOrNull(selectedLiveIndex - 1)?.let { spec ->
+            liveSourceLabel(
+                spec.url,
+                liveMeta[liveSourceUrlKey(spec.url)]?.name.orEmpty(),
+                selectedLiveIndex - 1,
+            )
+        } ?: "合并全部"
+    }
+    var subMenuExpanded by remember { mutableStateOf(false) }
+    var liveMenuExpanded by remember { mutableStateOf(false) }
+    val busy = state.source.importing
     val shape = RoundedCornerShape(MobileDimens.CardRadius)
+    val menuShape = RoundedCornerShape(12.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -308,62 +331,155 @@ internal fun MobileQuickSwitchCard(
                     .padding(horizontal = 8.dp),
             )
         }
-        Text(
-            text = "订阅源",
-            color = TvColors.TextSecondary,
-            style = mobileType.secondary,
-        )
-        if (subs.isEmpty()) {
+        if (busy) {
             Text(
-                text = "暂无订阅，点击上方「切换订阅」导入",
-                color = TvColors.TextTertiary,
+                text = state.source.managerMessage?.takeIf { it.isNotBlank() } ?: "正在切换订阅…",
+                color = TvColors.Warning,
                 style = mobileType.secondary,
-            )
-        } else {
-            ChoiceChips(
-                options = subs,
-                selected = activeSub ?: subs.first(),
-                label = { it.name.ifBlank { "未命名订阅" } },
-                onSelect = { sub ->
-                    if (sub.id != state.appSettings.activeSubscriptionId) {
-                        actions.switchSubscriptionSource(sub.id)
-                    }
-                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            text = "IPTV 直播源（跟随当前订阅）",
-            color = TvColors.TextSecondary,
-            style = mobileType.secondary,
-        )
-        if (liveSources.isEmpty()) {
-            Text(
-                text = "当前订阅暂无直播源，可在直播源管理中手动添加",
-                color = TvColors.TextTertiary,
-                style = mobileType.secondary,
-            )
-        } else {
-            val liveOptions = remember(liveSources) { listOf("") + liveSources.map { it.url } }
-            val selectedLiveUrl = if (selectedLiveIndex <= 0) {
-                ""
-            } else {
-                liveSources.getOrNull(selectedLiveIndex - 1)?.url.orEmpty()
-            }
-            ChoiceChips(
-                options = liveOptions,
-                selected = selectedLiveUrl,
-                label = { url ->
-                    if (url.isBlank()) {
-                        "合并全部"
-                    } else {
-                        liveSources.firstOrNull { it.url == url }?.name?.takeIf { it.isNotBlank() } ?: url
+        Box {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(menuShape)
+                    .background(TvColors.SurfaceRaised.copy(alpha = 0.6f))
+                    .border(1.dp, TvColors.Border.copy(alpha = 0.5f), menuShape)
+                    .clickable(role = Role.Button, enabled = !busy) { subMenuExpanded = true }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "订阅源：${activeSub?.name?.ifBlank { "未命名订阅" } ?: "暂无订阅"}"
                     }
-                },
-                onSelect = { url ->
-                    val target = if (url.isBlank()) 0 else liveSources.indexOfFirst { it.url == url } + 1
-                    if (target != selectedLiveIndex) actions.selectLiveSourceFromSettings(target)
-                },
-            )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("订阅源", color = TvColors.TextSecondary, style = mobileType.secondary)
+                    Text(
+                        text = activeSub?.name?.ifBlank { "未命名订阅" } ?: "暂无订阅",
+                        color = TvColors.TextPrimary,
+                        style = mobileType.bodyStrong,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text("▾", color = TvColors.TextSecondary, style = mobileType.bodyStrong)
+            }
+            DropdownMenu(
+                expanded = subMenuExpanded,
+                onDismissRequest = { subMenuExpanded = false },
+                modifier = Modifier.widthIn(min = 200.dp, max = 320.dp),
+                containerColor = TvColors.SurfaceOverlay,
+            ) {
+                if (subs.isEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("暂无订阅，请先导入订阅", color = TvColors.TextSecondary) },
+                        onClick = { subMenuExpanded = false },
+                    )
+                } else {
+                    subs.forEach { sub ->
+                        val selected = sub.id == state.appSettings.activeSubscriptionId
+                        val label = sub.name.ifBlank { "未命名订阅" }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (selected) "✓ $label" else label,
+                                    color = if (selected) TvColors.Accent else TvColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            onClick = {
+                                subMenuExpanded = false
+                                if (!selected) actions.switchSubscriptionSource(sub.id)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        Box {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(menuShape)
+                    .background(TvColors.SurfaceRaised.copy(alpha = 0.6f))
+                    .border(1.dp, TvColors.Border.copy(alpha = 0.5f), menuShape)
+                    .clickable(role = Role.Button) { liveMenuExpanded = true }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "IPTV 直播源：$selectedLiveLabel"
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "IPTV 直播源（聚合全部启用订阅）",
+                        color = TvColors.TextSecondary,
+                        style = mobileType.secondary,
+                    )
+                    Text(
+                        text = selectedLiveLabel,
+                        color = TvColors.TextPrimary,
+                        style = mobileType.bodyStrong,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text("▾", color = TvColors.TextSecondary, style = mobileType.bodyStrong)
+            }
+            DropdownMenu(
+                expanded = liveMenuExpanded,
+                onDismissRequest = { liveMenuExpanded = false },
+                modifier = Modifier.widthIn(min = 220.dp, max = 340.dp),
+                containerColor = TvColors.SurfaceOverlay,
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (selectedLiveIndex <= 0) "✓ 合并全部" else "合并全部",
+                            color = if (selectedLiveIndex <= 0) TvColors.Accent else TvColors.TextPrimary,
+                        )
+                    },
+                    onClick = {
+                        liveMenuExpanded = false
+                        if (selectedLiveIndex != 0) actions.selectLiveSourceFromSettings(0)
+                    },
+                )
+                if (liveSources.isEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("暂无直播源，可在直播源管理中手动添加", color = TvColors.TextSecondary) },
+                        onClick = { liveMenuExpanded = false },
+                    )
+                } else {
+                    liveSources.forEachIndexed { index, spec ->
+                        val labelIndex = index + 1
+                        val selected = selectedLiveIndex == labelIndex
+                        val label = liveSourceLabel(
+                            spec.url,
+                            liveMeta[liveSourceUrlKey(spec.url)]?.name.orEmpty(),
+                            index,
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (selected) "✓ $label" else label,
+                                    color = if (selected) TvColors.Accent else TvColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            onClick = {
+                                liveMenuExpanded = false
+                                if (!selected) actions.selectLiveSourceFromSettings(labelIndex)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -587,6 +703,7 @@ internal fun MobileSubscriptionSwitcherSheet(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onDismiss: () -> Unit,
+    onOpenRepository: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val mobileType = LocalMobileTypography.current
@@ -621,6 +738,11 @@ internal fun MobileSubscriptionSwitcherSheet(
                             color = TvColors.TextSecondary,
                             style = mobileType.secondary,
                         )
+                    }
+                    if (onOpenRepository != null) {
+                        TextButton(onClick = onOpenRepository) {
+                            Text("管理", color = TvColors.Accent)
+                        }
                     }
                     TextButton(onClick = onDismiss) {
                         Icon(
@@ -666,7 +788,7 @@ internal fun MobileSubscriptionSwitcherSheet(
                         )
                         Text(
                             text = if (state.appSettings.mergeMultiSourceEnabled) {
-                                "已开启：首页/搜索聚合全部启用订阅的视频源（IPTV 跟随当前订阅）"
+                                "已开启：首页/搜索聚合全部启用订阅的视频源（IPTV 聚合全部启用订阅的直播源）"
                             } else {
                                 "关闭：仅加载当前订阅的视频源"
                             },
@@ -699,7 +821,10 @@ internal fun MobileSubscriptionSwitcherSheet(
                         sub = sub,
                         isActive = state.appSettings.activeSubscriptionId == sub.id,
                         busy = state.source.importing,
-                        onSwitch = { actions.switchSubscriptionSource(sub.id) },
+                        onSwitch = {
+                            onDismiss()
+                            actions.switchSubscriptionSource(sub.id)
+                        },
                         onSync = { actions.syncSubscriptionSource(sub.id) },
                         onRename = { renameTarget = sub },
                         onDelete = { actions.deleteSubscriptionSource(sub.id) },

@@ -8,7 +8,7 @@ import androidx.compose.runtime.Immutable
  * 电视直播 UI 状态（从 [TvBoxUiState] 拆出，字段语义与原 `live*` 前缀字段保持一致）。
  *
  * - [channels]/[channelIndex]/[lineIndex]/[groupIndex]：频道列表与当前播放目标（频道、线路、分组）。
- * - [selectedSourceIndex]：当前订阅地址下标（0 表示合并全部订阅地址加载，1..N 为各订阅地址）。
+ * - [selectedSourceIndex]：当前直播源下标（0 表示合并全部启用订阅的直播源，1..N 为各直播源）。
  * - [epgByChannel]/[epgLoaded]/[epgBundledUrl]/[epgUsedUrl]：节目单数据、加载标记、源自带地址与实际拉取地址。
  * - [favoriteChannelNumbers]/[favoriteKeys]：旧频道号收藏与持久化的 `分组#频道名` 收藏键。
  * - [lineLatencies]/[lineTesting]：当前频道各线路首包延迟与测速状态。

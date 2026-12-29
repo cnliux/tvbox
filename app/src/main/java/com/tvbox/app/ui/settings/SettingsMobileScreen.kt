@@ -178,6 +178,8 @@ fun SettingsMobileScreen(
     var showBilibiliLogin by remember { mutableStateOf(false) }
     // 网盘登录页：由设置主页底部的「网盘登录」入口卡进入。
     var showNetdiskAccounts by remember { mutableStateOf(false) }
+    // 订阅仓库独立页：从「数据源与网络 → 订阅仓库」或切换订阅弹层的「管理」进入。
+    var showSubscriptionRepo by remember { mutableStateOf(false) }
 
     if (showBilibiliLogin) {
         BilibiliLoginScreen(
@@ -195,6 +197,15 @@ fun SettingsMobileScreen(
             onSaved = { netdiskLoginFor = null },
             onBack = { netdiskLoginFor = null },
             onSave = { actions.updateNetdiskAccount(kind, it) },
+        )
+        return
+    }
+
+    if (showSubscriptionRepo) {
+        SubscriptionRepositoryPageMobile(
+            state = state,
+            actions = actions,
+            onBack = { showSubscriptionRepo = false },
         )
         return
     }
@@ -273,6 +284,7 @@ fun SettingsMobileScreen(
                 },
                 onResetCategory = { confirmResetCategory = it },
                 onOpenSubscriptionSwitcher = { showSubscriptionSwitcher = true },
+                onOpenSubscriptionRepo = { showSubscriptionRepo = true },
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
                 onOpenNetdiskAccounts = { showNetdiskAccounts = true },
                 onClearPlaybackStats = { confirmClearPlaybackStats = true },
@@ -285,6 +297,10 @@ fun SettingsMobileScreen(
             state = state,
             actions = actions,
             onDismiss = { showSubscriptionSwitcher = false },
+            onOpenRepository = {
+                showSubscriptionSwitcher = false
+                showSubscriptionRepo = true
+            },
         )
     }
 }
@@ -618,6 +634,131 @@ private fun NetdiskAccountsPage(
 }
 
 
+/**
+ * 订阅仓库独立页：集中管理订阅地址、多订阅合并开关与各订阅的切换/同步/改名/删除，
+ * 不再把这些内容挤在「数据源与网络」详情页里。
+ */
+@Composable
+private fun SubscriptionRepositoryPageMobile(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onBack: () -> Unit,
+) {
+    val mobileType = LocalMobileTypography.current
+    BackHandler { onBack() }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TvColors.Background)
+            .windowInsetsPadding(WindowInsets.statusBars),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = TvColors.TextPrimary,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "订阅仓库",
+                    color = TvColors.TextPrimary,
+                    style = mobileType.sectionTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "多订阅合并、切换、同步、改名与删除",
+                    color = TvColors.TextSecondary,
+                    style = mobileType.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp, top = 8.dp,
+                bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.source.importing) {
+                item(key = "subrepo-status") {
+                    Text(
+                        text = state.source.managerMessage?.takeIf { it.isNotBlank() } ?: "正在切换/同步订阅…",
+                        color = TvColors.Warning,
+                        style = mobileType.secondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TvColors.Warning.copy(alpha = 0.12f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            item(key = "subrepo-address") {
+                ASection("订阅地址") {
+                    val active = state.appSettings.subscriptionSources.firstOrNull {
+                        it.id == state.appSettings.activeSubscriptionId
+                    }
+                    ARow(
+                        title = active?.name?.takeIf { it.isNotBlank() } ?: "未选择订阅",
+                        subtitle = active?.url?.takeIf { it.isNotBlank() }
+                            ?: "粘贴订阅地址导入后自动设为当前订阅",
+                    )
+                    SettingsGroupDivider()
+                    AStackedRow(
+                        title = "添加 / 更换订阅地址",
+                        subtitle = "支持 JSON / TVBox 格式与加密订阅；同一地址重复导入不会产生副本",
+                        trailing = {
+                            TextValueEditor(
+                                value = "",
+                                onSave = { actions.importSourceConfig(it) },
+                            )
+                        },
+                    )
+                }
+            }
+            item(key = "subrepo-list") {
+                ASection("订阅仓库") {
+                    val subs = state.appSettings.subscriptionSources
+                    if (subs.isEmpty()) {
+                        ARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
+                    } else {
+                        ASwitchRow(
+                            title = "多订阅合并",
+                            subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
+                                "已开启：首页/搜索将聚合全部启用订阅的视频源（IPTV 聚合全部启用订阅的直播源）"
+                            } else {
+                                "关闭：仅加载当前订阅的视频源（默认）"
+                            },
+                            checked = state.appSettings.mergeMultiSourceEnabled,
+                            onCheckedChange = actions::toggleMergeMultiSource,
+                        )
+                        SettingsGroupDivider()
+                        subs.forEachIndexed { index, sub ->
+                            if (index > 0) SettingsGroupDivider()
+                            SubscriptionRepoRowMobile(sub = sub, state = state, actions = actions)
+                        }
+                    }
+                    state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                        SettingsGroupDivider()
+                        ARow(title = "最近操作", subtitle = message)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 设置搜索框：圆角、深色底，输入即过滤下方分类与设置项。 */
 @Composable
 private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) {
@@ -723,6 +864,7 @@ private fun MobileSettingsDetailPage(
     onBack: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
     onOpenSubscriptionSwitcher: () -> Unit,
+    onOpenSubscriptionRepo: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
     onOpenNetdiskAccounts: () -> Unit,
     onClearPlaybackStats: () -> Unit,
@@ -784,6 +926,7 @@ private fun MobileSettingsDetailPage(
             onClearHighlight = onClearHighlight,
             onResetCategory = onResetCategory,
             onOpenSubscriptionSwitcher = onOpenSubscriptionSwitcher,
+            onOpenSubscriptionRepo = onOpenSubscriptionRepo,
             onOpenBilibiliLogin = onOpenBilibiliLogin,
             onOpenNetdiskAccounts = onOpenNetdiskAccounts,
             onClearPlaybackStats = onClearPlaybackStats,
@@ -872,6 +1015,7 @@ private fun MobileSettingsDetailBody(
     onClearHistory: () -> Unit,
     onResetCategory: (MobileSettingCategory) -> Unit,
     onOpenSubscriptionSwitcher: () -> Unit,
+    onOpenSubscriptionRepo: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
     onOpenNetdiskAccounts: () -> Unit,
 ) {
@@ -913,6 +1057,7 @@ private fun MobileSettingsDetailBody(
                     state = state,
                     actions = actions,
                     onOpenSubscriptionSwitcher = onOpenSubscriptionSwitcher,
+                    onOpenSubscriptionRepo = onOpenSubscriptionRepo,
                     onOpenBilibiliLogin = onOpenBilibiliLogin,
                     onOpenNetdiskAccounts = onOpenNetdiskAccounts,
                 )
@@ -1410,11 +1555,12 @@ private fun SourcesDetail(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onOpenSubscriptionSwitcher: () -> Unit = {},
+    onOpenSubscriptionRepo: () -> Unit = {},
     onOpenBilibiliLogin: () -> Unit = {},
     onOpenNetdiskAccounts: () -> Unit = {},
 ) {
-    // 订阅地址前置（对齐 FongMi「配置」入口的用法）：换地址、看当前订阅是最高频操作，
-    // 不再需要滚到页面中部「订阅仓库」才找得到；详细管理仍在下方。
+    // 订阅地址前置（对齐 FongMi「配置」入口的用法）：换地址、看当前订阅是最高频操作；
+    // 多订阅列表与合并开关已独立到「订阅仓库」页，避免本页过长。
     ASection("订阅地址") {
         val active = state.appSettings.subscriptionSources.firstOrNull {
             it.id == state.appSettings.activeSubscriptionId
@@ -1448,6 +1594,24 @@ private fun SourcesDetail(
         )
     }
     SettingsGroupGap()
+    ASection("订阅仓库") {
+        val subs = state.appSettings.subscriptionSources
+        AButtonRow(
+            title = "管理订阅仓库",
+            subtitle = if (subs.isEmpty()) {
+                "暂无订阅，导入订阅地址后可在此管理"
+            } else {
+                "共 ${subs.size} 个订阅 · 多订阅合并、切换、同步、改名与删除"
+            },
+            label = "管理",
+            onClick = onOpenSubscriptionRepo,
+        )
+        state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            SettingsGroupDivider()
+            ARow(title = "最近操作", subtitle = message)
+        }
+    }
+    SettingsGroupGap()
     // 网盘登录已独立成设置主页底部的入口（NetdiskAccountsPage），这里只保留 B 站账号登录。
     ASection("账号登录") {
         val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
@@ -1461,34 +1625,6 @@ private fun SourcesDetail(
             label = if (biliLoggedIn) "已登录" else "扫码登录",
             onClick = onOpenBilibiliLogin,
         )
-    }
-    SettingsGroupGap()
-    ASection("订阅仓库") {
-        val subs = state.appSettings.subscriptionSources
-        if (subs.isEmpty()) {
-            ARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
-        } else {
-            // 多订阅合并开关：开启后首页/搜索/播放聚合全部启用订阅的视频源；IPTV 始终跟随当前订阅。
-            ASwitchRow(
-                title = "多订阅合并",
-                subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
-                    "已开启：首页/搜索将聚合全部启用订阅的视频源（IPTV 跟随当前订阅）"
-                } else {
-                    "关闭：仅加载当前订阅的视频源（默认）"
-                },
-                checked = state.appSettings.mergeMultiSourceEnabled,
-                onCheckedChange = actions::toggleMergeMultiSource,
-            )
-            SettingsGroupDivider()
-            subs.forEachIndexed { index, sub ->
-                if (index > 0) SettingsGroupDivider()
-                SubscriptionRepoRowMobile(sub = sub, state = state, actions = actions)
-            }
-        }
-        state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
-            SettingsGroupDivider()
-            ARow(title = "最近操作", subtitle = message)
-        }
     }
     SettingsGroupGap()
     ParseLinesSectionMobile(state = state, actions = actions)

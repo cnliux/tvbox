@@ -910,7 +910,7 @@ internal fun LiveLineOverlay(
 
 /**
  * 直播源切换浮层：与「切换线路」分离的独立入口。
- * 第 0 项「合并全部」把当前订阅的多个直播源频道合并去重；其余项切换单个直播源。
+ * 第 0 项「合并全部」把全部启用订阅的直播源频道合并去重；其余项切换单个直播源。
  */
 @Composable
 internal fun LiveSourceOverlay(
@@ -959,7 +959,7 @@ internal fun LiveSourceOverlay(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "「合并全部」会合并当前订阅的多个直播源频道并去重",
+                text = "「合并全部」会合并全部启用订阅的直播源频道并去重",
                 color = Color.White.copy(alpha = 0.6f),
                 style = MaterialTheme.typography.labelSmall,
             )

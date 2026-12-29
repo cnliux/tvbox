@@ -2089,7 +2089,7 @@ private fun MobileLiveSourcePanel(
                 }
             }
             Text(
-                text = "「合并全部」会合并当前订阅的多个直播源频道并去重",
+                text = "「合并全部」会合并全部启用订阅的直播源频道并去重",
                 style = LocalMobileTypography.current.meta,
                 color = Color.White.copy(alpha = 0.55f),
             )

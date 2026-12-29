@@ -2413,7 +2413,7 @@ private fun LiveSourceSetting(
     val effectiveSources = remember(state.appSettings) {
         com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
     }
-    // 默认源按 URL 对齐当前订阅生效源；指向其它订阅的旧默认视为「合并全部」。
+    // 默认源按 URL 对齐生效直播源；指向已禁用/已删除订阅的旧默认视为「合并全部」。
     val defaultUrlKey = remember(
         state.appSettings.liveSourceUrls,
         state.appSettings.liveSourceDefaultIndex,
@@ -2444,7 +2444,7 @@ private fun LiveSourceSetting(
         if (effectiveSources.isNotEmpty()) {
             val selectedSourceIndex = state.live.selectedSourceIndex
             Text(
-                text = "快速切换直播源",
+                text = "快速切换直播源（聚合全部启用订阅）",
                 style = MaterialTheme.typography.titleSmall,
                 color = TvColors.TextSecondary,
             )
@@ -2467,7 +2467,7 @@ private fun LiveSourceSetting(
                         fontWeight = if (selectedSourceIndex <= 0) FontWeight.Bold else FontWeight.Normal,
                     )
                     Text(
-                        text = "合并当前订阅的多个直播源频道并去重",
+                        text = "合并全部启用订阅的直播源频道并去重",
                         style = MaterialTheme.typography.bodySmall,
                         color = TvColors.TextSecondary,
                     )
@@ -2557,7 +2557,7 @@ private fun LiveSourceSetting(
             }
         }
 
-        // 默认直播源设置区：只列当前订阅生效的直播源 + 「合并全部」，不跨订阅合并 IPTV 源。
+        // 默认直播源设置区：列出全部启用订阅的直播源 + 「合并全部」。
         if (effectiveSources.isNotEmpty()) {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -2586,7 +2586,7 @@ private fun LiveSourceSetting(
                             fontWeight = if (mergeSelected) FontWeight.Bold else FontWeight.Normal,
                         )
                         Text(
-                            text = "合并当前订阅的多个直播源频道并去重",
+                            text = "合并全部启用订阅的直播源频道并去重",
                             style = MaterialTheme.typography.bodySmall,
                             color = TvColors.TextSecondary,
                         )
@@ -2938,6 +2938,21 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                         SettingsActionButton(text = "返回", onClick = actions::goBack)
                     }
                 }
+                if (state.source.importing) {
+                    item(key = "video-mgr-status", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = state.source.managerMessage?.takeIf { it.isNotBlank() }
+                                ?: "正在切换/同步订阅…",
+                            color = TvColors.Warning,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(TvColors.Warning.copy(alpha = 0.12f))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
                 item(key = "video-home-api", span = { GridItemSpan(maxLineSpan) }) {
                     HomeApiLineSetting(
                         apiLines = state.apiLines,
@@ -2981,7 +2996,7 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                 item(key = "video-subscription-title", span = { GridItemSpan(maxLineSpan) }) {
                     SettingsSectionTitle(
                         title = "订阅源",
-                        subtitle = "已导入的订阅记录（含明文 JSON / Base64 壳 / 2423 AES-CBC）；同步会重新拉取该订阅，首页/搜索只加载当前订阅的源",
+                        subtitle = "已导入的订阅记录（含明文 JSON / Base64 壳 / 2423 AES-CBC）；同步会重新拉取该订阅，首页/搜索按当前订阅或多订阅合并加载，IPTV 聚合全部启用订阅的直播源",
                     )
                 }
                 val subscriptions = state.appSettings.subscriptionSources

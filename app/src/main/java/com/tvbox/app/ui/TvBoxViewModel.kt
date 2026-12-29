@@ -336,6 +336,8 @@ data class TvBoxUiState(
     val detailTotalSources: Int = 0,
     val detailReturnScreen: TvScreen = TvScreen.Home,
     val navigationReturnScreen: TvScreen = TvScreen.Home,
+    /** 进入子页前的返回目标栈：返回时弹栈恢复 navigationReturnScreen，避免返回死循环。 */
+    val navigationReturnStack: List<TvScreen> = emptyList(),
     val selectedSourceIndex: Int = 0,
     val selectedEpisodeIndex: Int = 0,
     val playerSourceIndex: Int = 0,
@@ -1097,20 +1099,7 @@ class TvBoxViewModel(
         if (_state.value.selectedApiLineId == apiLineId) return
         // 切源后旧的热播解析结果归属旧源，不能继续跳详情。
         cancelDoubanHotResolve()
-        val currentSettings = _state.value.appSettings
-        // 视频源唯一归属某个启用订阅且该订阅带直播源时，联动把当前订阅切过去，
-        // 让 IPTV 源跟随新订阅；归属多个订阅或无归属时保持当前订阅不变。
-        val owner = com.tvbox.app.domain.subscriptionOwningVideoLine(
-            currentSettings.subscriptionSources,
-            apiLineId,
-        )
-        val followOwner = owner != null &&
-            owner.liveUrls.isNotEmpty() &&
-            owner.id != currentSettings.activeSubscriptionId
-        val settings = currentSettings.copy(
-            homeApiLineId = apiLineId,
-            activeSubscriptionId = if (followOwner) owner.id else currentSettings.activeSubscriptionId,
-        )
+        val settings = _state.value.appSettings.copy(homeApiLineId = apiLineId)
         saveSettings(settings)
         _state.update {
             it.copy(
@@ -1132,10 +1121,6 @@ class TvBoxViewModel(
                 total = 0,
                 homeError = null,
             )
-        }
-        if (followOwner) {
-            applyLiveSourceConfig(settings)
-            refreshLiveAfterSourceChange()
         }
         refreshHome()
     }
@@ -1165,6 +1150,37 @@ class TvBoxViewModel(
         detailSourceTestJob?.cancel()
     }
 
+    /**
+     * 进入子页：把当前页的返回目标压栈，并把当前页记为新的返回目标。
+     * 用栈而不是单字段，避免「设置 → 视频接口管理 → 返回设置 → 返回」时
+     * 返回目标被覆盖成设置页自身而卡住。
+     */
+    private fun TvBoxUiState.navigateTo(
+        target: TvScreen,
+        fallbackReturn: TvScreen = TvScreen.Home,
+    ): TvBoxUiState {
+        if (screen == target) return copy(navigationReturnScreen = fallbackReturn)
+        val (newReturn, newStack) = pushNavigationReturn(screen, navigationReturnScreen, navigationReturnStack)
+        return copy(
+            screen = target,
+            navigationReturnScreen = newReturn,
+            navigationReturnStack = newStack,
+        )
+    }
+
+    /** 返回上一页：弹栈恢复返回目标；目标异常（等于当前页）时回退到 [fallbackReturn]。 */
+    private fun TvBoxUiState.backToNavigationReturn(
+        fallbackReturn: TvScreen = TvScreen.Home,
+    ): TvBoxUiState {
+        val target = navigationReturnScreen.takeIf { it != screen } ?: fallbackReturn
+        val (restoredReturn, newStack) = popNavigationReturn(navigationReturnStack, fallbackReturn)
+        return copy(
+            screen = target,
+            navigationReturnScreen = restoredReturn,
+            navigationReturnStack = newStack,
+        )
+    }
+
     fun openHome() {
         // 热播解析是「点卡片后异步搜片再跳详情」，用户已主动回首页时不能再被带回详情页。
         cancelDoubanHotResolve()
@@ -1174,6 +1190,7 @@ class TvBoxViewModel(
                 screen = TvScreen.Home,
                 detailReturnScreen = TvScreen.Home,
                 navigationReturnScreen = TvScreen.Home,
+                navigationReturnStack = emptyList(),
                 platformLive = it.platformLive.copy(
                 destination = PlatformLiveDestination.Sites,
                 stream = null),
@@ -1184,11 +1201,7 @@ class TvBoxViewModel(
     fun openSearch() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.Search,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Search } ?: TvScreen.Home,
-                searchError = null,
-            )
+            it.navigateTo(TvScreen.Search).copy(searchError = null)
         }
         loadSearchHotWords()
         loadSearchHistory()
@@ -1310,11 +1323,7 @@ class TvBoxViewModel(
     fun openLive() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.Live,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Live } ?: TvScreen.Home,
-                live = it.live.copy(error = null),
-            )
+            it.navigateTo(TvScreen.Live).copy(live = it.live.copy(error = null))
         }
         // 任务5 订阅每次从远程拉取最新内容：不再以「已有频道」为条件跳过刷新。
         // 仓库 getChannels() 每次都是全新 HTTP 拉取；这里无论是否有缓存都触发一次刷新，
@@ -1326,13 +1335,12 @@ class TvBoxViewModel(
     fun openPlatformLive() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.PlatformLive,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.PlatformLive } ?: TvScreen.Home,
+            it.navigateTo(TvScreen.PlatformLive).copy(
                 platformLive = it.platformLive.copy(
-                destination = PlatformLiveDestination.Sites,
-                error = null,
-                stream = null),
+                    destination = PlatformLiveDestination.Sites,
+                    error = null,
+                    stream = null,
+                ),
             )
         }
         if (_state.value.platformLive.sites.isEmpty()) {
@@ -1343,11 +1351,7 @@ class TvBoxViewModel(
     fun openSettings() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.Settings,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Settings } ?: TvScreen.Home,
-                update = it.update.copy(error = null),
-            )
+            it.navigateTo(TvScreen.Settings).copy(update = it.update.copy(error = null))
         }
         refreshPlaybackHealth()
     }
@@ -1400,21 +1404,15 @@ class TvBoxViewModel(
     fun openSourceManager() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.SourceManager,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.SourceManager } ?: TvScreen.Home,
-            )
+            it.navigateTo(TvScreen.SourceManager)
         }
     }
 
     fun openLiveSourceManager() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.LiveSourceManager,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.LiveSourceManager } ?: TvScreen.Settings,
-                live = it.live.copy(channels = emptyList(), error = null),
-            )
+            it.navigateTo(TvScreen.LiveSourceManager, fallbackReturn = TvScreen.Settings)
+                .copy(live = it.live.copy(channels = emptyList(), error = null))
         }
         viewModelScope.launch {
             runCatching { platformLiveRepository.getSites() }
@@ -1428,10 +1426,7 @@ class TvBoxViewModel(
     fun openVideoSourceManager() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.VideoSourceManager,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.VideoSourceManager } ?: TvScreen.Settings,
-            )
+            it.navigateTo(TvScreen.VideoSourceManager, fallbackReturn = TvScreen.Settings)
         }
     }
 
@@ -1680,10 +1675,7 @@ class TvBoxViewModel(
     fun openHistory() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.History,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.History } ?: TvScreen.Home,
-            )
+            it.navigateTo(TvScreen.History)
         }
         loadHistory(triggerUpdateCheck = true)
     }
@@ -1691,10 +1683,7 @@ class TvBoxViewModel(
     fun openFavorites() {
         cancelDetailLoads()
         _state.update {
-            it.copy(
-                screen = TvScreen.Favorites,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Favorites } ?: TvScreen.Home,
-            )
+            it.navigateTo(TvScreen.Favorites)
         }
     }
 
@@ -2882,10 +2871,7 @@ class TvBoxViewModel(
         if (index >= 0) {
             selectLiveChannel(index)
             _state.update {
-                it.copy(
-                    screen = TvScreen.Live,
-                    navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Live } ?: TvScreen.Home,
-                )
+                it.navigateTo(TvScreen.Live)
             }
         } else {
             pendingEpgReminderChannelKey = reminder.channelKey
@@ -5011,7 +4997,7 @@ class TvBoxViewModel(
         val specs = com.tvbox.app.domain.effectiveLiveSources(_state.value.appSettings)
         if (specs.isEmpty()) {
             _state.update {
-                it.copy(live = it.live.copy(sourceTestSummary = "没有可测试的 IPTV 订阅地址"))
+                it.copy(live = it.live.copy(sourceTestSummary = "没有可测试的直播源"))
             }
             return
         }
@@ -5020,7 +5006,7 @@ class TvBoxViewModel(
                 live = it.live.copy(
                     sourceTesting = true,
                     sourceTestResults = emptyMap(),
-                    sourceTestSummary = "正在测试 ${specs.size} 个 IPTV 订阅地址…",
+                    sourceTestSummary = "正在测试 ${specs.size} 个直播源…",
                 ),
             )
         }
@@ -5684,15 +5670,15 @@ class TvBoxViewModel(
             }
             TvScreen.Search -> {
                 clearSearch()
-                _state.update { it.copy(screen = it.navigationReturnScreen) }
+                _state.update { it.backToNavigationReturn() }
                 true
             }
             TvScreen.History, TvScreen.Favorites, TvScreen.Settings -> {
-                _state.update { it.copy(screen = it.navigationReturnScreen) }
+                _state.update { it.backToNavigationReturn() }
                 true
             }
             TvScreen.Live -> {
-                _state.update { it.copy(screen = it.navigationReturnScreen) }
+                _state.update { it.backToNavigationReturn() }
                 true
             }
             TvScreen.PlatformLive -> {
@@ -5741,26 +5727,20 @@ class TvBoxViewModel(
                             error = null),
                         )
                     }
-                    PlatformLiveDestination.Sites -> _state.update { it.copy(screen = it.navigationReturnScreen) }
+                    PlatformLiveDestination.Sites -> _state.update { it.backToNavigationReturn() }
                 }
                 true
             }
             TvScreen.SourceManager -> {
-                val target = current.navigationReturnScreen
-                    .takeIf { it == TvScreen.Home || it == TvScreen.Settings } ?: TvScreen.Home
-                _state.update { it.copy(screen = target) }
+                _state.update { it.backToNavigationReturn(fallbackReturn = TvScreen.Home) }
                 true
             }
             TvScreen.LiveSourceManager -> {
-                val target = current.navigationReturnScreen
-                    .takeIf { it == TvScreen.Settings || it == TvScreen.SourceManager } ?: TvScreen.Settings
-                _state.update { it.copy(screen = target) }
+                _state.update { it.backToNavigationReturn(fallbackReturn = TvScreen.Settings) }
                 true
             }
             TvScreen.VideoSourceManager -> {
-                val target = current.navigationReturnScreen
-                    .takeIf { it == TvScreen.Settings || it == TvScreen.SourceManager } ?: TvScreen.Settings
-                _state.update { it.copy(screen = target) }
+                _state.update { it.backToNavigationReturn(fallbackReturn = TvScreen.Settings) }
                 true
             }
             TvScreen.Home -> false
@@ -7014,7 +6994,7 @@ class TvBoxViewModel(
                 _state.update {
                     it.copy(appSettings = marked)
                 }
-                // 切订阅先应用该订阅的 webtv 辅助配置与 IPTV 源；有地址的订阅随后重新拉取时再刷新。
+                // 切订阅先应用 webtv 辅助配置与 IPTV 源（IPTV 聚合全部启用订阅）；有地址的订阅随后重新拉取时再刷新。
                 runCatching { applyActiveWebTvConfigs(marked) }
                 applyLiveSourceConfig(marked)
                 refreshLiveAfterSourceChange()
@@ -7024,7 +7004,7 @@ class TvBoxViewModel(
             } else {
                 "已切换到订阅“${current.name}”（粘贴导入，没有可重新拉取的地址）"
             }
-            val mergeNote = if (mergeWasOn) "（已关闭多订阅合并，首页/搜索/直播固定只加载该订阅）" else ""
+            val mergeNote = if (mergeWasOn) "（已关闭多订阅合并，首页/搜索固定只加载该订阅）" else ""
             _state.update {
                 it.copy(source = it.source.copy(managerMessage = "$message$mergeNote；可在首页源下拉按该订阅选源"))
             }
@@ -7090,7 +7070,7 @@ class TvBoxViewModel(
 
     /**
      * 多订阅合并开关：开启后首页/搜索/播放的视频源为所有启用订阅的并集（[applySourceSettings]）；
-     * IPTV 直播源始终跟随当前订阅，不随本开关跨订阅合并。关闭恢复「仅当前订阅」语义。
+     * IPTV 直播源始终聚合所有启用订阅的直播源，不随本开关或当前订阅切换。关闭恢复「仅当前订阅」的视频源语义。
      * 无订阅或单订阅时无实际差异。
      */
     fun toggleMergeMultiSource(enabled: Boolean) {
@@ -7102,7 +7082,7 @@ class TvBoxViewModel(
             it.copy(
                 appSettings = settings,
                 source = it.source.copy(
-                    managerMessage = if (enabled) "已开启多订阅合并：首页/搜索将聚合全部启用订阅的视频源（IPTV 直播源仍跟随当前订阅）。" else "已关闭多订阅合并：仅加载当前订阅的视频源。",
+                    managerMessage = if (enabled) "已开启多订阅合并：首页/搜索将聚合全部启用订阅的视频源（IPTV 直播源始终聚合全部启用订阅的直播源）。" else "已关闭多订阅合并：仅加载当前订阅的视频源。",
                 ),
             )
         }
@@ -7285,7 +7265,7 @@ class TvBoxViewModel(
         if (_state.value.screen == TvScreen.Live) refreshLive()
     }
 
-    /** 把当前生效的电视直播源（当前订阅/合并订阅 + 无主手动源）应用到仓库。 */
+    /** 把当前生效的电视直播源（全部启用订阅 + 无主手动源）应用到仓库。 */
     private fun applyLiveSourceConfig(settings: AppSettings) {
         val specs = com.tvbox.app.domain.effectiveLiveSources(settings)
         val defaultKey = settings.liveSourceUrls.getOrNull(settings.liveSourceDefaultIndex)
@@ -7319,7 +7299,7 @@ class TvBoxViewModel(
     }
 
     /**
-     * 按 URL 设置默认直播源（供「默认直播源」列表直接选择当前订阅的直播源）：
+     * 按 URL 设置默认直播源（供「默认直播源」列表直接选择生效直播源）：
      * 空串表示清除默认（合并全部）；URL 已存在于 liveSourceUrls 则复用其下标，
      * 不存在则追加到列表末尾，保证默认项始终能映射到持久化下标。
      */

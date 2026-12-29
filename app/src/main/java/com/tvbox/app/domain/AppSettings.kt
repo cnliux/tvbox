@@ -270,8 +270,8 @@ data class AppSettings(
     val activeSubscriptionId: String = "",
     /**
      * 多订阅合并开关：开启后首页/搜索/播放为所有「启用」订阅的视频源并集（仅点播源/webtv）；
-     * IPTV 直播源始终跟随当前订阅，不随本开关跨订阅合并。关闭（默认）则保持「仅当前订阅」的隔离语义。
-     * 仅当存在多个订阅时才有差异。
+     * IPTV 直播源始终聚合所有启用订阅的直播源，不随本开关或当前订阅切换。
+     * 关闭（默认）则保持「仅当前订阅」的视频源隔离语义。仅当存在多个订阅时才有差异。
      */
     val mergeMultiSourceEnabled: Boolean = false,
     /**

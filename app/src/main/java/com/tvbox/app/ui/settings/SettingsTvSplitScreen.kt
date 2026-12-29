@@ -1,5 +1,6 @@
 package com.tvbox.app.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -143,11 +144,22 @@ fun SettingsTvSplitScreen(
     var confirmClearHistory by remember { mutableStateOf(false) }
     var confirmClearPlaybackStats by remember { mutableStateOf(false) }
     var showBilibiliLogin by remember { mutableStateOf(false) }
+    // 订阅仓库独立页：从「数据源与网络 → 订阅仓库」或概览「管理订阅」进入。
+    var showSubscriptionRepo by remember { mutableStateOf(false) }
 
     if (showBilibiliLogin) {
         BilibiliLoginScreen(
             onBack = { showBilibiliLogin = false },
             onAuthChanged = { actions.onBilibiliAuthChanged() },
+        )
+        return
+    }
+
+    if (showSubscriptionRepo) {
+        SubscriptionRepositoryPageTv(
+            state = state,
+            actions = actions,
+            onBack = { showSubscriptionRepo = false },
         )
         return
     }
@@ -184,7 +196,7 @@ fun SettingsTvSplitScreen(
                 onClearHistory = { confirmClearHistory = true },
                 onClearPlaybackStats = { confirmClearPlaybackStats = true },
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
-                onOpenSources = { selectedCategory = SettingsCategory.Sources },
+                onOpenSubscriptionRepo = { showSubscriptionRepo = true },
             )
         }
     }
@@ -282,7 +294,7 @@ private fun TvSettingsDetailBody(
     onClearHistory: () -> Unit,
     onClearPlaybackStats: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
-    onOpenSources: () -> Unit,
+    onOpenSubscriptionRepo: () -> Unit,
 ) {
     val deviation = settingsCategoryDeviationCount(category, state.appSettings)
     Column(modifier = Modifier.fillMaxSize()) {
@@ -300,13 +312,18 @@ private fun TvSettingsDetailBody(
                         state = state,
                         actions = actions,
                         onOpenBilibiliLogin = onOpenBilibiliLogin,
-                        onOpenSources = onOpenSources,
+                        onOpenSubscriptionRepo = onOpenSubscriptionRepo,
                     )
                     SettingsCategory.General -> TvGeneralDetail(state, actions)
                     SettingsCategory.Playback -> TvPlaybackDetail(state, actions)
                     SettingsCategory.Controls -> TvControlsDetail(state, actions)
                     SettingsCategory.Search -> TvSearchDetail(state, actions)
-                    SettingsCategory.Sources -> TvSourcesDetail(state, actions, onOpenBilibiliLogin)
+                    SettingsCategory.Sources -> TvSourcesDetail(
+                        state = state,
+                        actions = actions,
+                        onOpenBilibiliLogin = onOpenBilibiliLogin,
+                        onOpenSubscriptionRepo = onOpenSubscriptionRepo,
+                    )
                     SettingsCategory.Live -> TvLiveDetail(state, actions)
                     SettingsCategory.Data -> TvDataDetail(state, actions, onClearHistory, onClearPlaybackStats)
                     SettingsCategory.About -> TvAboutDetail(state, actions)
@@ -317,19 +334,21 @@ private fun TvSettingsDetailBody(
 }
 
 /** 电视端概览页：运行概览卡 + 高频快捷入口（遥控焦点按钮）。 */
+private enum class TvQuickSwitchMenu { Subscription, LiveSource }
+
 @Composable
 private fun TvOverviewDetail(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onOpenBilibiliLogin: () -> Unit,
-    onOpenSources: () -> Unit,
+    onOpenSubscriptionRepo: () -> Unit,
 ) {
     val context = LocalContext.current
     val exportScope = androidx.compose.runtime.rememberCoroutineScope()
     var showStorageCleanup by remember { mutableStateOf(false) }
     val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
     val deviation = settingsDeviationCount(state.appSettings)
-    SettingsHeroCard(state = state, onManageSubscription = onOpenSources)
+    SettingsHeroCard(state = state, onManageSubscription = onOpenSubscriptionRepo)
     Spacer(Modifier.height(6.dp))
     val quickSubs = state.appSettings.subscriptionSources
     val quickActiveSub = quickSubs.firstOrNull { it.id == state.appSettings.activeSubscriptionId }
@@ -337,63 +356,124 @@ private fun TvOverviewDetail(
     val quickLiveSources = remember(state.appSettings) {
         com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
     }
+    val quickLiveMeta = state.appSettings.liveSourceMeta
     val quickLiveIndex = state.live.selectedSourceIndex
-    val quickLiveOptions = remember(quickLiveSources) { listOf("") + quickLiveSources.map { it.url } }
-    val quickSelectedLiveUrl = if (quickLiveIndex <= 0) {
-        ""
+    val quickSelectedLiveLabel = if (quickLiveIndex <= 0) {
+        "合并全部"
     } else {
-        quickLiveSources.getOrNull(quickLiveIndex - 1)?.url.orEmpty()
+        quickLiveSources.getOrNull(quickLiveIndex - 1)?.let { spec ->
+            com.tvbox.app.domain.liveSourceLabel(
+                spec.url,
+                quickLiveMeta[com.tvbox.app.domain.liveSourceUrlKey(spec.url)]?.name.orEmpty(),
+                quickLiveIndex - 1,
+            )
+        } ?: "合并全部"
     }
+    var quickMenu by remember { mutableStateOf<TvQuickSwitchMenu?>(null) }
+    val quickSubFocus = rememberDialogReturnFocus(quickMenu == TvQuickSwitchMenu.Subscription)
+    val quickLiveFocus = rememberDialogReturnFocus(quickMenu == TvQuickSwitchMenu.LiveSource)
     TvASection("快捷切换") {
-        if (quickSubs.isEmpty()) {
-            TvARow(title = "订阅源", subtitle = "暂无订阅，可在源管理中导入") {
-                TvFocusButton(text = "管理订阅", onClick = onOpenSources)
-            }
-        } else {
-            TvAChoiceChipsRow(
-                title = "订阅源",
-                subtitle = "切换后 IPTV 直播源跟随当前订阅",
-                options = quickSubs,
-                selected = quickActiveSub ?: quickSubs.first(),
-                label = { it.name.ifBlank { "未命名订阅" } },
-                onSelect = { sub ->
-                    if (sub.id != state.appSettings.activeSubscriptionId) {
-                        actions.switchSubscriptionSource(sub.id)
-                    }
-                },
+        TvARow(
+            title = "订阅源",
+            subtitle = "当前：${quickActiveSub?.name?.ifBlank { "未命名订阅" } ?: "暂无订阅"}",
+        ) {
+            TvFocusButton(
+                text = "切换 ▾",
+                enabled = quickSubs.isNotEmpty() && !state.source.importing,
+                onClick = { quickMenu = TvQuickSwitchMenu.Subscription },
+                modifier = Modifier.focusRequester(quickSubFocus),
             )
         }
         SettingsGroupDivider()
-        if (quickLiveSources.isEmpty()) {
-            TvARow(title = "IPTV 直播源", subtitle = "当前订阅暂无直播源，可在直播源管理中手动添加") {
-                TvFocusButton(text = "直播源管理", onClick = actions::openLiveSourceManager)
-            }
-        } else {
-            TvAChoiceChipsRow(
-                title = "IPTV 直播源",
-                subtitle = "仅当前订阅的直播源；「合并全部」合并其多个直播源频道并去重",
-                options = quickLiveOptions,
-                selected = quickSelectedLiveUrl,
-                label = { url ->
-                    if (url.isBlank()) {
-                        "合并全部"
-                    } else {
-                        quickLiveSources.firstOrNull { it.url == url }?.name?.takeIf { it.isNotBlank() } ?: url
-                    }
-                },
-                onSelect = { url ->
-                    val target = if (url.isBlank()) 0 else quickLiveSources.indexOfFirst { it.url == url } + 1
-                    if (target != quickLiveIndex) actions.selectLiveSourceFromSettings(target)
-                },
-            )
-            SettingsGroupDivider()
-            TvAButtonRow(
-                title = "直播源管理",
-                subtitle = "导入、编辑、测试当前订阅的 IPTV 直播源",
-                text = "管理",
-                onClick = actions::openLiveSourceManager,
+        TvARow(
+            title = "IPTV 直播源",
+            subtitle = "当前：$quickSelectedLiveLabel（聚合全部启用订阅）",
+        ) {
+            TvFocusButton(
+                text = "切换 ▾",
+                onClick = { quickMenu = TvQuickSwitchMenu.LiveSource },
+                modifier = Modifier.focusRequester(quickLiveFocus),
             )
         }
+        SettingsGroupDivider()
+        TvAButtonRow(
+            title = "直播源管理",
+            subtitle = "导入、编辑、测试全部启用订阅的 IPTV 直播源",
+            text = "管理",
+            onClick = actions::openLiveSourceManager,
+        )
+    }
+    if (quickMenu != null) {
+        val menu = quickMenu
+        AlertDialog(
+            onDismissRequest = { quickMenu = null },
+            confirmButton = {
+                TextButton(onClick = { quickMenu = null }) { Text("关闭") }
+            },
+            title = {
+                Text(if (menu == TvQuickSwitchMenu.Subscription) "切换订阅源" else "切换 IPTV 直播源")
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (menu == TvQuickSwitchMenu.Subscription) {
+                        if (quickSubs.isEmpty()) {
+                            Text("暂无订阅，可在订阅仓库中导入", color = TvColors.TextSecondary)
+                        } else {
+                            quickSubs.forEach { sub ->
+                                val selected = sub.id == state.appSettings.activeSubscriptionId
+                                val label = sub.name.ifBlank { "未命名订阅" }
+                                TvFocusButton(
+                                    text = if (selected) "✓ $label" else label,
+                                    selected = selected,
+                                    onClick = {
+                                        quickMenu = null
+                                        if (!selected) actions.switchSubscriptionSource(sub.id)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    } else {
+                        TvFocusButton(
+                            text = if (quickLiveIndex <= 0) "✓ 合并全部" else "合并全部",
+                            selected = quickLiveIndex <= 0,
+                            onClick = {
+                                quickMenu = null
+                                if (quickLiveIndex != 0) actions.selectLiveSourceFromSettings(0)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (quickLiveSources.isEmpty()) {
+                            Text("暂无直播源，可在直播源管理中手动添加", color = TvColors.TextSecondary)
+                        } else {
+                            quickLiveSources.forEachIndexed { index, spec ->
+                                val labelIndex = index + 1
+                                val selected = quickLiveIndex == labelIndex
+                                val label = com.tvbox.app.domain.liveSourceLabel(
+                                    spec.url,
+                                    quickLiveMeta[com.tvbox.app.domain.liveSourceUrlKey(spec.url)]?.name.orEmpty(),
+                                    index,
+                                )
+                                TvFocusButton(
+                                    text = if (selected) "✓ $label" else label,
+                                    selected = selected,
+                                    onClick = {
+                                        quickMenu = null
+                                        if (!selected) actions.selectLiveSourceFromSettings(labelIndex)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
     Spacer(Modifier.height(6.dp))
     TvASection("快捷入口") {
@@ -1140,12 +1220,140 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
 }
 
+/**
+ * TV 订阅仓库独立页：集中管理订阅地址、多订阅合并开关与各订阅的切换/同步/改名/删除，
+ * 不再把这些内容挤在「数据源与网络」详情页里。
+ */
+@Composable
+private fun SubscriptionRepositoryPageTv(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    onBack: () -> Unit,
+) {
+    BackHandler { onBack() }
+    val subs = state.appSettings.subscriptionSources
+    val active = subs.firstOrNull { it.id == state.appSettings.activeSubscriptionId }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TvColors.Background),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 40.dp, end = 40.dp, top = 26.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            TvFocusButton(text = "返回", onClick = onBack)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "订阅仓库",
+                    color = TvColors.TextPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "多订阅合并、切换、同步、改名与删除",
+                    color = TvColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 16.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (state.source.importing) {
+                item(key = "tv-subrepo-status") {
+                    Text(
+                        text = state.source.managerMessage?.takeIf { it.isNotBlank() } ?: "正在切换/同步订阅…",
+                        color = TvColors.Warning,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TvColors.Warning.copy(alpha = 0.12f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+            item(key = "tv-subrepo-address") {
+                TvASection("订阅地址") {
+                    TvARow(
+                        title = active?.name?.takeIf { it.isNotBlank() } ?: "未选择订阅",
+                        subtitle = active?.url?.takeIf { it.isNotBlank() }
+                            ?: "粘贴订阅地址导入后自动设为当前订阅",
+                    )
+                    SettingsGroupDivider()
+                    TvATextEditorRow(
+                        title = "添加 / 更换订阅地址",
+                        subtitle = "支持 JSON / TVBox 格式与加密订阅；同一地址重复导入不会产生副本",
+                        value = "",
+                        onSave = { actions.importSourceConfig(it) },
+                    )
+                }
+            }
+            item(key = "tv-subrepo-list") {
+                TvASection("订阅仓库") {
+                    if (subs.isEmpty()) {
+                        TvARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
+                    } else {
+                        TvASwitchRow(
+                            title = "多订阅合并",
+                            subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
+                                "已开启：首页/搜索将聚合全部启用订阅的视频源（IPTV 聚合全部启用订阅的直播源）"
+                            } else {
+                                "关闭：仅加载当前订阅的视频源（默认）"
+                            },
+                            checked = state.appSettings.mergeMultiSourceEnabled,
+                            onCheckedChange = actions::toggleMergeMultiSource,
+                        )
+                        SettingsGroupDivider()
+                        subs.forEachIndexed { index, sub ->
+                            if (index > 0) SettingsGroupDivider()
+                            TvSubscriptionRepoRow(sub = sub, state = state, actions = actions)
+                        }
+                    }
+                    state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                        SettingsGroupDivider()
+                        TvARow(title = "最近操作", subtitle = message)
+                    }
+                }
+            }
+            item(key = "tv-subrepo-back") {
+                TvFocusButton(text = "返回", onClick = onBack)
+            }
+        }
+    }
+}
+
 @Composable
 private fun TvSourcesDetail(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     onOpenBilibiliLogin: () -> Unit = {},
+    onOpenSubscriptionRepo: () -> Unit = {},
 ) {
+    TvASection("订阅仓库") {
+        val subs = state.appSettings.subscriptionSources
+        TvAButtonRow(
+            title = "管理订阅仓库",
+            subtitle = if (subs.isEmpty()) {
+                "暂无订阅，导入订阅地址后可在此管理"
+            } else {
+                "共 ${subs.size} 个订阅 · 多订阅合并、切换、同步、改名与删除"
+            },
+            text = "管理",
+            onClick = onOpenSubscriptionRepo,
+        )
+        state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            SettingsGroupDivider()
+            TvARow(title = "最近操作", subtitle = message)
+        }
+    }
+    TvSettingsGroupGap()
     TvASection("账号登录") {
         val biliLoggedIn = com.tvbox.app.domain.BilibiliAuth.isLoggedIn()
         TvAButtonRow(
@@ -1158,40 +1366,6 @@ private fun TvSourcesDetail(
             text = if (biliLoggedIn) "已登录" else "扫码登录",
             onClick = onOpenBilibiliLogin,
         )
-    }
-    TvSettingsGroupGap()
-    TvASection("订阅仓库") {
-        val subs = state.appSettings.subscriptionSources
-        TvATextEditorRow(
-            title = "添加 / 更换订阅地址",
-            subtitle = "支持 JSON / TVBox 格式与加密订阅；同一地址重复导入不会产生副本",
-            value = "",
-            onSave = { actions.importSourceConfig(it) },
-        )
-        SettingsGroupDivider()
-        if (subs.isEmpty()) {
-            TvARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
-        } else {
-            TvASwitchRow(
-                title = "多订阅合并",
-                subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
-                    "已开启：首页/搜索将聚合全部启用订阅的视频源（IPTV 跟随当前订阅）"
-                } else {
-                    "关闭：仅加载当前订阅的视频源（默认）"
-                },
-                checked = state.appSettings.mergeMultiSourceEnabled,
-                onCheckedChange = actions::toggleMergeMultiSource,
-            )
-            SettingsGroupDivider()
-            subs.forEachIndexed { index, sub ->
-                if (index > 0) SettingsGroupDivider()
-                TvSubscriptionRepoRow(sub = sub, state = state, actions = actions)
-            }
-        }
-        state.source.managerMessage?.takeIf { it.isNotBlank() }?.let { message ->
-            SettingsGroupDivider()
-            TvARow(title = "最近操作", subtitle = message)
-        }
     }
     TvSettingsGroupGap()
     ParseLinesSectionTv(state = state, actions = actions)
