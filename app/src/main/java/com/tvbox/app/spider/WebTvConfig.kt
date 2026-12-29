@@ -85,6 +85,26 @@ data class WebTvConfig(
                             )
                         }
                     }
+                    "parses", "rules", "proxy" -> if (
+                        element.containsKey("url") || element.containsKey("name") ||
+                        element.containsKey("hosts") || element.containsKey("regex")
+                    ) {
+                        listOf(element)
+                    } else {
+                        element.entries.mapNotNull { (name, value) ->
+                            when (value) {
+                                is JsonObject -> if (value.containsKey("name")) {
+                                    value
+                                } else {
+                                    JsonObject(value + ("name" to JsonPrimitive(name)))
+                                }
+                                is JsonPrimitive -> JsonObject(
+                                    mapOf("name" to JsonPrimitive(name), "url" to value),
+                                )
+                                else -> null
+                            }
+                        }
+                    }
                     else -> listOf(element)
                 }
                 is JsonPrimitive -> listOf(element)

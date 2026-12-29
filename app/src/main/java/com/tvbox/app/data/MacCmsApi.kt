@@ -115,6 +115,7 @@ object MacCmsNetwork {
     /** 分类接口慢源专用：读 15s / 整次 20s，避免 7.5s 默认预算把慢源分类直接判失败。 */
     private val slowContent by lazy {
         HttpClients.content.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
             .build()

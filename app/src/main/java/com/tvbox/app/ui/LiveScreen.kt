@@ -291,6 +291,7 @@ private fun LivePlayerScreen(
 
     fun showChannelList() {
         showLineControl = false
+        showSourceControl = false
         channelPanelStage = 0
         channelListVisible = true
         channelListInteraction++

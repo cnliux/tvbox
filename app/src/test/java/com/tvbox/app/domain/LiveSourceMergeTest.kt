@@ -125,6 +125,18 @@ class LiveSourceMergeTest {
     }
 
     @Test
+    fun persistedSelectionResolvesByNormalizedUrlAndRespectsToggle() {
+        val specs = listOf(
+            LiveSourceSpec(url = "https://a.test/1.m3u", name = "A"),
+            LiveSourceSpec(url = "https://b.test/2.m3u", name = "B"),
+        )
+        assertEquals(1, resolveLiveSourceSelectionIndex(specs, "https://b.test/2.m3u/", persist = true))
+        assertEquals(-1, resolveLiveSourceSelectionIndex(specs, "https://b.test/2.m3u", persist = false))
+        assertEquals(-1, resolveLiveSourceSelectionIndex(specs, "https://missing.test/x.m3u", persist = true))
+        assertEquals(-1, resolveLiveSourceSelectionIndex(specs, "", persist = true))
+    }
+
+    @Test
     fun labelPrefersNameAndFallsBackToFileName() {
         assertEquals("综合", liveSourceLabel("https://a.test/1.m3u", "综合", 0))
         assertEquals("源2 · 2.m3u", liveSourceLabel("https://a.test/2.m3u", "", 1))

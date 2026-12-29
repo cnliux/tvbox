@@ -86,3 +86,18 @@ fun liveSourceLabel(url: String, name: String, index: Int): String {
     val tail = url.substringAfterLast('/').take(18).ifBlank { url.take(18) }
     return "源${index + 1} · $tail"
 }
+
+/**
+ * 解析持久化的 IPTV 订阅选择：关闭持久化或 URL 为空/已不存在时返回 -1（合并全部），
+ * 否则返回该 URL 在当前生效源列表中的下标。
+ */
+fun resolveLiveSourceSelectionIndex(
+    specs: List<LiveSourceSpec>,
+    persistedUrl: String,
+    persist: Boolean,
+): Int {
+    if (!persist) return -1
+    val key = liveSourceUrlKey(persistedUrl)
+    if (key.isBlank()) return -1
+    return specs.indexOfFirst { liveSourceUrlKey(it.url) == key }
+}

@@ -229,6 +229,8 @@ class DataStoreAppSettingsRepositoryTest {
             liveSourceDefaultGroup = "央视",
             mobileOnboarded = true,
             liveSourceDefaultIndex = 3,
+            livePersistSelectedSource = false,
+            liveSelectedSourceUrl = "https://live.example/1.m3u",
             episodeSortReverse = true,
             epgUrl = "https://epg",
             epgCardRows = 5,

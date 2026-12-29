@@ -103,6 +103,8 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putString(SettingsStorageKeys.LIVE_SOURCE_DEFAULT_GROUP, settings.liveSourceDefaultGroup)
     putBoolean(SettingsStorageKeys.MOBILE_ONBOARDED, settings.mobileOnboarded)
     putInt(SettingsStorageKeys.LIVE_SOURCE_DEFAULT_INDEX, settings.liveSourceDefaultIndex)
+    putBoolean(SettingsStorageKeys.LIVE_PERSIST_SELECTED_SOURCE, settings.livePersistSelectedSource)
+    putString(SettingsStorageKeys.LIVE_SELECTED_SOURCE_URL, settings.liveSelectedSourceUrl)
     putBoolean(SettingsStorageKeys.EPISODE_SORT_REVERSE, settings.episodeSortReverse)
     putString(SettingsStorageKeys.EPG_URL, settings.epgUrl)
     putInt(SettingsStorageKeys.EPG_CARD_ROWS, settings.epgCardRows)

@@ -604,11 +604,10 @@ class TvBoxViewModel(
         )
     }
 
-    /** 订阅/合并模式变化后，若当前在直播页则重置选中源并重新加载频道。 */
+    /** 订阅/合并模式变化后，若当前在直播页则按持久化选择重新加载频道。 */
     private fun refreshLiveAfterSourceChange() {
         if (_state.value.screen != TvScreen.Live) return
-        _state.update { it.copy(live = it.live.copy(selectedSourceIndex = -1)) }
-        liveRepository.setSourceSelection(-1)
+        applyLiveSourceConfig(_state.value.appSettings)
         refreshLive()
     }
 
@@ -5101,6 +5100,7 @@ class TvBoxViewModel(
         val labels = liveSourceLabels()
         if (index !in labels.indices) return
         if (index == _state.value.live.selectedSourceIndex) return
+        persistLiveSourceSelection(index)
         val previousGroup = _state.value.let { state ->
             val groups = state.live.channels.map { it.groupName }.distinct()
             groups.getOrNull(state.live.groupIndex - 1)
@@ -5119,6 +5119,53 @@ class TvBoxViewModel(
         }
         liveRepository.setSourceSelection(index - 1)
         refreshLive()
+    }
+
+    /** 设置页快速切换 IPTV 订阅地址：只更新选择与持久化，不跳转直播页。 */
+    fun selectLiveSourceFromSettings(index: Int) {
+        val labels = liveSourceLabels()
+        if (index !in labels.indices) return
+        val current = _state.value
+        val selectedUrl = if (index <= 0) "" else liveRepository.sourceUrls.getOrNull(index - 1).orEmpty()
+        val settings = current.appSettings
+        val updatedSettings = if (settings.livePersistSelectedSource) {
+            settings.copy(liveSelectedSourceUrl = selectedUrl)
+        } else {
+            settings
+        }
+        if (updatedSettings != settings) saveSettings(updatedSettings)
+        _state.update {
+            it.copy(
+                appSettings = updatedSettings,
+                live = it.live.copy(selectedSourceIndex = index),
+            )
+        }
+        liveRepository.setSourceSelection(index - 1)
+    }
+
+    /** 开关「持久保存 IPTV 订阅选择」：关闭时清掉已保存选择，下次启动回到「合并全部」。 */
+    fun updateLivePersistSelectedSource(enabled: Boolean) {
+        val current = _state.value
+        val settings = current.appSettings
+        if (settings.livePersistSelectedSource == enabled) return
+        val selectedIndex = current.live.selectedSourceIndex
+        val selectedUrl = if (selectedIndex <= 0) "" else liveRepository.sourceUrls.getOrNull(selectedIndex - 1).orEmpty()
+        val updated = settings.copy(
+            livePersistSelectedSource = enabled,
+            liveSelectedSourceUrl = if (enabled) selectedUrl else "",
+        )
+        _state.update { it.copy(appSettings = updated) }
+        saveSettings(updated)
+    }
+
+    private fun persistLiveSourceSelection(index: Int) {
+        val settings = _state.value.appSettings
+        if (!settings.livePersistSelectedSource) return
+        val selectedUrl = if (index <= 0) "" else liveRepository.sourceUrls.getOrNull(index - 1).orEmpty()
+        if (settings.liveSelectedSourceUrl == selectedUrl) return
+        val updated = settings.copy(liveSelectedSourceUrl = selectedUrl)
+        _state.update { it.copy(appSettings = updated) }
+        saveSettings(updated)
     }
 
     /** 左右方向键切换订阅地址（循环）。 */
@@ -7235,6 +7282,15 @@ class TvBoxViewModel(
             specs.indexOfFirst { com.tvbox.app.domain.liveSourceUrlKey(it.url) == key }
         } ?: -1
         liveRepository.setSourceSpecs(specs, settings.liveSourceDefaultGroup, defaultIndex)
+        val selectedIndex = com.tvbox.app.domain.resolveLiveSourceSelectionIndex(
+            specs = specs,
+            persistedUrl = settings.liveSelectedSourceUrl,
+            persist = settings.livePersistSelectedSource,
+        )
+        liveRepository.setSourceSelection(selectedIndex)
+        _state.update {
+            it.copy(live = it.live.copy(selectedSourceIndex = if (selectedIndex >= 0) selectedIndex + 1 else -1))
+        }
     }
 
     /** 设置电视直播默认源：为指定下标的源标记为默认（同一时间只有一个默认源）。 */

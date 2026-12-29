@@ -123,6 +123,19 @@ class LegacySettingsSnapshotTest {
     }
 
     @Test
+    fun `写设置回读 IPTV 选择持久化字段`() {
+        val settings = com.tvbox.app.domain.AppSettings(
+            livePersistSelectedSource = false,
+            liveSelectedSourceUrl = "https://live.example/1.m3u",
+        )
+        val preferences = androidx.datastore.preferences.core.mutablePreferencesOf()
+        preferences.writeSettings(settings)
+        val restored = readLegacySettings(LegacySettingsSnapshot(preferences.toSettingsValues()))
+        assertFalse(restored.livePersistSelectedSource)
+        assertEquals("https://live.example/1.m3u", restored.liveSelectedSourceUrl)
+    }
+
+    @Test
     fun `写设置回读自定义 UA 与健康管理往返一致`() {
         val settings = com.tvbox.app.domain.AppSettings(
             customUserAgent = "VLC/3.0.20",

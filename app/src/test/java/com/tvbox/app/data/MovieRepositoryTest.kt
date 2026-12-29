@@ -530,6 +530,24 @@ class MovieRepositoryTest {
     }
 
     @Test
+    fun emptyCategoryResponseWithSuccessCodeFallsBackToVideolist() = runBlocking {
+        val line = line("ty")
+        val repo = repository(listOf(line), mapOf(
+            line.baseUrls.single() to fakeApi { action, _, _, _, _, _ ->
+                if (action == "list") {
+                    MacCmsResponse(code = 1)
+                } else {
+                    MacCmsResponse(
+                        code = 1,
+                        list = listOf(VodDto(vodId = "1", vodName = "片", typeId = 5, typeName = "动漫")),
+                    )
+                }
+            },
+        ))
+        assertEquals(listOf("动漫"), repo.getCategories("ty").map { it.name })
+    }
+
+    @Test
     fun emptyCategoriesAfterPrimaryFailureAreNotCached() = runBlocking {
         val line = line("ty")
         var calls = 0

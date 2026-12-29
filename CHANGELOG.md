@@ -1,3 +1,23 @@
+## v1.0.149
+
+**你会感觉到**：
+
+- 设置页「直播源管理」新增「快速切换 IPTV 订阅」：直接点选「合并全部」或某个 IPTV 地址，不必进入直播页再切。
+- 新增「持久保存 IPTV 订阅选择」开关（默认开启）：开启后下次启动继续使用上次选中的 IPTV 地址；关闭后每次启动回到「合并全部」。
+- 复查并修正了 v1.0.148 的几处逻辑边界：直播浮层互斥、分类接口空响应回退、订阅辅助段对象写法兼容。
+
+### 新增与修复
+
+- IPTV 持久化：`AppSettings` 新增 `livePersistSelectedSource`（默认 true）与 `liveSelectedSourceUrl`（归一化 URL，空串表示合并全部），写入 `SettingsPreferencesCodec` 与 `LegacySettingsSnapshot`；`applyLiveSourceConfig` 按持久化 URL 恢复选择并同步 UI 下标，`selectLiveSource`/`selectLiveSourceFromSettings` 在开启持久化时保存选择，`updateLivePersistSelectedSource` 关闭时清空已保存选择。
+- 设置页快速切换：`LiveSourceSetting` 增加「合并全部」与各 IPTV 地址的可点击列表、当前选中标记、持久化开关；设置页切换只更新选择与持久化，不跳转直播页。
+- 逻辑复查修正：TV `showChannelList` 关闭 IPTV 订阅浮层；手机打开线路/IPTV 面板时互斥关闭另一个；`refreshLiveAfterSourceChange` 不再强制重置为合并全部，而是按持久化选择恢复；`MovieRepository.getCategories` 在 `ac=list` 返回成功码但分类为空时也回退 `ac=videolist`；`WebTvConfig.parse` 支持 `parses`/`rules`/`proxy` 的对象映射写法；分类慢请求客户端连接超时放宽到 5s。
+- 测试：新增 `resolveLiveSourceSelectionIndex` 纯函数与 `LiveSourceMergeTest` 持久化选择用例；扩展 `DataStoreAppSettingsRepositoryTest`/`LegacySettingsSnapshotTest` 持久化往返、`MovieRepositoryTest` 成功码空分类回退。
+
+### 检查
+
+- `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:verifyVersionName`、`:app:verifyVersionCode`、`:app:assembleRelease` 通过。
+- 静态门禁：audit_all（--fail-on P1，仅既有 P2 T-Q22）、pending_todo_lint、check_direct_log、check_action_pins、check_schema、release_checklist 通过。
+
 ## v1.0.148
 
 **你会感觉到**：

@@ -75,6 +75,8 @@ internal object SettingsStorageKeys {
     const val LIVE_SOURCE_DEFAULT_GROUP = "live_source_default_group"
     const val MOBILE_ONBOARDED = "mobile_onboarded"
     const val LIVE_SOURCE_DEFAULT_INDEX = "live_source_default_index"
+    const val LIVE_PERSIST_SELECTED_SOURCE = "live_persist_selected_source"
+    const val LIVE_SELECTED_SOURCE_URL = "live_selected_source_url"
     const val EPISODE_SORT_REVERSE = "episode_sort_reverse"
     const val VIDEO_GRID_COLUMNS = "video_grid_columns"
     const val EPG_URL = "epg_url"
@@ -261,6 +263,8 @@ internal fun readLegacySettings(
         liveSourceDefaultGroup = string(SettingsStorageKeys.LIVE_SOURCE_DEFAULT_GROUP, ""),
         mobileOnboarded = boolean(SettingsStorageKeys.MOBILE_ONBOARDED, false),
         liveSourceDefaultIndex = int(SettingsStorageKeys.LIVE_SOURCE_DEFAULT_INDEX, -1),
+        livePersistSelectedSource = boolean(SettingsStorageKeys.LIVE_PERSIST_SELECTED_SOURCE, true),
+        liveSelectedSourceUrl = string(SettingsStorageKeys.LIVE_SELECTED_SOURCE_URL, ""),
         episodeSortReverse = boolean(SettingsStorageKeys.EPISODE_SORT_REVERSE, false),
         epgUrl = string(SettingsStorageKeys.EPG_URL, ""),
         epgCardRows = quantity(SettingsStorageKeys.EPG_CARD_ROWS, QuantitySettings.EpgCardRows),

@@ -59,6 +59,10 @@ data class AppSettings(
     val tvDlnaRendererEnabled: Boolean = true,
     /** 电视直播默认源在 liveSourceUrls 中的下标；-1 表示无默认，按顺序尝试。 */
     val liveSourceDefaultIndex: Int = -1,
+    /** 是否持久保存当前选中的 IPTV 订阅地址；关闭时每次启动回到「合并全部」。 */
+    val livePersistSelectedSource: Boolean = true,
+    /** 当前选中的 IPTV 订阅地址（归一化 URL）；空串表示「合并全部」。 */
+    val liveSelectedSourceUrl: String = "",
     /** 剧集排序顺序：false=正序（1,2,3…），true=倒序（…,3,2,1）。 */
     val episodeSortReverse: Boolean = false,
     /**

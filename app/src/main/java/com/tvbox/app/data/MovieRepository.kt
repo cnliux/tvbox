@@ -177,16 +177,19 @@ class DefaultMovieRepository(
         val key = "categories:${line.id}"
         categoriesCache.get(key, nowMs())?.let { return@withContext it }
         val primary = try {
-            Result.success(withFallback(line) { api -> api.getCategories().categoriesOrDerived() })
+            Result.success(withFallback(line) { api -> api.getCategories() })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
             Result.failure(error)
         }
-        val primaryCategories = primary.getOrNull().orEmpty()
+        val primaryResponse = primary.getOrNull()
+        val primaryCategories = primaryResponse?.categoriesOrDerived().orEmpty()
+        val shouldFallback = primary.isFailure ||
+            (primaryCategories.isEmpty() && (primaryResponse?.code ?: 0) != 0)
         val categories = if (primaryCategories.isNotEmpty()) {
             primaryCategories
-        } else if (primary.isFailure) {
+        } else if (shouldFallback) {
             // 分类接口失败时退回列表接口：部分 MacCMS 源 ac=list 很慢或只返回 list，
             // 但 ac=videolist 的条目自带 type_id/type_name，可反推出可用分类。
             val fallback = try {
@@ -201,7 +204,7 @@ class DefaultMovieRepository(
                 Result.failure(error)
             }
             val fallbackCategories = fallback.getOrNull().orEmpty()
-            if (fallbackCategories.isEmpty() && fallback.isFailure) {
+            if (fallbackCategories.isEmpty() && primary.isFailure && fallback.isFailure) {
                 throw fallback.exceptionOrNull() ?: primary.exceptionOrNull()!!
             }
             fallbackCategories

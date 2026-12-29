@@ -1315,6 +1315,7 @@ private fun MobileLivePlayerScreen(
                             if (actions.liveSourceLabels().size > 2) {
                                 add(
                                     PlayerChromeAction("IPTV") {
+                                        showLinePanel = false
                                         showSourcePanel = true
                                         chrome.bump()
                                     },
@@ -1350,6 +1351,7 @@ private fun MobileLivePlayerScreen(
                         onPrevious = { actions.playPreviousLiveChannel(); chrome.bump() },
                         onNext = { actions.playNextLiveChannel(); chrome.bump() },
                         onOpenLinePanel = {
+                            showSourcePanel = false
                             showLinePanel = true
                             chrome.bump()
                         },

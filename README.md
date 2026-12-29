@@ -5,7 +5,7 @@
 
 应用本身不内置任何影视源或直播源，只提供播放、解析、管理与同步能力；用户通过订阅地址或配置文件导入自己的源。
 
-构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.148` / `20148`；
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.149` / `20149`；
 用户实际收到的版本以仓库根目录 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
 并启用 R8 full mode 与资源压缩。
 
@@ -96,6 +96,7 @@
 - 「合并全部」模式合并多个直播源的频道：同频道按 `tvgId` 或 `分组|频道名` 合并线路并按 URL 去重，过滤空名、无有效线路与非法 scheme，频道号重排。
 - 选中单个 IPTV 源时只加载该源；单源失败继续尝试其他源，全部失败才报错。
 - 直播源管理页与 IPTV 切换面板提供「测试直播源」：逐个拉取并解析频道数/线路数/分组数，同时给出合并后的频道与线路总数。
+- 设置页「直播源管理」提供「快速切换 IPTV 订阅」：可直接选择「合并全部」或某个 IPTV 地址；「持久保存 IPTV 订阅选择」默认开启，关闭后每次启动回到「合并全部」。
 - 每个频道按「上次播放的线路地址」记忆线路：优先按 URL 精确匹配恢复，源更新导致线路顺序变化时仍回到原线路；旧下标仅作兼容回退。
 - 源自带 EPG（M3U 头部 `url-tvg` 等）取首个成功源；用户显式配置的 EPG 优先级最高。
 
@@ -239,8 +240,8 @@ bash tools/check_schema.sh
 3. 提交并推送 `main`，然后打 tag：
 
 ```powershell
-git tag -a v1.0.148 -m "聚合视频 v1.0.148"
-git push origin v1.0.148
+git tag -a v1.0.149 -m "聚合视频 v1.0.149"
+git push origin v1.0.149
 ```
 
 4. `.github/workflows/release.yml` 由 `v*` tag 触发，校验版本一致后构建签名 APK，

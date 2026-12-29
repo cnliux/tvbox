@@ -66,6 +66,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -2418,39 +2419,104 @@ private fun LiveSourceSetting(
             com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
         }
         if (effectiveSources.isNotEmpty()) {
+            val selectedSourceIndex = state.live.selectedSourceIndex
             Text(
-                text = "当前生效的 IPTV 订阅地址（来自订阅与手动添加）",
+                text = "快速切换 IPTV 订阅",
                 style = MaterialTheme.typography.titleSmall,
                 color = TvColors.TextSecondary,
             )
-            effectiveSources.forEach { spec ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (selectedSourceIndex <= 0) TvColors.AccentSoft.copy(alpha = 0.18f)
+                        else TvColors.SurfaceRaised.copy(alpha = 0.5f),
+                    )
+                    .clickable(role = Role.Button) { actions.selectLiveSourceFromSettings(0) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "合并全部",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selectedSourceIndex <= 0) FontWeight.Bold else FontWeight.Normal,
+                    )
+                    Text(
+                        text = "合并以上多个 IPTV 地址的频道并去重",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvColors.TextSecondary,
+                    )
+                }
+                if (selectedSourceIndex <= 0) {
+                    Text("当前", style = MaterialTheme.typography.labelSmall, color = TvColors.Accent)
+                }
+            }
+            effectiveSources.forEachIndexed { index, spec ->
+                val labelIndex = index + 1
+                val selected = selectedSourceIndex == labelIndex
                 val key = com.tvbox.app.domain.liveSourceUrlKey(spec.url)
                 val result = state.live.sourceTestResults[key]
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (selected) TvColors.AccentSoft.copy(alpha = 0.18f)
+                            else TvColors.SurfaceRaised.copy(alpha = 0.5f),
+                        )
+                        .clickable(role = Role.Button) { actions.selectLiveSourceFromSettings(labelIndex) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = spec.name.ifBlank { spec.url },
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                    )
-                    if (spec.name.isNotBlank()) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = spec.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TvColors.TextSecondary,
+                            text = spec.name.ifBlank { spec.url },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1,
                         )
+                        if (spec.name.isNotBlank()) {
+                            Text(
+                                text = spec.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TvColors.TextSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        if (!result.isNullOrBlank()) {
+                            Text(
+                                text = result,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (result.contains("频道 /")) TvColors.Accent else TvColors.Danger,
+                            )
+                        }
                     }
-                    if (!result.isNullOrBlank()) {
-                        Text(
-                            text = result,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (result.contains("频道 /")) TvColors.Accent else TvColors.Danger,
-                        )
+                    if (selected) {
+                        Text("当前", style = MaterialTheme.typography.labelSmall, color = TvColors.Accent)
                     }
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "持久保存 IPTV 订阅选择",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "关闭后每次启动回到「合并全部」",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvColors.TextSecondary,
+                    )
+                }
+                Switch(
+                    checked = state.appSettings.livePersistSelectedSource,
+                    onCheckedChange = actions::updateLivePersistSelectedSource,
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SettingsActionButton(
@@ -2466,11 +2532,6 @@ private fun LiveSourceSetting(
                     color = TvColors.Accent,
                 )
             }
-            Text(
-                text = "直播页的「合并全部」会把以上多个 IPTV 地址的频道合并去重。",
-                style = MaterialTheme.typography.bodySmall,
-                color = TvColors.TextSecondary,
-            )
         }
 
         // 默认直播源设置区
