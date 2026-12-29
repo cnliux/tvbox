@@ -69,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -139,7 +140,6 @@ import com.tvbox.app.ui.components.HistoryItemCard
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.MoviePosterCard
 import com.tvbox.app.ui.components.PageSurface
-import com.tvbox.app.ui.components.RetryableError
 import com.tvbox.app.ui.components.SkeletonGrid
 import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.history.MobileHistoryScreen
@@ -483,19 +483,6 @@ private fun TvBoxScreen(
         TvScreen.Live -> LiveScreen(state = state, actions = actions)
         TvScreen.PlatformLive -> PlatformLiveScreen(state = state, actions = actions)
         TvScreen.Settings -> SettingsScreen(state = state, actions = actions)
-        TvScreen.AiSearch -> com.tvbox.app.ai.AiSearchScreen(
-            state = state.aiSearch,
-            onQueryChange = actions::updateAiQuery,
-            onSubmit = actions::submitAiSearch,
-            onCandidateClick = actions::openAiCandidate,
-            onGoSearch = actions::openSearch,
-            onImportSource = actions::openVideoSourceManager,
-            onVoiceResult = { text ->
-                actions.updateAiQuery(text)
-                actions.submitAiSearch(text)
-            },
-            onBack = { actions.goBack() },
-        )
         TvScreen.SourceManager -> SourceManagementScreen(state = state, actions = actions)
         TvScreen.LiveSourceManager -> LiveSourceManagementScreen(state = state, actions = actions)
         TvScreen.VideoSourceManager -> VideoSourceManagementScreen(state = state, actions = actions)
@@ -604,6 +591,16 @@ private fun AppUpdateDialog(
             null
         },
     )
+}
+
+/** 首页错误态次要动作：没有任何订阅时引导导入订阅，有订阅但当前无可用源时引导去源管理。 */
+private fun homeErrorSecondaryAction(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+): Pair<String, () -> Unit>? = when {
+    state.allSourceLines.isEmpty() -> "导入订阅" to { actions.openVideoSourceManager() }
+    state.apiLines.isEmpty() -> "去源管理" to { actions.openSourceManager() }
+    else -> null
 }
 
 @Composable
@@ -763,11 +760,16 @@ private fun HomeScreen(
                     text = "正在加载影片",
                     modifier = Modifier.weight(1f),
                 )
-                state.homeError != null -> ErrorState(
-                    message = state.homeError,
-                    onRetry = { actions.refreshHome(forceRefresh = true) },
-                    modifier = Modifier.weight(1f),
-                )
+                state.homeError != null -> {
+                    val secondary = homeErrorSecondaryAction(state, actions)
+                    ErrorState(
+                        message = state.homeError,
+                        onRetry = { actions.refreshHome(forceRefresh = true) },
+                        modifier = Modifier.weight(1f),
+                        secondaryActionLabel = secondary?.first,
+                        onSecondaryAction = secondary?.second,
+                    )
+                }
                 else -> MovieGrid(
                     state = state,
                     gridState = movieGridState,
@@ -1807,180 +1809,199 @@ private fun MobileHomeFeed(
     // 现在滑下去就滚走、腾出海报区，回到顶部时 header 又滚回来，视觉不变但不永久挤压网格。
     val gridSpacing = 8.dp
     val gridPadding = 8.dp
+    var pullRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(state.homeLoading) {
+        if (!state.homeLoading) pullRefreshing = false
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // 手机端每格最小宽度：360~411dp 主流窄屏可放 3 列，480dp 以上自然升到 4 列。
         val capacity = ((maxWidth - gridPadding * 2 + gridSpacing) / (108.dp + gridSpacing))
             .toInt().coerceAtLeast(1)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(capacity),
-            state = movieGridState,
-            contentPadding = PaddingValues(start = gridPadding, top = 0.dp, end = gridPadding, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars),
+        PullToRefreshBox(
+            isRefreshing = pullRefreshing,
+            onRefresh = {
+                pullRefreshing = true
+                actions.refreshHome(forceRefresh = true)
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars),
         ) {
-            // 顶栏：视频源切换 / 搜索 / 设置，作为可滚动 header 的第一块，滑下去就滚走。
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                MobileTopBar(state = state, actions = actions, includeStatusBarInset = false)
-            }
-            // 引导横幅（未永久关闭时才显示）
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                MobileOnboardingBanner(state = state, actions = actions)
-            }
-            // 分类标签行（热播 + 一级分类）
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                CategoryRow(state = state, actions = actions)
-            }
-            // 继续观看横滑卡片
-            val recent = state.continueWatchingItems
-            if (recent.isNotEmpty()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(capacity),
+                state = movieGridState,
+                contentPadding = PaddingValues(start = gridPadding, top = 0.dp, end = gridPadding, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                // 顶栏：视频源切换 / 搜索 / 设置，作为可滚动 header 的第一块，滑下去就滚走。
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "继续观看",
-                            style = mobileType.sectionTitle,
-                            color = TvColors.TextPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        ) {
-                            items(recent, key = { "${it.apiLineId}:${it.movieId}" }) { history ->
-                                HistoryItemCard(
-                                    item = history,
-                                    onClick = { actions.resumeHistory(history, TvScreen.Home) },
-                                    modifier = Modifier.width(140.dp),
-                                )
+                    MobileTopBar(state = state, actions = actions, includeStatusBarInset = false)
+                }
+                // 引导横幅（未永久关闭时才显示）
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    MobileOnboardingBanner(state = state, actions = actions)
+                }
+                // 分类标签行（热播 + 一级分类）
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    CategoryRow(state = state, actions = actions)
+                }
+                // 继续观看横滑卡片
+                val recent = state.continueWatchingItems
+                if (recent.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "继续观看",
+                                style = mobileType.sectionTitle,
+                                color = TvColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            ) {
+                                items(recent, key = { "${it.apiLineId}:${it.movieId}" }) { history ->
+                                    HistoryItemCard(
+                                        item = history,
+                                        onClick = { actions.resumeHistory(history, TvScreen.Home) },
+                                        modifier = Modifier.width(140.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
-            // 提示条
-            state.homeNotice?.let { notice ->
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                        color = TvColors.SurfaceRaised,
-                        shape = RoundedCornerShape(6.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = notice,
-                                modifier = Modifier.weight(1f).padding(start = 14.dp, top = 10.dp, bottom = 10.dp),
-                                color = TvColors.TextSecondary,
-                                style = mobileType.body,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(
-                                onClick = actions::dismissHomeNotice,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text("关闭") }
+                // 提示条
+                state.homeNotice?.let { notice ->
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                            color = TvColors.SurfaceRaised,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = notice,
+                                    modifier = Modifier.weight(1f).padding(start = 14.dp, top = 10.dp, bottom = 10.dp),
+                                    color = TvColors.TextSecondary,
+                                    style = mobileType.body,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TextButton(
+                                    onClick = actions::dismissHomeNotice,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text("关闭") }
+                            }
                         }
                     }
                 }
-            }
-            // 影片标题（信息流归属）
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                val apiLineName = state.selectedApiLine?.name ?: "资源"
-                val totalSuffix = if (state.total > 0) " · 共 ${state.total} 部" else ""
-                val feedTitle = when {
-                    state.isShowingDoubanHot -> "豆瓣热播$totalSuffix"
-                    state.doubanHotFallbackActive -> "$apiLineName 最近更新$totalSuffix"
-                    else -> "$apiLineName$totalSuffix"
-                }
-                Text(
-                    text = feedTitle,
-                    style = mobileType.secondary,
-                    color = TvColors.TextSecondary,
-                    modifier = Modifier.padding(horizontal = 0.dp, vertical = 2.dp),
-                )
-            }
-            when {
-                state.homeLoading -> item(span = { GridItemSpan(maxLineSpan) }) {
-                    // 与真实网格同一套 108dp 最小列宽推导，避免加载完成时列数跳变。
-                    SkeletonGrid(columns = capacity, modifier = Modifier.fillMaxWidth())
-                }
-                state.homeError != null -> item(span = { GridItemSpan(maxLineSpan) }) {
-                    RetryableError(
-                        message = state.homeError.orEmpty(),
-                        onRetry = { actions.refreshHome(forceRefresh = true) },
+                // 影片标题（信息流归属）
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    val apiLineName = state.selectedApiLine?.name ?: "资源"
+                    val totalSuffix = if (state.total > 0) " · 共 ${state.total} 部" else ""
+                    val feedTitle = when {
+                        state.isShowingDoubanHot -> "豆瓣热播$totalSuffix"
+                        state.doubanHotFallbackActive -> "$apiLineName 最近更新$totalSuffix"
+                        else -> "$apiLineName$totalSuffix"
+                    }
+                    Text(
+                        text = feedTitle,
+                        style = mobileType.secondary,
+                        color = TvColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 0.dp, vertical = 2.dp),
                     )
                 }
-                else -> {
-                    // 过滤/屏蔽导致「一条都不剩」时，给一个空态 + 刷新，而不是只剩标题下的空白。
-                    val feedEmpty = if (state.isShowingDoubanHot) hotItems.isEmpty() else state.movies.isEmpty()
-                    if (feedEmpty && !state.homeLoading && !state.loadingMore) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Text(
-                                    text = "当前分类没有可显示的内容",
-                                    style = mobileType.sectionTitle,
-                                    color = TvColors.TextPrimary,
+                when {
+                    state.homeLoading -> item(span = { GridItemSpan(maxLineSpan) }) {
+                        // 与真实网格同一套 108dp 最小列宽推导，避免加载完成时列数跳变。
+                        SkeletonGrid(columns = capacity, modifier = Modifier.fillMaxWidth())
+                    }
+                    state.homeError != null -> item(span = { GridItemSpan(maxLineSpan) }) {
+                        val secondary = homeErrorSecondaryAction(state, actions)
+                        ErrorState(
+                            message = state.homeError.orEmpty(),
+                            onRetry = { actions.refreshHome(forceRefresh = true) },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                            secondaryActionLabel = secondary?.first,
+                            onSecondaryAction = secondary?.second,
+                        )
+                    }
+                    else -> {
+                        // 过滤/屏蔽导致「一条都不剩」时，给一个空态 + 刷新，而不是只剩标题下的空白。
+                        val feedEmpty = if (state.isShowingDoubanHot) hotItems.isEmpty() else state.movies.isEmpty()
+                        if (feedEmpty && !state.homeLoading && !state.loadingMore) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        text = "当前分类没有可显示的内容",
+                                        style = mobileType.sectionTitle,
+                                        color = TvColors.TextPrimary,
+                                    )
+                                    Text(
+                                        text = "可能是分类被屏蔽，或该源此刻没有返回数据",
+                                        style = mobileType.secondary,
+                                        color = TvColors.TextSecondary,
+                                    )
+                                    Button(onClick = { actions.refreshHome(forceRefresh = true) }) {
+                                        Text("刷新")
+                                    }
+                                }
+                            }
+                        }
+                        if (state.isShowingDoubanHot) {
+                            items(hotItems, key = { it.doubanId.ifBlank { it.title } }) { item ->
+                                DoubanHotPosterCard(
+                                    item = item,
+                                    resolving = state.resolvingDoubanHotId == item.doubanId,
+                                    onClick = { actions.openDoubanHotDetail(item) },
                                 )
+                            }
+                        } else {
+                            itemsIndexed(
+                                state.movies,
+                                // 分类页可能返回重复影片（同站同 id），key 必须带下标，否则 Compose 直接崩。
+                                key = { index, movie -> "${movie.apiLineId}-${movie.id}-$index" },
+                            ) { _, movie ->
+                                MoviePosterCard(
+                                    movie = movie,
+                                    onClick = { actions.openDetail(movie.id) },
+                                )
+                            }
+                        }
+                        // 触底自动加载为主；按钮只作遥控器停在末项时的兜底。
+                        if (state.canLoadMore || state.loadingMore) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    LaunchedEffect(state.canLoadMore, state.loadingMore) {
+                                        if (state.canLoadMore && !state.loadingMore) actions.loadNextPage()
+                                    }
+                                    if (state.loadingMore) {
+                                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                    } else {
+                                        Button(onClick = actions::loadNextPage) { Text("加载更多") }
+                                    }
+                                }
+                            }
+                        } else if (state.homeItemCount > 0) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text(
-                                    text = "可能是分类被屏蔽，或该源此刻没有返回数据",
-                                    style = mobileType.secondary,
+                                    text = "已经到底了",
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                                     color = TvColors.TextSecondary,
+                                    style = mobileType.secondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 )
-                                Button(onClick = { actions.refreshHome(forceRefresh = true) }) {
-                                    Text("刷新")
-                                }
                             }
-                        }
-                    }
-                    if (state.isShowingDoubanHot) {
-                        items(hotItems, key = { it.doubanId.ifBlank { it.title } }) { item ->
-                            DoubanHotPosterCard(
-                                item = item,
-                                resolving = state.resolvingDoubanHotId == item.doubanId,
-                                onClick = { actions.openDoubanHotDetail(item) },
-                            )
-                        }
-                    } else {
-                        itemsIndexed(
-                            state.movies,
-                            // 分类页可能返回重复影片（同站同 id），key 必须带下标，否则 Compose 直接崩。
-                            key = { index, movie -> "${movie.apiLineId}-${movie.id}-$index" },
-                        ) { _, movie ->
-                            MoviePosterCard(
-                                movie = movie,
-                                onClick = { actions.openDetail(movie.id) },
-                            )
-                        }
-                    }
-                    // 触底自动加载为主；按钮只作遥控器停在末项时的兜底。
-                    if (state.canLoadMore || state.loadingMore) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                LaunchedEffect(state.canLoadMore, state.loadingMore) {
-                                    if (state.canLoadMore && !state.loadingMore) actions.loadNextPage()
-                                }
-                                if (state.loadingMore) {
-                                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                                } else {
-                                    Button(onClick = actions::loadNextPage) { Text("加载更多") }
-                                }
-                            }
-                        }
-                    } else if (state.homeItemCount > 0) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                text = "已经到底了",
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                                color = TvColors.TextSecondary,
-                                style = mobileType.secondary,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
                         }
                     }
                 }
@@ -2383,23 +2404,28 @@ private fun LiveSourceSetting(
     var defaultGroup by remember(state.appSettings.liveSourceDefaultGroup) {
         mutableStateOf(state.appSettings.liveSourceDefaultGroup)
     }
-    // 本地保存默认源下标，与 state 保持同步（state 在加载时从持久化读取）。
-    var defaultIndex by remember(state.appSettings.liveSourceDefaultIndex) {
-        mutableStateOf(state.appSettings.liveSourceDefaultIndex)
-    }
     var savedMessage by remember { mutableStateOf<String?>(null) }
     // 保存/清空后必须主动收起软键盘并清除焦点：edge-to-edge 下键盘 + 输入法候选栏会
     // 一直盖住页面下半部分，用户看不到也点不到「返回」，表现为「遮挡层无法退出」。
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    // 将当前文本区内容解析为 URL 列表（仅在首次渲染时计算）。
-    val currentUrls = remember(urlsText) {
-        urlsText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+    val effectiveSources = remember(state.appSettings) {
+        com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
     }
-    // 直接用下标取值：indexOf(value) 会匹配到重复 URL 的首次出现，导致高亮错位；
-    // 用户编辑/去重后 defaultIndex 也可能指向错误行，直接按位置判断更安全。
-    val defaultIdx = if (defaultIndex in currentUrls.indices) defaultIndex else -1
+    // 默认源按 URL 对齐当前订阅生效源；指向其它订阅的旧默认视为「合并全部」。
+    val defaultUrlKey = remember(
+        state.appSettings.liveSourceUrls,
+        state.appSettings.liveSourceDefaultIndex,
+        effectiveSources,
+    ) {
+        val key = state.appSettings.liveSourceUrls
+            .getOrNull(state.appSettings.liveSourceDefaultIndex)
+            ?.let { com.tvbox.app.domain.liveSourceUrlKey(it) }
+        key?.takeIf { k ->
+            effectiveSources.any { com.tvbox.app.domain.liveSourceUrlKey(it.url) == k }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -2415,13 +2441,10 @@ private fun LiveSourceSetting(
             maxLines = 8,
         )
 
-        val effectiveSources = remember(state.appSettings) {
-            com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
-        }
         if (effectiveSources.isNotEmpty()) {
             val selectedSourceIndex = state.live.selectedSourceIndex
             Text(
-                text = "快速切换 IPTV 订阅",
+                text = "快速切换直播源",
                 style = MaterialTheme.typography.titleSmall,
                 color = TvColors.TextSecondary,
             )
@@ -2444,7 +2467,7 @@ private fun LiveSourceSetting(
                         fontWeight = if (selectedSourceIndex <= 0) FontWeight.Bold else FontWeight.Normal,
                     )
                     Text(
-                        text = "合并以上多个 IPTV 地址的频道并去重",
+                        text = "合并当前订阅的多个直播源频道并去重",
                         style = MaterialTheme.typography.bodySmall,
                         color = TvColors.TextSecondary,
                     )
@@ -2504,7 +2527,7 @@ private fun LiveSourceSetting(
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "持久保存 IPTV 订阅选择",
+                        text = "持久保存直播源选择",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
@@ -2534,37 +2557,49 @@ private fun LiveSourceSetting(
             }
         }
 
-        // 默认直播源设置区
-        if (currentUrls.isNotEmpty()) {
+        // 默认直播源设置区：只列当前订阅生效的直播源 + 「合并全部」，不跨订阅合并 IPTV 源。
+        if (effectiveSources.isNotEmpty()) {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "默认直播源（优先使用；不可用时自动切换备用源）",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TvColors.TextSecondary,
+                )
+                val mergeSelected = defaultUrlKey.isNullOrBlank()
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (mergeSelected) TvColors.AccentSoft.copy(alpha = 0.15f)
+                            else TvColors.SurfaceRaised.copy(alpha = 0.5f),
+                        )
+                        .clickable(role = Role.Button) { actions.setLiveSourceDefaultUrl("") }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "默认直播源（优先使用；不可用时自动切换备用源）",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TvColors.TextSecondary,
-                    )
-                    if (defaultIdx >= 0) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "取消默认",
+                            text = "合并全部",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (mergeSelected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Text(
+                            text = "合并当前订阅的多个直播源频道并去重",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TvColors.Danger,
-                            modifier = Modifier
-                                // 纯文字按钮原高度约 24dp，补足到 48dp 最小触摸热区。
-                                .heightIn(min = 48.dp)
-                                .clickable(role = Role.Button) {
-                                    actions.clearLiveSourceDefaultIndex()
-                                    defaultIndex = -1
-                                }
-                                .padding(horizontal = 8.dp),
+                            color = TvColors.TextSecondary,
                         )
                     }
+                    Text(
+                        text = if (mergeSelected) "✓ 默认" else "设为默认",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TvColors.Accent,
+                    )
                 }
-                currentUrls.forEachIndexed { idx, url ->
-                    val isDefault = idx == defaultIdx
+                effectiveSources.forEach { spec ->
+                    val isDefault = defaultUrlKey != null &&
+                        com.tvbox.app.domain.liveSourceUrlKey(spec.url) == defaultUrlKey
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2577,7 +2612,7 @@ private fun LiveSourceSetting(
                                     else TvColors.SurfaceRaised.copy(alpha = 0.5f),
                         ) {
                             Text(
-                                text = if (isDefault) "✓ $url" else url,
+                                text = if (isDefault) "✓ ${spec.name.ifBlank { spec.url }}" else spec.name.ifBlank { spec.url },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2,
@@ -2593,10 +2628,7 @@ private fun LiveSourceSetting(
                         } else {
                             SettingsActionButton(
                                 text = "设为默认",
-                                onClick = {
-                                    actions.setLiveSourceDefaultIndexFromDraft(urlsText, idx)
-                                    defaultIndex = idx
-                                },
+                                onClick = { actions.setLiveSourceDefaultUrl(spec.url) },
                             )
                         }
                     }
@@ -2621,15 +2653,9 @@ private fun LiveSourceSetting(
                 text = "保存直播源",
                 onClick = {
                     val urls = urlsText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                    // defaultIndex 是编辑前的位置下标，用户增删行后已不指向同一 URL；
-                    // 直接用它作为 effectiveIdx 可能保存错误的那行为默认。这里保守处理：
-                    // 若 defaultIndex 超出新列表范围则放弃默认（置 -1），避免静默选错行。
-                    // 如需语义级"仍标记原来那行 URL"需改用 URL 内容匹配，但当前场景简单足够。
-                    val effectiveIdx = if (defaultIndex in urls.indices) defaultIndex else -1
-                    if (effectiveIdx != defaultIndex) {
-                        defaultIndex = effectiveIdx
-                    }
-                    actions.updateLiveSourceUrls(urls, defaultGroup, effectiveIdx)
+                    // 默认项按 URL 保留（未传下标时 updateLiveSourceUrls 按 URL 重算），
+                    // 用户增删/重排行后不会静默指到别的源。
+                    actions.updateLiveSourceUrls(urls, defaultGroup)
                     savedMessage = "已保存 ${urls.size} 个直播源"
                     // 保存后立即收起键盘：否则输入法会一直遮住页面与「返回」按钮。
                     keyboardController?.hide()
@@ -2642,7 +2668,6 @@ private fun LiveSourceSetting(
                 onClick = {
                     actions.updateLiveSourceUrls(emptyList(), "", -1)
                     actions.clearLiveSourceDefaultIndex()
-                    defaultIndex = -1
                     urlsText = ""
                     defaultGroup = ""
                     savedMessage = "已清空直播源"
@@ -2822,7 +2847,7 @@ private fun SourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewModel)
             }
             item(key = "source-hub-back", span = { GridItemSpan(maxLineSpan) }) {
                 // 常驻兜底返回：即使软键盘盖住顶部标题栏，滚动到底部仍有一个可点的退出入口。
-                SettingsActionButton(text = "返回设置", onClick = actions::goBack)
+                SettingsActionButton(text = "返回", onClick = actions::goBack)
             }
         }
     }
@@ -3044,7 +3069,7 @@ private fun VideoSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewM
                 }
                 item(key = "video-mgr-back", span = { GridItemSpan(maxLineSpan) }) {
                     // 常驻兜底返回：即使软键盘盖住顶部标题栏，滚动到底部仍可退出。
-                    SettingsActionButton(text = "返回设置", onClick = actions::goBack)
+                    SettingsActionButton(text = "返回", onClick = actions::goBack)
                 }
             }
             // 规范 3：添加接口的入口移出页面顶部，固定在右下角、滚动时永远可见。
@@ -3470,7 +3495,7 @@ private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewMo
                 }
                 item(key = "live-mgr-back", span = { GridItemSpan(maxLineSpan) }) {
                     // 常驻兜底返回：即使软键盘/遮罩盖住顶部标题栏，滚动到底部仍可退出。
-                    SettingsActionButton(text = "返回设置", onClick = actions::goBack)
+                    SettingsActionButton(text = "返回", onClick = actions::goBack)
                 }
             }
             // 规范 3：添加直播源的入口固定在右下角、滚动时永远可见；电视端仍用页内编辑区。
@@ -3631,7 +3656,7 @@ private fun MobileNavScreenContent(
         // 另外 TvBoxScreen 内部已经用同一个 key 注册 SaveableStateProvider，这里不能再包一层，否则 key 重复会崩溃。
         TvScreen.Detail, TvScreen.Player, TvScreen.Settings,
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager,
-        TvScreen.PlatformLive, TvScreen.AiSearch, TvScreen.Favorites -> TvBoxScreen(
+        TvScreen.PlatformLive, TvScreen.Favorites -> TvBoxScreen(
             holder = holder,
             state = state,
             actions = actions,

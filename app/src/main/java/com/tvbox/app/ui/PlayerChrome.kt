@@ -1042,6 +1042,13 @@ private fun PlayerChromeTouch(
                             val seekModifier = if (compact) Modifier.widthIn(min = 64.dp) else Modifier.weight(1f)
                             ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ },
                                 primary = true, modifier = playModifier, horizontalPadding = transferPadding)
+                            // 直播开启 seek 后仍保留换台按钮（此前只在无 seek 分支渲染）。
+                            if (capabilities.channel || capabilities.room) {
+                                ControlButton(if (capabilities.channel) "上一台" else "上一个", { actions.onPrevious(); state.interaction++ },
+                                    modifier = episodeModifier, horizontalPadding = transferPadding)
+                                ControlButton(if (capabilities.channel) "下一台" else "下一个", { actions.onNext(); state.interaction++ },
+                                    modifier = episodeModifier, horizontalPadding = transferPadding)
+                            }
                             if (capabilities.episodes) {
                                 ControlButton("上一集", { actions.onPrevious(); state.interaction++ },
                                     enabled = staticData.episodeIndex > 0, modifier = episodeModifier,

@@ -35,7 +35,7 @@ internal enum class SettingsCategory(
     General("通用与外观", "设备·主题·更新策略", Icons.Filled.Settings),
     Playback("播放与画面", "倍速·解码·跳过片头·音频", Icons.Filled.PlayArrow),
     Controls("手势与控制", "手势·播放器按钮·键位", Icons.Filled.Build),
-    Search("搜索与 AI", "联想·热词·AI 找片", Icons.Filled.Search),
+    Search("搜索", "联想·热词·展示数量", Icons.Filled.Search),
     Sources("数据源与网络", "账号登录·订阅·UA·解析", Icons.AutoMirrored.Filled.List),
     Live("直播", "EPG·选台·清晰度·代理", Icons.Filled.Star),
     Data("历史与数据", "观看记录·存储·备份·家庭", Icons.Filled.Delete),
@@ -120,12 +120,6 @@ internal fun settingsCategoryDeviationCount(
         ).count { it }
 
         SettingsCategory.Search -> listOf(
-            settings.aiSearchEnabled != d.aiSearchEnabled,
-            settings.voiceSearchEnabled != d.voiceSearchEnabled,
-            settings.aiTextRedactionEnabled != d.aiTextRedactionEnabled,
-            settings.aiOnlyTitleYearEnabled != d.aiOnlyTitleYearEnabled,
-            settings.aiMissBehavior != d.aiMissBehavior,
-            settings.aiResultCacheMinutes != d.aiResultCacheMinutes,
             settings.hotWordCount != d.hotWordCount,
             settings.searchSuggestionCount != d.searchSuggestionCount,
             settings.doubanHotPageSize != d.doubanHotPageSize,
@@ -246,13 +240,7 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Controls, "自定义键位绑定", "键位 映射 遥控 key")
     add(SettingsCategory.Controls, "遥控器预设与迁移", "预设 导入 导出 remote")
 
-    // 搜索与 AI
-    add(SettingsCategory.Search, "AI 找片", "ai 智能 搜索 描述")
-    add(SettingsCategory.Search, "语音找片", "语音 识别 voice")
-    add(SettingsCategory.Search, "未命中行为", "AI 未命中 回退")
-    add(SettingsCategory.Search, "文本脱敏上传", "隐私 脱敏 ai")
-    add(SettingsCategory.Search, "只传片名/年份", "隐私 片名 年份 ai")
-    add(SettingsCategory.Search, "结果缓存", "AI 缓存 时长")
+    // 搜索
     add(SettingsCategory.Search, "搜索热词条数", "热词 热门 数量 hot word")
     add(SettingsCategory.Search, "拼音联想条数", "联想 拼音 首字母 建议 suggestion")
     add(SettingsCategory.Search, "豆瓣热播每页条数", "豆瓣 热播 分页 douban")

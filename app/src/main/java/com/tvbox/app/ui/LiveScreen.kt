@@ -50,6 +50,7 @@ import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -205,11 +206,13 @@ private fun LivePlayerScreen(
     val player = playbackHost.player
     // 系统媒体键/耳机线控在应用未获焦时也能控制直播播放。
     rememberPlayerMediaSession(player = player)
-    // 网页遥控：直播无 seek 语义，seek 为空操作；倍速持久化到设置，频道切换走遥控 action。
+    // 网页遥控：直播按播放器可 seek 窗口跳转（不可 seek 时忽略）；倍速持久化到设置，频道切换走遥控 action。
     rememberRemotePlaybackRegistration(
         host = playbackHost,
         control = object : RemotePlaybackRegistry.RemoteControl {
-            override fun seekTo(positionMs: Long) = Unit
+            override fun seekTo(positionMs: Long) {
+                if (player.isCurrentMediaItemSeekable) player.seekTo(positionMs)
+            }
             override fun setSpeed(speed: Float) = actions.updatePlaybackSpeed(PlayerSpeedSetting.clamp(speed))
             override fun setRepeat(enabled: Boolean) = Unit
         },
@@ -280,6 +283,17 @@ private fun LivePlayerScreen(
         promptMessage = message
         promptVisible = true
         promptNonce++
+    }
+    fun seekLiveBy(deltaMs: Long) {
+        if (!player.isCurrentMediaItemSeekable) {
+            showPrompt("当前直播不支持快进/快退")
+            return
+        }
+        val duration = player.duration
+        val max = if (duration == C.TIME_UNSET || duration <= 0L) Long.MAX_VALUE else duration
+        val target = (player.currentPosition + deltaMs).coerceIn(0L, max)
+        player.seekTo(target)
+        showPrompt(if (deltaMs >= 0) "快进 ${deltaMs / 1000} 秒" else "快退 ${-deltaMs / 1000} 秒")
     }
 
     // 解码策略变化会重建播放器（换策略即重连当前线路），轻提示告知用户。
@@ -788,6 +802,7 @@ private fun LivePlayerScreen(
             is LiveRemoteEffect.SourceSwitched -> {
                 if (effect.continuityHint) showPrompt("已切换至备用线路（自动续流中）")
             }
+            is LiveRemoteEffect.SeekBy -> seekLiveBy(effect.deltaMs)
             LiveRemoteEffect.ExitLive -> actions.goBack()
         }
     }
@@ -968,16 +983,6 @@ private fun LivePlayerScreen(
                 }
             }
         }
-        if (promptVisible && promptMessage.isNotBlank()) {
-            LivePrompt(
-                message = promptMessage,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(bottom = 48.dp),
-            )
-        }
-
         if (showUrlOverlay) {
             BackHandler { showUrlOverlay = false }
             LaunchedEffect(showUrlOverlay) {
@@ -1057,6 +1062,8 @@ private fun LivePlayerScreen(
                     showLineControl = false
                     showSourceControl = true
                 },
+                onSeekBack = { seekLiveBy(-FAST_SEEK_STEP_MS) },
+                onSeekForward = { seekLiveBy(FAST_SEEK_STEP_MS) },
             )
         }
         if (showSourceControl) {
@@ -1067,6 +1074,16 @@ private fun LivePlayerScreen(
                     showSourceControl = false
                     if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
                 },
+            )
+        }
+        // 提示绘制在 URL/线路/直播源浮层之后，避免被浮层遮挡。
+        if (promptVisible && promptMessage.isNotBlank()) {
+            LivePrompt(
+                message = promptMessage,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(bottom = 48.dp),
             )
         }
     }

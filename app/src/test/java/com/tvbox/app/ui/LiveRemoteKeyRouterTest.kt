@@ -221,6 +221,17 @@ class LiveRemoteKeyRouterTest {
     }
 
     @Test
+    fun mediaRewindAndFastForwardEmitSeekByEffects() {
+        val back = router.handle(AndroidKeyEvent.KEYCODE_MEDIA_REWIND, KeyEventType.KeyUp, LiveRemoteState())
+        assertEquals(listOf(LiveRemoteEffect.SeekBy(-FAST_SEEK_STEP_MS)), back?.effects)
+        val forward = router.handle(AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEventType.KeyUp, LiveRemoteState())
+        assertEquals(listOf(LiveRemoteEffect.SeekBy(FAST_SEEK_STEP_MS)), forward?.effects)
+        // KeyDown 只消费不执行，避免长按连发重复 seek。
+        val down = router.handle(AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEventType.KeyDown, LiveRemoteState())
+        assertTrue(down?.effects.isNullOrEmpty())
+    }
+
+    @Test
     fun legacyDirectionMappingKeepsLeftRightChannelSwitching() {
         val legacy = LiveRemoteKeyRouter(
             directionMapping = LiveRemoteDirectionMapping.LEFT_RIGHT_CHANNEL,

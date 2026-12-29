@@ -16,7 +16,7 @@ internal object SettingCategoryPalette {
         Color(0xFF5EB0FF) to Color(0xFF16324F), // 通用与外观
         Color(0xFF2EE6A6) to Color(0xFF0E4A33), // 播放与画面
         Color(0xFFB39BFF) to Color(0xFF2A2050), // 手势与控制
-        Color(0xFFFF8FC0) to Color(0xFF4A1E38), // 搜索与 AI
+        Color(0xFFFF8FC0) to Color(0xFF4A1E38), // 搜索
         Color(0xFFFFB340) to Color(0xFF4A350F), // 数据源与网络
         Color(0xFFFF8A5C) to Color(0xFF4A2410), // 直播
         Color(0xFFFF8A8A) to Color(0xFF4A1A22), // 历史与数据

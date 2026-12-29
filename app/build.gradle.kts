@@ -20,14 +20,6 @@ fun configProperty(name: String): String {
         ?: ""
 }
 
-// AI 找片的 Key / Base URL 只从构建期环境变量或 local.properties 读取，
-// 缺失时注入空串；不写进偏好、不进仓库。转义避免 Key 中的引号/反斜杠破坏生成代码。
-fun buildConfigString(value: String): String = "\"${value
-    .replace("\\", "\\\\")
-    .replace("\"", "\\\"")
-    .replace("\n", "\\n")
-    .replace("\r", "\\r")}\""
-
 val releaseStoreFile = configProperty("TVBOX_RELEASE_STORE_FILE")
 val releaseStorePassword = configProperty("TVBOX_RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = configProperty("TVBOX_RELEASE_KEY_ALIAS")
@@ -47,8 +39,8 @@ val hasReleaseSigning = listOf(
 ).all { it.isNotBlank() }
 
 // 版本号统一定义：defaultConfig 与 Release APK 文件名共用。
-val TVBOX_VERSION_NAME = "1.0.149"
-val TVBOX_VERSION_CODE = 20149
+val TVBOX_VERSION_NAME = "1.0.150"
+val TVBOX_VERSION_CODE = 20150
 
 android {
     namespace = "com.tvbox.app"
@@ -61,9 +53,6 @@ android {
         versionCode = TVBOX_VERSION_CODE
         versionName = TVBOX_VERSION_NAME
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // AI 找片：长期 API Key 不再编进 BuildConfig/DEX（可被任意 APK 提取）；
-        // 仅保留可公开的 Base URL，Key 需由后端代理或运行时注入。
-        buildConfigField("String", "AI_BASE_URL", buildConfigString(configProperty("TVBOX_AI_BASE_URL")))
         // ABI 按构建类型分别配置：Release 只发 arm64-v8a，Debug 可选本机 x86。
     }
 

@@ -56,6 +56,7 @@ import com.tvbox.app.domain.SubscriptionHealth
 import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
+import com.tvbox.app.ui.components.ChoiceChips
 import com.tvbox.app.ui.components.DangerConfirmDialog
 import com.tvbox.app.ui.theme.LocalMobileTypography
 import com.tvbox.app.ui.theme.MobileDimens
@@ -221,7 +222,7 @@ internal fun MobileSubscriptionHeroCard(
             }
             if (state.appSettings.mergeMultiSourceEnabled) {
                 Text(
-                    text = "多订阅合并已开启：切换订阅会关闭合并并固定到所选订阅",
+                    text = "多订阅合并已开启：切换订阅会关闭合并并固定到所选订阅（IPTV 始终跟随当前订阅）",
                     color = TvColors.Warning,
                     style = mobileType.secondary,
                 )
@@ -257,6 +258,111 @@ internal fun MobileSubscriptionHeroCard(
                 style = mobileType.secondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 设置首页「快捷切换」卡：直接切换当前订阅源与当前订阅的 IPTV 直播源，
+ * 无需进入二级页面；订阅切换弹层仍由顶部主卡的「切换订阅」入口打开。
+ */
+@Composable
+internal fun MobileQuickSwitchCard(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+) {
+    val mobileType = LocalMobileTypography.current
+    val subs = state.appSettings.subscriptionSources
+    val activeSub = subs.firstOrNull { it.id == state.appSettings.activeSubscriptionId } ?: subs.firstOrNull()
+    val liveSources = remember(state.appSettings) {
+        com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
+    }
+    val selectedLiveIndex = state.live.selectedSourceIndex
+    val shape = RoundedCornerShape(MobileDimens.CardRadius)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(TvColors.Surface)
+            .border(1.dp, TvColors.Border.copy(alpha = 0.6f), shape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "快捷切换",
+                color = TvColors.TextPrimary,
+                style = mobileType.cardTitle,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "直播源管理",
+                color = TvColors.Accent,
+                style = mobileType.chip,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { actions.openLiveSourceManager() }
+                    .padding(horizontal = 8.dp),
+            )
+        }
+        Text(
+            text = "订阅源",
+            color = TvColors.TextSecondary,
+            style = mobileType.secondary,
+        )
+        if (subs.isEmpty()) {
+            Text(
+                text = "暂无订阅，点击上方「切换订阅」导入",
+                color = TvColors.TextTertiary,
+                style = mobileType.secondary,
+            )
+        } else {
+            ChoiceChips(
+                options = subs,
+                selected = activeSub ?: subs.first(),
+                label = { it.name.ifBlank { "未命名订阅" } },
+                onSelect = { sub ->
+                    if (sub.id != state.appSettings.activeSubscriptionId) {
+                        actions.switchSubscriptionSource(sub.id)
+                    }
+                },
+            )
+        }
+        Text(
+            text = "IPTV 直播源（跟随当前订阅）",
+            color = TvColors.TextSecondary,
+            style = mobileType.secondary,
+        )
+        if (liveSources.isEmpty()) {
+            Text(
+                text = "当前订阅暂无直播源，可在直播源管理中手动添加",
+                color = TvColors.TextTertiary,
+                style = mobileType.secondary,
+            )
+        } else {
+            val liveOptions = remember(liveSources) { listOf("") + liveSources.map { it.url } }
+            val selectedLiveUrl = if (selectedLiveIndex <= 0) {
+                ""
+            } else {
+                liveSources.getOrNull(selectedLiveIndex - 1)?.url.orEmpty()
+            }
+            ChoiceChips(
+                options = liveOptions,
+                selected = selectedLiveUrl,
+                label = { url ->
+                    if (url.isBlank()) {
+                        "合并全部"
+                    } else {
+                        liveSources.firstOrNull { it.url == url }?.name?.takeIf { it.isNotBlank() } ?: url
+                    }
+                },
+                onSelect = { url ->
+                    val target = if (url.isBlank()) 0 else liveSources.indexOfFirst { it.url == url } + 1
+                    if (target != selectedLiveIndex) actions.selectLiveSourceFromSettings(target)
+                },
             )
         }
     }
@@ -560,9 +666,9 @@ internal fun MobileSubscriptionSwitcherSheet(
                         )
                         Text(
                             text = if (state.appSettings.mergeMultiSourceEnabled) {
-                                "已开启：首页/搜索/直播聚合全部启用订阅的源"
+                                "已开启：首页/搜索聚合全部启用订阅的视频源（IPTV 跟随当前订阅）"
                             } else {
-                                "关闭：仅加载当前订阅的源"
+                                "关闭：仅加载当前订阅的视频源"
                             },
                             color = TvColors.TextSecondary,
                             style = mobileType.secondary,

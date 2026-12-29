@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -237,6 +238,17 @@ fun DetailScreen(
                                                     // 有进度时直接告诉用户会从哪里接着播，避免"点了却从头上开始"的困惑。
                                                     Text(if (resumeMs > 0L) "继续播放 ${formatPlayerTime(resumeMs)}" else "立即播放")
                                                 }
+                                                if (!canPlay) {
+                                                    Text(
+                                                        text = "当前线路暂无可用剧集，请切换其他线路",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = TvColors.TextSecondary,
+                                                        textAlign = TextAlign.End,
+                                                        modifier = Modifier
+                                                            .padding(top = 6.dp)
+                                                            .widthIn(max = 240.dp),
+                                                    )
+                                                }
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(
@@ -351,7 +363,7 @@ private fun MobileDetailContent(
                         )
                     }
                     Text(
-                        text = movie.name,
+                        text = "影片详情",
                         style = type.cardTitle,
                         color = TvColors.TextPrimary,
                         maxLines = 1,
@@ -413,6 +425,14 @@ private fun MobileDetailContent(
                         maxLines = 2,
                         textAlign = TextAlign.Center,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!canPlay) {
+                    Text(
+                        text = "当前线路暂无可用剧集，请切换其他线路",
+                        style = type.secondary,
+                        color = TvColors.TextSecondary,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))

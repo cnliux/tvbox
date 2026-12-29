@@ -198,8 +198,6 @@ enum class TvScreen {
     Live,
     PlatformLive,
     Settings,
-    /** AI 找片：只返回候选片名，点击候选后才进入当前源搜索。 */
-    AiSearch,
     SourceManager,
     LiveSourceManager,
     VideoSourceManager,
@@ -348,10 +346,6 @@ data class TvBoxUiState(
     val live: LiveUiState = LiveUiState(),
     val platformLive: PlatformLiveUiState = PlatformLiveUiState(),
     val update: UpdateUiState = UpdateUiState(),
-    /** AI 找片页面状态：仅由 ViewModel 驱动，页面不自行发请求。 */
-    val aiSearch: com.tvbox.app.ai.AiSearchUiState = com.tvbox.app.ai.AiSearchUiState(),
-    /** S1-04：无 key 构建不暴露 AI 入口，避免「点了就报错」的半成品按钮。 */
-    val aiSearchAvailable: Boolean = false,
     val appSettings: AppSettings = AppSettings(),
     /** 当前 webtv 配置里的点播弹幕模板（`danmaku` 字段），空表示未配置/该订阅无弹幕。 */
     val webTvDanmakuTemplate: String = "",
@@ -501,15 +495,6 @@ class TvBoxViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(TvBoxUiState())
     val state: StateFlow<TvBoxUiState> = _state.asStateFlow()
-
-    /** AI 找片仓库懒创建：JVM 单测不触发网络栈初始化。 */
-    private val aiSearchRepository by lazy { com.tvbox.app.ai.AiSearchRepository() }
-    private var aiSearchJob: kotlinx.coroutines.Job? = null
-
-    init {
-        // S1-04：无 key 构建直接隐藏 AI 入口，不展示「点了就报错」的死按钮。
-        _state.update { it.copy(aiSearchAvailable = aiSearchRepository.apiKeyConfigured) }
-    }
 
     /** 追更/收藏存储懒创建：JVM 单测无 Android Context 时不触发。 */
     private val followEntryStore by lazy { com.tvbox.app.data.FollowEntryStore(appContext) }
@@ -1112,7 +1097,20 @@ class TvBoxViewModel(
         if (_state.value.selectedApiLineId == apiLineId) return
         // 切源后旧的热播解析结果归属旧源，不能继续跳详情。
         cancelDoubanHotResolve()
-        val settings = _state.value.appSettings.copy(homeApiLineId = apiLineId)
+        val currentSettings = _state.value.appSettings
+        // 视频源唯一归属某个启用订阅且该订阅带直播源时，联动把当前订阅切过去，
+        // 让 IPTV 源跟随新订阅；归属多个订阅或无归属时保持当前订阅不变。
+        val owner = com.tvbox.app.domain.subscriptionOwningVideoLine(
+            currentSettings.subscriptionSources,
+            apiLineId,
+        )
+        val followOwner = owner != null &&
+            owner.liveUrls.isNotEmpty() &&
+            owner.id != currentSettings.activeSubscriptionId
+        val settings = currentSettings.copy(
+            homeApiLineId = apiLineId,
+            activeSubscriptionId = if (followOwner) owner.id else currentSettings.activeSubscriptionId,
+        )
         saveSettings(settings)
         _state.update {
             it.copy(
@@ -1134,6 +1132,10 @@ class TvBoxViewModel(
                 total = 0,
                 homeError = null,
             )
+        }
+        if (followOwner) {
+            applyLiveSourceConfig(settings)
+            refreshLiveAfterSourceChange()
         }
         refreshHome()
     }
@@ -1157,9 +1159,16 @@ class TvBoxViewModel(
         loadHomePage(reset = false, forceRefresh = current.homeNotice != null)
     }
 
+    private fun cancelDetailLoads() {
+        historyResumeJob?.cancel()
+        detailJob?.cancel()
+        detailSourceTestJob?.cancel()
+    }
+
     fun openHome() {
         // 热播解析是「点卡片后异步搜片再跳详情」，用户已主动回首页时不能再被带回详情页。
         cancelDoubanHotResolve()
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.Home,
@@ -1173,6 +1182,7 @@ class TvBoxViewModel(
     }
 
     fun openSearch() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.Search,
@@ -1298,6 +1308,7 @@ class TvBoxViewModel(
     }
 
     fun openLive() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.Live,
@@ -1313,6 +1324,7 @@ class TvBoxViewModel(
     }
 
     fun openPlatformLive() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.PlatformLive,
@@ -1329,6 +1341,7 @@ class TvBoxViewModel(
     }
 
     fun openSettings() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.Settings,
@@ -1384,79 +1397,22 @@ class TvBoxViewModel(
         _state.update { it.copy(showHealthPanel = false) }
     }
 
-    /** 打开 AI 找片：入口只在设置项开启时可见；Key 状态只读展示。 */
-    fun openAiSearch() {
-        if (!_state.value.appSettings.aiSearchEnabled) return
+    fun openSourceManager() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
-                screen = TvScreen.AiSearch,
-                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.AiSearch } ?: TvScreen.Home,
-                aiSearch = com.tvbox.app.ai.AiSearchUiState(
-                    voiceEnabled = it.appSettings.voiceSearchEnabled,
-                    keySourceLabel = aiSearchRepository.apiKeySourceLabel(),
-                    missBehavior = com.tvbox.app.ai.AiMissBehavior.fromStorageKey(it.appSettings.aiMissBehavior),
-                ),
+                screen = TvScreen.SourceManager,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.SourceManager } ?: TvScreen.Home,
             )
         }
     }
 
-    fun updateAiQuery(query: String) {
-        _state.update { it.copy(aiSearch = it.aiSearch.copy(query = query, errorMessage = null)) }
-    }
-
-    /** 提交 AI 检索：只更新候选列表，失败给出可读原因，不跳播放器。 */
-    fun submitAiSearch(query: String = _state.value.aiSearch.query) {
-        aiSearchJob?.cancel()
-        _state.update {
-            it.copy(aiSearch = it.aiSearch.copy(query = query, loading = true, errorMessage = null))
-        }
-        aiSearchJob = viewModelScope.launch {
-            val config = com.tvbox.app.ai.AiSearchConfig.from(_state.value.appSettings)
-            runCatching { aiSearchRepository.search(query, config) }
-                .onSuccess { result ->
-                    _state.update { state ->
-                        state.copy(
-                            aiSearch = state.aiSearch.copy(
-                                candidates = result.candidates,
-                                loading = false,
-                                errorMessage = if (result.candidates.isEmpty()) {
-                                    "未找到候选，${if (result.missBehavior == com.tvbox.app.ai.AiMissBehavior.Search) "已切换到普通搜索" else "可换个描述再试"}"
-                                } else null,
-                            ),
-                        )
-                    }
-                    if (result.candidates.isEmpty() && result.missBehavior == com.tvbox.app.ai.AiMissBehavior.Search) {
-                        openSearch()
-                    }
-                }
-                .onFailure { error ->
-                    _state.update { state ->
-                        state.copy(
-                            aiSearch = state.aiSearch.copy(
-                                loading = false,
-                                errorMessage = error.message ?: "AI 找片失败，请稍后重试",
-                            ),
-                        )
-                    }
-                }
-        }
-    }
-
-    /** 点候选卡片：把片名填入普通搜索并触发查询，不直接播放。 */
-    fun openAiCandidate(title: String) {
-        updateSearchQuery(title)
-        openSearch()
-        submitSearch()
-    }
-
-    fun openSourceManager() {
-        _state.update { it.copy(screen = TvScreen.SourceManager) }
-    }
-
     fun openLiveSourceManager() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.LiveSourceManager,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.LiveSourceManager } ?: TvScreen.Settings,
                 live = it.live.copy(channels = emptyList(), error = null),
             )
         }
@@ -1470,7 +1426,13 @@ class TvBoxViewModel(
     }
 
     fun openVideoSourceManager() {
-        _state.update { it.copy(screen = TvScreen.VideoSourceManager) }
+        cancelDetailLoads()
+        _state.update {
+            it.copy(
+                screen = TvScreen.VideoSourceManager,
+                navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.VideoSourceManager } ?: TvScreen.Settings,
+            )
+        }
     }
 
     fun refreshLive() {
@@ -1716,6 +1678,7 @@ class TvBoxViewModel(
     }
 
     fun openHistory() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.History,
@@ -1726,6 +1689,7 @@ class TvBoxViewModel(
     }
 
     fun openFavorites() {
+        cancelDetailLoads()
         _state.update {
             it.copy(
                 screen = TvScreen.Favorites,
@@ -1946,7 +1910,6 @@ class TvBoxViewModel(
         TvScreen.Live -> "电视直播"
         TvScreen.PlatformLive -> "平台直播"
         TvScreen.Settings -> "设置"
-        TvScreen.AiSearch -> "AI 找片"
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager -> "源管理"
     }
 
@@ -2035,7 +1998,7 @@ class TvBoxViewModel(
         when (key) {
             "back" -> return goBack().let { "已返回上一页。" }
             "home" -> {
-                _state.update { it.copy(screen = TvScreen.Home) }
+                openHome()
                 return "电视已回到首页。"
             }
             "menu" -> { goBack(); return "" }
@@ -2363,7 +2326,7 @@ class TvBoxViewModel(
                 "已返回上一页。"
             }
             "remote-home" -> {
-                _state.update { it.copy(screen = TvScreen.Home) }
+                openHome()
                 "电视已回到首页。"
             }
             "favorites-import" -> {
@@ -2913,11 +2876,17 @@ class TvBoxViewModel(
      */
     fun openEpgReminderChannel(reminder: EpgReminder) {
         consumePendingEpgReminder()
+        cancelDetailLoads()
         val channels = _state.value.live.channels
         val index = channels.indexOfFirst { EpgReminderPolicy.channelKeyOf(it) == reminder.channelKey }
         if (index >= 0) {
             selectLiveChannel(index)
-            _state.update { it.copy(screen = TvScreen.Live) }
+            _state.update {
+                it.copy(
+                    screen = TvScreen.Live,
+                    navigationReturnScreen = it.screen.takeIf { from -> from != TvScreen.Live } ?: TvScreen.Home,
+                )
+            }
         } else {
             pendingEpgReminderChannelKey = reminder.channelKey
             openLive()
@@ -2969,7 +2938,6 @@ class TvBoxViewModel(
             TvScreen.History -> TvScreen.History
             TvScreen.Favorites -> TvScreen.Favorites
             TvScreen.Settings -> TvScreen.Settings
-            TvScreen.AiSearch -> TvScreen.AiSearch
             TvScreen.Detail -> current.detailReturnScreen
             else -> TvScreen.Home
         }
@@ -3165,13 +3133,27 @@ class TvBoxViewModel(
                 0,
                 (selectedSource?.episodes?.lastIndex ?: 0).coerceAtLeast(0),
             )
+            val resolvedStartPositionMs = if (
+                selectedSourceIndex != requestedSourceIndex || selectedEpisodeIndex != requestedEpisodeIndex
+            ) {
+                movie?.let { m ->
+                    resumePositionForEpisode(
+                        movie = m,
+                        historyItems = state.historyItems,
+                        sourceIndex = selectedSourceIndex,
+                        episodeIndex = selectedEpisodeIndex,
+                    )
+                } ?: 0L
+            } else {
+                startPositionMs.coerceAtLeast(0L)
+            }
             state.copy(
                 screen = TvScreen.Player,
                 selectedSourceIndex = selectedSourceIndex,
                 selectedEpisodeIndex = selectedEpisodeIndex,
                 playerSourceIndex = selectedSourceIndex,
                 playerEpisodeIndex = selectedEpisodeIndex,
-                playerStartPositionMs = startPositionMs.coerceAtLeast(0L),
+                playerStartPositionMs = resolvedStartPositionMs,
                 playerPlayWhenReady = true,
             )
         }
@@ -3236,6 +3218,7 @@ class TvBoxViewModel(
             state.copy(
                 screen = TvScreen.Player,
                 detailMovie = synthetic,
+                detailReturnScreen = state.screen.takeIf { it != TvScreen.Player } ?: state.detailReturnScreen,
                 selectedSourceIndex = 0,
                 selectedEpisodeIndex = 0,
                 playerSourceIndex = 0,
@@ -3299,7 +3282,9 @@ class TvBoxViewModel(
                 val movie = primary
                     ?: repository.resolveMovieOnAlternativeLine(item.apiLineId, item.movieName)
                 if (movie == null) {
-                    _state.update { it.copy(detailLoading = false, detailError = "原源不可用且未找到同名影片，请稍后重试或从搜索打开") }
+                    if (_state.value.screen == TvScreen.Detail) {
+                        _state.update { it.copy(detailLoading = false, detailError = "原源不可用且未找到同名影片，请稍后重试或从搜索打开") }
+                    }
                     return@launch
                 }
                 if (primary == null) {
@@ -3314,6 +3299,7 @@ class TvBoxViewModel(
                         )
                     }.onSuccess { history -> _state.update { it.copy(historyItems = history) } }
                 }
+                if (_state.value.screen != TvScreen.Detail) return@launch
                 val (sourceIndex, episodeIndex) = resolveHistoryPosition(movie, item)
                 _state.update {
                     it.copy(
@@ -3350,7 +3336,7 @@ class TvBoxViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                if (!opened) _state.update {
+                if (!opened && _state.value.screen == TvScreen.Detail) _state.update {
                     it.copy(detailLoading = false, detailError = "续播加载失败，请稍后重试或从搜索重新打开影片")
                 }
             }
@@ -3530,10 +3516,17 @@ class TvBoxViewModel(
         return true
     }
 
+    /** 统一重置直播运行态：换台/换线/换源/重载频道后旧线路的容错与节流状态不再生效。 */
+    private fun resetLiveChannelRuntimeState() {
+        liveStallRetries = 0
+        autoSwitchThrottle = resetAutoSwitchThrottle()
+        lastExhaustedChannelNumber = null
+        liveLineStartAtMs = System.currentTimeMillis()
+    }
+
     fun playNextLiveChannel() {
         if (!allowManualLiveSwitch()) return
-        lastExhaustedChannelNumber = null
-        autoSwitchThrottle = resetAutoSwitchThrottle()
+        resetLiveChannelRuntimeState()
         _state.update { state ->
             val channels = state.live.channels
             if (channels.isEmpty()) return@update state
@@ -3552,8 +3545,7 @@ class TvBoxViewModel(
 
     fun playPreviousLiveChannel() {
         if (!allowManualLiveSwitch()) return
-        lastExhaustedChannelNumber = null
-        autoSwitchThrottle = resetAutoSwitchThrottle()
+        resetLiveChannelRuntimeState()
         _state.update { state ->
             val channels = state.live.channels
             if (channels.isEmpty()) return@update state
@@ -4179,14 +4171,8 @@ class TvBoxViewModel(
                 playerHiddenControlsBySurface = d.playerHiddenControlsBySurface,
                 remoteKeyBindings = d.remoteKeyBindings,
             )
-            // 找片与 AI：AI / 语音 / 脱敏 / 未命中 / 缓存（手机端 SearchDetail 展示的标量字段）。
+            // 搜索展示：热词 / 联想 / 豆瓣 / 历史保留（手机端 SearchDetail 展示的标量字段）。
             "Search" -> current.copy(
-                aiSearchEnabled = d.aiSearchEnabled,
-                voiceSearchEnabled = d.voiceSearchEnabled,
-                aiTextRedactionEnabled = d.aiTextRedactionEnabled,
-                aiOnlyTitleYearEnabled = d.aiOnlyTitleYearEnabled,
-                aiMissBehavior = d.aiMissBehavior,
-                aiResultCacheMinutes = d.aiResultCacheMinutes,
                 hotWordCount = d.hotWordCount,
                 searchSuggestionCount = d.searchSuggestionCount,
                 doubanHotPageSize = d.doubanHotPageSize,
@@ -4279,9 +4265,7 @@ class TvBoxViewModel(
         val channel = state.live.channels.getOrNull(state.live.channelIndex) ?: return false
         val lines = channel.lines
         if (lines.size <= 1) return false
-        liveStallRetries = 0
-        autoSwitchThrottle = resetAutoSwitchThrottle()
-        liveLineStartAtMs = System.currentTimeMillis()
+        resetLiveChannelRuntimeState()
         val newIndex = (state.live.lineIndex + 1) % lines.size
         TLog.i(VM_LIVE_LOG_TAG) { "【手动切换线路】next channel=${channel.name}, from=${state.live.lineIndex}, to=$newIndex, url=${logSafeUrl(lines[newIndex].url)}" }
         _state.update {
@@ -4297,9 +4281,7 @@ class TvBoxViewModel(
         val channel = state.live.channels.getOrNull(state.live.channelIndex) ?: return false
         val lines = channel.lines
         if (lines.size <= 1) return false
-        liveStallRetries = 0
-        autoSwitchThrottle = resetAutoSwitchThrottle()
-        liveLineStartAtMs = System.currentTimeMillis()
+        resetLiveChannelRuntimeState()
         val previousIndex = if (state.live.lineIndex <= 0) lines.lastIndex else state.live.lineIndex - 1
         TLog.i(VM_LIVE_LOG_TAG) { "【手动切换线路】previous channel=${channel.name}, from=${state.live.lineIndex}, to=$previousIndex, url=${logSafeUrl(lines[previousIndex].url)}" }
         _state.update {
@@ -4442,8 +4424,7 @@ class TvBoxViewModel(
         val channel = state.live.channels.getOrNull(state.live.channelIndex) ?: return
         if (lineIndex !in channel.lines.indices) return
         if (lineIndex == state.live.lineIndex) return
-        liveStallRetries = 0
-        autoSwitchThrottle = resetAutoSwitchThrottle()
+        resetLiveChannelRuntimeState()
         TLog.i(VM_LIVE_LOG_TAG) { "【手动切换线路】select channel=${channel.name}, from=${state.live.lineIndex}, to=$lineIndex, url=${logSafeUrl(channel.lines[lineIndex].url)}" }
         _state.update { it.copy(live = it.live.copy(lineIndex = lineIndex)) }
         rememberLiveLine(channel, lineIndex)
@@ -4466,6 +4447,7 @@ class TvBoxViewModel(
             liveStallRetries += 1
             if (liveStallRetries < LIVE_STALL_RETRY_BEFORE_SWITCH) {
                 TLog.w(VM_LIVE_LOG_TAG) { "【自动容错】reason=$reason 第 $liveStallRetries/$LIVE_STALL_RETRY_BEFORE_SWITCH 次原地重连当前线路 ${state.live.lineIndex + 1}" }
+                liveLineStartAtMs = System.currentTimeMillis()
                 _state.update { it.copy(live = it.live.copy(reconnectNonce = it.live.reconnectNonce + 1)) }
                 return true
             }
@@ -4476,6 +4458,7 @@ class TvBoxViewModel(
         val autoSwitchGate = gateAutoSwitch(autoSwitchThrottle, System.currentTimeMillis())
         if (autoSwitchGate is AutoSwitchGate.Defer) {
             TLog.i(VM_LIVE_LOG_TAG) { "【自动容错】退避窗口内暂不切线路，${autoSwitchGate.retryAfterMs}ms 后可再切，先原地重连" }
+            liveLineStartAtMs = System.currentTimeMillis()
             _state.update { it.copy(live = it.live.copy(reconnectNonce = it.live.reconnectNonce + 1)) }
             return true
         }
@@ -4500,6 +4483,7 @@ class TvBoxViewModel(
             TLog.w(VM_LIVE_LOG_TAG) { "【自动容错】频道 ${channel.name} 所有线路已用尽，停止切换" }
             return false
         }
+        liveLineStartAtMs = System.currentTimeMillis()
         _state.update { it.copy(live = it.live.copy(lineIndex = nextIndex)) }
         if (reason == LiveLineFallbackReason.Error) {
             rememberLiveLine(channel, nextIndex)
@@ -4510,6 +4494,7 @@ class TvBoxViewModel(
 
     /** 播放中断后的原地重连（不换线路）：bump nonce 让播放页对当前 URL 重新 prepare。 */
     fun reconnectLiveLine() {
+        liveLineStartAtMs = System.currentTimeMillis()
         _state.update { it.copy(live = it.live.copy(reconnectNonce = it.live.reconnectNonce + 1)) }
     }
 
@@ -4807,8 +4792,7 @@ class TvBoxViewModel(
     }
 
     fun selectLiveChannel(index: Int) {
-        liveStallRetries = 0
-        lastExhaustedChannelNumber = null
+        resetLiveChannelRuntimeState()
         _state.update { state ->
             val channels = state.live.channels
             if (channels.isEmpty()) return@update state
@@ -4835,6 +4819,7 @@ class TvBoxViewModel(
      * 并恢复该频道上次成功播放的线路。
      */
     fun selectLiveGroup(index: Int) {
+        resetLiveChannelRuntimeState()
         _state.update { state ->
             val channels = state.live.channels
             val groups = channels.map { it.groupName }.distinct()
@@ -5107,8 +5092,7 @@ class TvBoxViewModel(
         }
         pendingLiveGroupRestore = previousGroup
         // 切订阅后旧源的容错/换台记忆不应继续生效，否则新源同号频道会被误判为已耗尽。
-        liveStallRetries = 0
-        lastExhaustedChannelNumber = null
+        resetLiveChannelRuntimeState()
         _state.update {
             it.copy(
                 live = it.live.copy(
@@ -5125,6 +5109,7 @@ class TvBoxViewModel(
     fun selectLiveSourceFromSettings(index: Int) {
         val labels = liveSourceLabels()
         if (index !in labels.indices) return
+        resetLiveChannelRuntimeState()
         val current = _state.value
         val selectedUrl = if (index <= 0) "" else liveRepository.sourceUrls.getOrNull(index - 1).orEmpty()
         val settings = current.appSettings
@@ -5247,6 +5232,7 @@ class TvBoxViewModel(
         platformLiveLatencyMeasuring = true
         _state.update { it.copy(platformLive = it.platformLive.copy(latencyMeasuring = true)) }
         viewModelScope.launch {
+            try {
             val baseHeaders = stream.headers
             coroutineScope {
                 candidates.forEachIndexed { index, candidate ->
@@ -5284,8 +5270,10 @@ class TvBoxViewModel(
                     }
                 }
             }
-            platformLiveLatencyMeasuring = false
-            _state.update { it.copy(platformLive = it.platformLive.copy(latencyMeasuring = false)) }
+            } finally {
+                platformLiveLatencyMeasuring = false
+                _state.update { it.copy(platformLive = it.platformLive.copy(latencyMeasuring = false)) }
+            }
         }
     }
 
@@ -5599,6 +5587,7 @@ class TvBoxViewModel(
     fun savePlaybackProgress(positionMs: Long, durationMs: Long, snapshot: TvBoxUiState = _state.value) {
         val current = snapshot
         val movie = current.detailMovie ?: return
+        if (movie.apiLineId == "external") return
         val source = movie.playSources.getOrNull(current.playerSourceIndex) ?: return
         val episode = source.episodes.getOrNull(current.playerEpisodeIndex) ?: return
         if (episode.url.isBlank()) return
@@ -5658,7 +5647,6 @@ class TvBoxViewModel(
             TvScreen.Live -> refreshLive()
             TvScreen.PlatformLive -> retryPlatformLiveChannel()
             TvScreen.Settings -> checkForAppUpdate(showError = true)
-            TvScreen.AiSearch -> Unit
             TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager -> Unit
         }
     }
@@ -5669,12 +5657,22 @@ class TvBoxViewModel(
         val current = _state.value
         return when (current.screen) {
             TvScreen.Player -> {
+                val external = current.detailMovie?.apiLineId == "external"
                 _state.update {
-                    it.copy(
-                        screen = TvScreen.Detail,
-                        selectedSourceIndex = it.playerSourceIndex,
-                        selectedEpisodeIndex = it.playerEpisodeIndex,
-                    )
+                    if (external) {
+                        it.copy(
+                            screen = it.detailReturnScreen,
+                            detailMovie = null,
+                            detailLoading = false,
+                            detailError = null,
+                        )
+                    } else {
+                        it.copy(
+                            screen = TvScreen.Detail,
+                            selectedSourceIndex = it.playerSourceIndex,
+                            selectedEpisodeIndex = it.playerEpisodeIndex,
+                        )
+                    }
                 }
                 true
             }
@@ -5689,7 +5687,7 @@ class TvBoxViewModel(
                 _state.update { it.copy(screen = it.navigationReturnScreen) }
                 true
             }
-            TvScreen.History, TvScreen.Favorites, TvScreen.Settings, TvScreen.AiSearch -> {
+            TvScreen.History, TvScreen.Favorites, TvScreen.Settings -> {
                 _state.update { it.copy(screen = it.navigationReturnScreen) }
                 true
             }
@@ -5748,15 +5746,21 @@ class TvBoxViewModel(
                 true
             }
             TvScreen.SourceManager -> {
-                _state.update { it.copy(screen = TvScreen.Settings) }
+                val target = current.navigationReturnScreen
+                    .takeIf { it == TvScreen.Home || it == TvScreen.Settings } ?: TvScreen.Home
+                _state.update { it.copy(screen = target) }
                 true
             }
             TvScreen.LiveSourceManager -> {
-                _state.update { it.copy(screen = TvScreen.Settings) }
+                val target = current.navigationReturnScreen
+                    .takeIf { it == TvScreen.Settings || it == TvScreen.SourceManager } ?: TvScreen.Settings
+                _state.update { it.copy(screen = target) }
                 true
             }
             TvScreen.VideoSourceManager -> {
-                _state.update { it.copy(screen = TvScreen.Settings) }
+                val target = current.navigationReturnScreen
+                    .takeIf { it == TvScreen.Settings || it == TvScreen.SourceManager } ?: TvScreen.Settings
+                _state.update { it.copy(screen = target) }
                 true
             }
             TvScreen.Home -> false
@@ -7085,8 +7089,9 @@ class TvBoxViewModel(
     }
 
     /**
-     * 多订阅合并开关：开启后首页/搜索/播放的源为所有启用订阅的并集（[applySourceSettings]）。
-     * 关闭恢复「仅当前订阅」语义。无订阅或单订阅时无实际差异。
+     * 多订阅合并开关：开启后首页/搜索/播放的视频源为所有启用订阅的并集（[applySourceSettings]）；
+     * IPTV 直播源始终跟随当前订阅，不随本开关跨订阅合并。关闭恢复「仅当前订阅」语义。
+     * 无订阅或单订阅时无实际差异。
      */
     fun toggleMergeMultiSource(enabled: Boolean) {
         val current = _state.value.appSettings
@@ -7097,7 +7102,7 @@ class TvBoxViewModel(
             it.copy(
                 appSettings = settings,
                 source = it.source.copy(
-                    managerMessage = if (enabled) "已开启多订阅合并：首页/搜索/直播将聚合全部启用订阅的源。" else "已关闭多订阅合并：仅加载当前订阅的源。",
+                    managerMessage = if (enabled) "已开启多订阅合并：首页/搜索将聚合全部启用订阅的视频源（IPTV 直播源仍跟随当前订阅）。" else "已关闭多订阅合并：仅加载当前订阅的视频源。",
                 ),
             )
         }
@@ -7256,13 +7261,19 @@ class TvBoxViewModel(
     fun updateLiveSourceUrls(urls: List<String>, defaultGroup: String = "", defaultIndex: Int = -1) {
         val normalized = urls.map { it.trim() }.filter { it.isNotEmpty() }
         val current = _state.value
-        // 使用调用方传入的 defaultIndex；未传入时用当前设置（-1 表示无默认）。
+        // 使用调用方传入的 defaultIndex；未传入时按 URL 保留当前默认项（列表增删/重排后下标可能变化）。
         val effectiveDefaultIndex = if (defaultIndex >= 0) {
             // 调用方传入的下标也要按最终列表校验，避免持久化越界下标。
             defaultIndex.takeIf { idx -> idx in normalized.indices } ?: -1
         } else {
-            current.appSettings.liveSourceDefaultIndex
-                .takeIf { idx -> idx in normalized.indices } ?: -1
+            val defaultKey = current.appSettings.liveSourceUrls
+                .getOrNull(current.appSettings.liveSourceDefaultIndex)
+                ?.let { com.tvbox.app.domain.liveSourceUrlKey(it) }
+            if (defaultKey.isNullOrBlank()) {
+                -1
+            } else {
+                normalized.indexOfFirst { com.tvbox.app.domain.liveSourceUrlKey(it) == defaultKey }
+            }
         }
         val settings = current.appSettings.copy(
             liveSourceUrls = normalized,
@@ -7271,6 +7282,7 @@ class TvBoxViewModel(
         )
         applyLiveSourceConfig(settings)
         commitSettings(settings)
+        if (_state.value.screen == TvScreen.Live) refreshLive()
     }
 
     /** 把当前生效的电视直播源（当前订阅/合并订阅 + 无主手动源）应用到仓库。 */
@@ -7289,7 +7301,7 @@ class TvBoxViewModel(
         )
         liveRepository.setSourceSelection(selectedIndex)
         _state.update {
-            it.copy(live = it.live.copy(selectedSourceIndex = if (selectedIndex >= 0) selectedIndex + 1 else -1))
+            it.copy(live = it.live.copy(selectedSourceIndex = if (selectedIndex >= 0) selectedIndex + 1 else 0))
         }
     }
 
@@ -7303,6 +7315,38 @@ class TvBoxViewModel(
         saveSettings(settings)
         applyLiveSourceConfig(settings)
         // 默认源立即生效：当前频道列表可能来自旧源，不重载会让用户以为"设置没成功"。
+        if (_state.value.screen == TvScreen.Live) refreshLive()
+    }
+
+    /**
+     * 按 URL 设置默认直播源（供「默认直播源」列表直接选择当前订阅的直播源）：
+     * 空串表示清除默认（合并全部）；URL 已存在于 liveSourceUrls 则复用其下标，
+     * 不存在则追加到列表末尾，保证默认项始终能映射到持久化下标。
+     */
+    fun setLiveSourceDefaultUrl(url: String) {
+        val current = _state.value
+        val key = com.tvbox.app.domain.liveSourceUrlKey(url)
+        if (key.isBlank()) {
+            if (current.appSettings.liveSourceDefaultIndex == -1) return
+            val settings = current.appSettings.copy(liveSourceDefaultIndex = -1)
+            _state.update { it.copy(appSettings = settings) }
+            saveSettings(settings)
+            applyLiveSourceConfig(settings)
+            if (_state.value.screen == TvScreen.Live) refreshLive()
+            return
+        }
+        val urls = current.appSettings.liveSourceUrls
+        val existingIndex = urls.indexOfFirst { com.tvbox.app.domain.liveSourceUrlKey(it) == key }
+        val updatedUrls = if (existingIndex >= 0) urls else urls + url.trim()
+        val targetIndex = if (existingIndex >= 0) existingIndex else updatedUrls.lastIndex
+        if (updatedUrls == urls && current.appSettings.liveSourceDefaultIndex == targetIndex) return
+        val settings = current.appSettings.copy(
+            liveSourceUrls = updatedUrls,
+            liveSourceDefaultIndex = targetIndex,
+        )
+        _state.update { it.copy(appSettings = settings) }
+        saveSettings(settings)
+        applyLiveSourceConfig(settings)
         if (_state.value.screen == TvScreen.Live) refreshLive()
     }
 
@@ -8020,10 +8064,10 @@ class TvBoxViewModel(
 
     private fun loadLiveChannels() {
         liveJob?.cancel()
+        resetLiveChannelRuntimeState()
         liveJob = viewModelScope.launch {
             _state.update {
                 it.copy(
-                    screen = TvScreen.Live,
                     live = it.live.copy(loading = true, error = null),
                 )
             }
@@ -8107,9 +8151,7 @@ class TvBoxViewModel(
         platformLiveJob = viewModelScope.launch {
             _state.update {
                 it.copy(
-                    screen = TvScreen.PlatformLive,
                     platformLive = it.platformLive.copy(
-                    destination = PlatformLiveDestination.Sites,
                     loading = true,
                     loadingMore = false,
                     resolving = false,

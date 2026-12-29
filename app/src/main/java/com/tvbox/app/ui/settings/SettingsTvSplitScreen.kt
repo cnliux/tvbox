@@ -331,6 +331,71 @@ private fun TvOverviewDetail(
     val deviation = settingsDeviationCount(state.appSettings)
     SettingsHeroCard(state = state, onManageSubscription = onOpenSources)
     Spacer(Modifier.height(6.dp))
+    val quickSubs = state.appSettings.subscriptionSources
+    val quickActiveSub = quickSubs.firstOrNull { it.id == state.appSettings.activeSubscriptionId }
+        ?: quickSubs.firstOrNull()
+    val quickLiveSources = remember(state.appSettings) {
+        com.tvbox.app.domain.effectiveLiveSources(state.appSettings)
+    }
+    val quickLiveIndex = state.live.selectedSourceIndex
+    val quickLiveOptions = remember(quickLiveSources) { listOf("") + quickLiveSources.map { it.url } }
+    val quickSelectedLiveUrl = if (quickLiveIndex <= 0) {
+        ""
+    } else {
+        quickLiveSources.getOrNull(quickLiveIndex - 1)?.url.orEmpty()
+    }
+    TvASection("快捷切换") {
+        if (quickSubs.isEmpty()) {
+            TvARow(title = "订阅源", subtitle = "暂无订阅，可在源管理中导入") {
+                TvFocusButton(text = "管理订阅", onClick = onOpenSources)
+            }
+        } else {
+            TvAChoiceChipsRow(
+                title = "订阅源",
+                subtitle = "切换后 IPTV 直播源跟随当前订阅",
+                options = quickSubs,
+                selected = quickActiveSub ?: quickSubs.first(),
+                label = { it.name.ifBlank { "未命名订阅" } },
+                onSelect = { sub ->
+                    if (sub.id != state.appSettings.activeSubscriptionId) {
+                        actions.switchSubscriptionSource(sub.id)
+                    }
+                },
+            )
+        }
+        SettingsGroupDivider()
+        if (quickLiveSources.isEmpty()) {
+            TvARow(title = "IPTV 直播源", subtitle = "当前订阅暂无直播源，可在直播源管理中手动添加") {
+                TvFocusButton(text = "直播源管理", onClick = actions::openLiveSourceManager)
+            }
+        } else {
+            TvAChoiceChipsRow(
+                title = "IPTV 直播源",
+                subtitle = "仅当前订阅的直播源；「合并全部」合并其多个直播源频道并去重",
+                options = quickLiveOptions,
+                selected = quickSelectedLiveUrl,
+                label = { url ->
+                    if (url.isBlank()) {
+                        "合并全部"
+                    } else {
+                        quickLiveSources.firstOrNull { it.url == url }?.name?.takeIf { it.isNotBlank() } ?: url
+                    }
+                },
+                onSelect = { url ->
+                    val target = if (url.isBlank()) 0 else quickLiveSources.indexOfFirst { it.url == url } + 1
+                    if (target != quickLiveIndex) actions.selectLiveSourceFromSettings(target)
+                },
+            )
+            SettingsGroupDivider()
+            TvAButtonRow(
+                title = "直播源管理",
+                subtitle = "导入、编辑、测试当前订阅的 IPTV 直播源",
+                text = "管理",
+                onClick = actions::openLiveSourceManager,
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
     TvASection("快捷入口") {
         TvARow(
             title = "常用操作",
@@ -654,73 +719,9 @@ private fun TvPlaybackDetail(
     }
 }
 
-/** 电视端「搜索与 AI」：AI 找片 / 隐私 / 搜索展示数量与热词管理，与手机端共享偏好。 */
+/** 电视端「搜索」：搜索展示数量与热词管理，与手机端共享偏好。 */
 @Composable
 private fun TvSearchDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
-    TvASection("AI 找片") {
-        if (state.aiSearchAvailable) {
-            TvASwitchRow(
-                title = "AI 找片",
-                subtitle = if (state.appSettings.aiSearchEnabled) "只返回候选，点击卡片才查当前源" else "已关闭",
-                checked = state.appSettings.aiSearchEnabled,
-                onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiSearchEnabled = it) } },
-            )
-            SettingsGroupDivider()
-            if (state.appSettings.aiSearchEnabled) {
-                TvAButtonRow(
-                    title = "打开 AI 找片",
-                    subtitle = "输入描述 → 候选片名 → 点击后才查当前源",
-                    text = "进入",
-                    onClick = actions::openAiSearch,
-                )
-                SettingsGroupDivider()
-            }
-        } else {
-            TvAValueRow("AI 找片", "当前构建未注入 API Key，入口已隐藏（S1-04）", "未启用")
-            SettingsGroupDivider()
-        }
-        TvASwitchRow(
-            title = "语音找片",
-            subtitle = "调用系统语音识别，由系统应用持有麦克风权限",
-            checked = state.appSettings.voiceSearchEnabled,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(voiceSearchEnabled = it) } },
-        )
-        SettingsGroupDivider()
-        TvAChoiceChipsRow(
-            title = "未命中行为",
-            subtitle = "留在推荐页，不跳空白播放器",
-            options = listOf("stay", "search"),
-            selected = state.appSettings.aiMissBehavior,
-            label = { if (it == "search") "切普通搜索" else "留在推荐页" },
-            onSelect = { v -> actions.updateAppSettings { it.copy(aiMissBehavior = v) } },
-        )
-    }
-    TvSettingsGroupGap()
-    TvASection("隐私与缓存") {
-        TvASwitchRow(
-            title = "文本脱敏上传",
-            subtitle = "默认开；移除历史/身份信息",
-            checked = state.appSettings.aiTextRedactionEnabled,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiTextRedactionEnabled = it) } },
-        )
-        SettingsGroupDivider()
-        TvASwitchRow(
-            title = "只传片名/年份",
-            subtitle = "不传观看历史",
-            checked = state.appSettings.aiOnlyTitleYearEnabled,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiOnlyTitleYearEnabled = it) } },
-        )
-        SettingsGroupDivider()
-        TvAChoiceChipsRow(
-            title = "结果缓存",
-            subtitle = "同一查询的本地缓存时长",
-            options = listOf(0, 15, 30, 60),
-            selected = state.appSettings.aiResultCacheMinutes,
-            label = { if (it == 0) "不缓存" else "$it 分钟" },
-            onSelect = { v -> actions.updateAppSettings { it.copy(aiResultCacheMinutes = v) } },
-        )
-    }
-    TvSettingsGroupGap()
     TvASection("搜索展示") {
         TvAQuantityChipsRow(
             title = "搜索热词条数",
@@ -1174,9 +1175,9 @@ private fun TvSourcesDetail(
             TvASwitchRow(
                 title = "多订阅合并",
                 subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
-                    "已开启：首页/搜索/直播将聚合全部启用订阅的源"
+                    "已开启：首页/搜索将聚合全部启用订阅的视频源（IPTV 跟随当前订阅）"
                 } else {
-                    "关闭：仅加载当前订阅的源（默认）"
+                    "关闭：仅加载当前订阅的视频源（默认）"
                 },
                 checked = state.appSettings.mergeMultiSourceEnabled,
                 onCheckedChange = actions::toggleMergeMultiSource,

@@ -85,7 +85,7 @@ fun MobileNavWrapper(
         TvScreen.Search -> MobileNavScreen.Search
         TvScreen.Live -> MobileNavScreen.Live
         TvScreen.PlatformLive -> MobileNavScreen.PlatformLive
-        TvScreen.Player, TvScreen.Settings, TvScreen.AiSearch,
+        TvScreen.Player, TvScreen.Settings,
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager,
         -> MobileNavScreen.Home
     }
@@ -289,11 +289,11 @@ internal fun MobileTopBar(
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 固定宽度：来源下拉与搜索框互不抢占，大字号下只做内部省略。
+            // 来源下拉占满剩余宽度，搜索框与设置按钮保持固定尺寸；大字号下只做内部省略。
             MobileSourceDropdown(
                 state = state,
                 actions = actions,
-                modifier = Modifier.width(160.dp),
+                modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(8.dp))
             MobileSearchEntry(
@@ -333,6 +333,7 @@ internal fun MobileSourceDropdown(
     val mobileType = LocalMobileTypography.current
     val lines = state.apiLines
     val currentLine = state.selectedApiLine
+    val hasLines = lines.isNotEmpty()
     val shape = RoundedCornerShape(18.dp)
     Box(modifier = modifier) {
         Surface(
@@ -340,9 +341,11 @@ internal fun MobileSourceDropdown(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(shape)
-                .clickable(enabled = lines.isNotEmpty(), role = Role.Button) { expanded = true }
+                .clickable(role = Role.Button) {
+                    if (hasLines) expanded = true else actions.openVideoSourceManager()
+                }
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "视频源：${currentLine?.name ?: "未选择"}"
+                    contentDescription = if (hasLines) "视频源：${currentLine?.name ?: "未选择"}" else "导入视频源"
                 },
             shape = shape,
             color = TvColors.SurfaceRaised,
@@ -361,7 +364,7 @@ internal fun MobileSourceDropdown(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = currentLine?.name ?: "选择源",
+                    text = currentLine?.name ?: if (hasLines) "选择源" else "导入源",
                     color = TvColors.TextPrimary,
                     style = mobileType.bodyStrong,
                     maxLines = 1,

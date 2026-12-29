@@ -66,6 +66,8 @@ sealed interface LiveRemoteEffect {
     data object OpenInfo : LiveRemoteEffect
     data class NumberChanged(val value: String) : LiveRemoteEffect
     data class SourceSwitched(val continuityHint: Boolean) : LiveRemoteEffect
+    /** 直播快进/快退：deltaMs 为正快进、为负快退（不可 seek 时由页面提示）。 */
+    data class SeekBy(val deltaMs: Long) : LiveRemoteEffect
 }
 
 data class LiveRemoteResult(
@@ -244,11 +246,14 @@ class LiveRemoteKeyRouter(
                 RemoteKeyAction.Settings -> effects += LiveRemoteEffect.OpenSettings
                 // 信息键 = 打开节目信息面板（低频）。
                 RemoteKeyAction.Info -> effects += LiveRemoteEffect.OpenInfo
+                // 快进/快退：直播播放器按 ±10 秒 seek（不可 seek 时由页面提示）。
+                RemoteKeyAction.SeekBack -> effects += LiveRemoteEffect.SeekBy(-FAST_SEEK_STEP_MS)
+                RemoteKeyAction.SeekForward -> effects += LiveRemoteEffect.SeekBy(FAST_SEEK_STEP_MS)
                 // 停止键 = 停止播放并回到列表（直播不可暂停，P1-06）。
                 RemoteKeyAction.Stop -> effects += LiveRemoteEffect.ExitLive
                 // ESC = 直接退出直播页。
                 RemoteKeyAction.Exit -> effects += LiveRemoteEffect.ExitLive
-                else -> Unit // 方向/快进快退/BACK 在直播页无对应语义
+                else -> Unit // 方向/BACK 在直播页无对应语义
             }
         }
         return if (effects.isEmpty()) null else LiveRemoteResult(nextState, effects)

@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Android 的 `network_security_config.xml` 是构建期静态文件，无法枚举用户运行时导入的源域。
  * 因此策略分两层：
- * 1. NSC `domain-config` 把内置域名（OTA / 豆瓣 / GitHub / AI 等）强制 HTTPS，默认禁止明文；
+ * 1. NSC `domain-config` 把内置域名（OTA / 豆瓣 / GitHub 等）强制 HTTPS，默认禁止明文；
  * 2. 本守卫在应用自己的网络出口再做一次运行期判定：内置域名一律拒绝 http，用户源允许 http
  *    并计入会话计数（设置页可显示「本次会话 N 个源走明文 / M 个走 TLS」）。
  *

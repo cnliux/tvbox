@@ -362,6 +362,9 @@ private fun MobileSettingsHome(
                         onAdd = onOpenSubscriptionSwitcher,
                     )
                 }
+                item(key = "settings-quick-switch") {
+                    MobileQuickSwitchCard(state = state, actions = actions)
+                }
                 item(key = "settings-quick") {
                     MobileQuickActionGrid(
                         biliLoggedIn = biliLoggedIn,
@@ -995,69 +998,6 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
 
 @Composable
 private fun SearchDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
-    ASection("AI 找片") {
-        if (state.aiSearchAvailable) {
-            ASwitchRow(
-                title = "AI 找片",
-                subtitle = "只返回候选，点击卡片才查当前源",
-                checked = state.appSettings.aiSearchEnabled,
-                onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiSearchEnabled = it) } },
-            )
-            if (state.appSettings.aiSearchEnabled) {
-                SettingsGroupDivider()
-                AButtonRow(
-                    title = "打开 AI 找片",
-                    subtitle = "输入描述 → 候选片名 → 点击后才查当前源",
-                    label = "进入",
-                    onClick = actions::openAiSearch,
-                )
-            }
-        } else {
-            AValueRow("AI 找片", "当前构建未注入 API Key，入口已隐藏（S1-04）", "未启用")
-        }
-        SettingsGroupDivider()
-        ASwitchRow(
-            title = "语音找片",
-            subtitle = "调用系统语音识别，由系统应用持有麦克风权限",
-            checked = state.appSettings.voiceSearchEnabled,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(voiceSearchEnabled = it) } },
-        )
-        SettingsGroupDivider()
-        AChoiceChipsRow(
-            title = "未命中行为",
-            subtitle = "留在推荐页，不跳空白播放器",
-            options = listOf("stay", "search"),
-            selected = state.appSettings.aiMissBehavior,
-            label = { if (it == "search") "切普通搜索" else "留在推荐页" },
-            onSelect = { v -> actions.updateAppSettings { it.copy(aiMissBehavior = v) } },
-        )
-    }
-    SettingsGroupGap()
-    ASection("隐私与缓存") {
-        ASwitchRow(
-            title = "文本脱敏上传",
-            subtitle = "默认开；移除历史/身份信息",
-            checked = state.appSettings.aiTextRedactionEnabled,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiTextRedactionEnabled = it) } },
-        )
-        SettingsGroupDivider()
-        ASwitchRow(
-            title = "只传片名/年份",
-            subtitle = "不传观看历史",
-            checked = state.appSettings.aiOnlyTitleYearEnabled,
-            onCheckedChange = { actions.updateAppSettings { s -> s.copy(aiOnlyTitleYearEnabled = it) } },
-        )
-        SettingsGroupDivider()
-        AChoiceChipsRow(
-            title = "结果缓存",
-            subtitle = "同一查询的本地缓存时长",
-            options = listOf(0, 15, 30, 60),
-            selected = state.appSettings.aiResultCacheMinutes,
-            label = { if (it == 0) "不缓存" else "$it 分钟" },
-            onSelect = { v -> actions.updateAppSettings { it.copy(aiResultCacheMinutes = v) } },
-        )
-    }
-    SettingsGroupGap()
     ASection("搜索展示") {
         AQuantityChipsRow(
             title = "搜索热词条数",
@@ -1528,13 +1468,13 @@ private fun SourcesDetail(
         if (subs.isEmpty()) {
             ARow(title = "暂无订阅", subtitle = "通过“视频接口”导入订阅后，可在此逐个管理")
         } else {
-            // 多订阅合并开关：开启后首页/搜索/播放聚合全部启用订阅的源。
+            // 多订阅合并开关：开启后首页/搜索/播放聚合全部启用订阅的视频源；IPTV 始终跟随当前订阅。
             ASwitchRow(
                 title = "多订阅合并",
                 subtitle = if (state.appSettings.mergeMultiSourceEnabled) {
-                    "已开启：首页/搜索/直播将聚合全部启用订阅的源"
+                    "已开启：首页/搜索将聚合全部启用订阅的视频源（IPTV 跟随当前订阅）"
                 } else {
-                    "关闭：仅加载当前订阅的源（默认）"
+                    "关闭：仅加载当前订阅的视频源（默认）"
                 },
                 checked = state.appSettings.mergeMultiSourceEnabled,
                 onCheckedChange = actions::toggleMergeMultiSource,

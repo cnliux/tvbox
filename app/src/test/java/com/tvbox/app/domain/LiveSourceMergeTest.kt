@@ -32,7 +32,7 @@ class LiveSourceMergeTest {
     }
 
     @Test
-    fun mergeModeCombinesAllEnabledSubscriptionsAndManualSources() {
+    fun mergeModeKeepsLiveSourcesScopedToActiveSubscription() {
         val settings = AppSettings(
             activeSubscriptionId = "A",
             mergeMultiSourceEnabled = true,
@@ -44,11 +44,29 @@ class LiveSourceMergeTest {
             liveSourceUrls = listOf("https://manual.test/m.m3u"),
         )
 
+        // 多订阅合并只合并点播源/webtv；IPTV 直播源始终跟随当前订阅，不跨订阅合并。
         val urls = effectiveLiveSources(settings).map { it.url }
         assertEquals(
-            listOf("https://a.test/1.m3u", "https://b.test/1.m3u", "https://manual.test/m.m3u"),
+            listOf("https://a.test/1.m3u", "https://manual.test/m.m3u"),
             urls,
         )
+    }
+
+    @Test
+    fun subscriptionOwningVideoLineReturnsUniqueEnabledOwner() {
+        val subs = listOf(
+            SubscriptionSource(id = "A", name = "A", videoLineIds = listOf("line1", "line2")),
+            SubscriptionSource(id = "B", name = "B", videoLineIds = listOf("line2", "line3")),
+            SubscriptionSource(id = "C", name = "C", videoLineIds = listOf("line4"), enabled = false),
+        )
+        assertEquals("A", subscriptionOwningVideoLine(subs, "line1")?.id)
+        assertEquals("B", subscriptionOwningVideoLine(subs, "line3")?.id)
+        // 同时被多个启用订阅登记：归属冲突，不联动切换订阅。
+        assertEquals(null, subscriptionOwningVideoLine(subs, "line2"))
+        // 仅被禁用订阅登记：不算有效归属。
+        assertEquals(null, subscriptionOwningVideoLine(subs, "line4"))
+        assertEquals(null, subscriptionOwningVideoLine(subs, "missing"))
+        assertEquals(null, subscriptionOwningVideoLine(subs, ""))
     }
 
     @Test

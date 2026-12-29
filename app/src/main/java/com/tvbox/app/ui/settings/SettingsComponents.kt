@@ -67,7 +67,7 @@ enum class ScanConfigState(val label: String, val color: Color, val hint: String
     }
 }
 
-/** 配置状态徽标：圆角小标签，用于"视频接口 / 直播源 / AI Key / 设备模式"等状态展示。 */
+/** 配置状态徽标：圆角小标签，用于"视频接口 / 直播源 / 设备模式"等状态展示。 */
 @Composable
 fun ScanConfigBadge(
     scanState: ScanConfigState,

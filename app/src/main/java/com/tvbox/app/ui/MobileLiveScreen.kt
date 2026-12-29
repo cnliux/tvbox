@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -953,6 +954,19 @@ private fun MobileLivePlayerScreen(
         audioOutputMode = state.appSettings.audioOutputMode,
     )
     val player = playbackHost.player
+    // 直播进度/时长/缓冲：500ms 采样供进度条与 ±10s 按钮使用；直播时长可能未知（C.TIME_UNSET）。
+    var livePositionMs by remember { mutableLongStateOf(0L) }
+    var liveDurationMs by remember { mutableLongStateOf(0L) }
+    var liveBufferedMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(player) {
+        while (true) {
+            livePositionMs = player.currentPosition.coerceAtLeast(0L)
+            val duration = player.duration
+            liveDurationMs = if (duration == C.TIME_UNSET || duration <= 0L) 0L else duration
+            liveBufferedMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+            delay(500L)
+        }
+    }
     val mediaSourceFactory = remember(context) { DefaultMediaSourceFactory(context) }
     // 系统媒体键/耳机线控在应用未获焦时也能控制直播播放。
     rememberPlayerMediaSession(player = player)
@@ -960,7 +974,9 @@ private fun MobileLivePlayerScreen(
     rememberRemotePlaybackRegistration(
         host = playbackHost,
         control = object : RemotePlaybackRegistry.RemoteControl {
-            override fun seekTo(positionMs: Long) = Unit
+            override fun seekTo(positionMs: Long) {
+                if (player.isCurrentMediaItemSeekable) player.seekTo(positionMs)
+            }
             override fun setSpeed(speed: Float) = actions.updatePlaybackSpeed(PlayerSpeedSetting.clamp(speed))
             override fun setRepeat(enabled: Boolean) = Unit
         },
@@ -1016,6 +1032,30 @@ private fun MobileLivePlayerScreen(
     val videoScaleMode = state.appSettings.resolveVideoScaleMode(scaleContentKey)
     // 控件显隐统一走共享状态；竖屏常驻、横屏 4 秒后自动收起。手机页恒为触摸模式。
     val chrome = remember { PlayerChromeState(initialVisible = true, touchMode = true) }
+    fun seekLiveBy(deltaMs: Long) {
+        if (!player.isCurrentMediaItemSeekable) {
+            Toast.makeText(context, "当前直播不支持快进/快退", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val duration = player.duration
+        val max = if (duration == C.TIME_UNSET || duration <= 0L) Long.MAX_VALUE else duration
+        val target = (player.currentPosition + deltaMs).coerceIn(0L, max)
+        player.seekTo(target)
+        chrome.bump()
+        Toast.makeText(
+            context,
+            if (deltaMs >= 0) "快进 ${deltaMs / 1000} 秒" else "快退 ${-deltaMs / 1000} 秒",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+    fun seekLiveTo(positionMs: Long) {
+        if (!player.isCurrentMediaItemSeekable) {
+            Toast.makeText(context, "当前直播不支持快进/快退", Toast.LENGTH_SHORT).show()
+            return
+        }
+        player.seekTo(positionMs.coerceAtLeast(0L))
+        chrome.bump()
+    }
     // 分层返回：信息/地址面板 → 控件 → 退出播放页。原先只有列表层一个
     // BackHandler(enabled=playerOpen) 直接置 -1，横屏下打开「信息/地址」面板按返回
     // 会整个退出播放层，丢失播放现场；这里与 PlayerScreen / PlatformLive 统一。
@@ -1268,6 +1308,9 @@ private fun MobileLivePlayerScreen(
                                 append(" · ${currentLine.protocolHint.uppercase()}")
                             }
                         },
+                        positionMs = livePositionMs,
+                        durationMs = liveDurationMs,
+                        bufferedMs = liveBufferedMs,
                         playing = playbackHost.wantsToPlay && !session.interrupted,
                         resizeMode = videoScaleMode,
                         buffering = playbackHost.isBuffering,
@@ -1290,7 +1333,7 @@ private fun MobileLivePlayerScreen(
                         playbackReferer = liveReferer,
                     ),
                     capabilities = PlayerChromeCapabilities(
-                        seek = false,
+                        seek = true,
                         resize = true,
                         favorite = true,
                         favoriteLabel = "★",
@@ -1314,7 +1357,7 @@ private fun MobileLivePlayerScreen(
                         actions = buildList {
                             if (actions.liveSourceLabels().size > 2) {
                                 add(
-                                    PlayerChromeAction("IPTV") {
+                                    PlayerChromeAction("订阅") {
                                         showLinePanel = false
                                         showSourcePanel = true
                                         chrome.bump()
@@ -1348,6 +1391,8 @@ private fun MobileLivePlayerScreen(
                             }
                             chrome.bump()
                         },
+                        onSeek = { target -> seekLiveTo(target) },
+                        onSeekBy = { delta -> seekLiveBy(delta) },
                         onPrevious = { actions.playPreviousLiveChannel(); chrome.bump() },
                         onNext = { actions.playNextLiveChannel(); chrome.bump() },
                         onOpenLinePanel = {
@@ -1992,7 +2037,7 @@ private fun MobileLiveLinePanel(
     }
 }
 
-/** 手机直播 IPTV 订阅地址浮层：与线路切换分离，支持合并全部与逐源测试。 */
+/** 手机直播源切换浮层：与线路切换分离，支持合并全部与逐源测试。 */
 @Composable
 private fun MobileLiveSourcePanel(
     state: TvBoxUiState,
@@ -2024,7 +2069,7 @@ private fun MobileLiveSourcePanel(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "切换 IPTV 订阅地址",
+                    text = "切换直播源",
                     style = LocalMobileTypography.current.playerPanelTitle,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -2044,7 +2089,7 @@ private fun MobileLiveSourcePanel(
                 }
             }
             Text(
-                text = "「合并全部」会把多个 IPTV 地址的频道合并去重",
+                text = "「合并全部」会合并当前订阅的多个直播源频道并去重",
                 style = LocalMobileTypography.current.meta,
                 color = Color.White.copy(alpha = 0.55f),
             )

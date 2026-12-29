@@ -755,6 +755,8 @@ internal fun LiveLineOverlay(
     onCopyUrl: () -> Unit,
     onViewUrl: () -> Unit,
     onOpenSourcePicker: () -> Unit,
+    onSeekBack: () -> Unit,
+    onSeekForward: () -> Unit,
 ) {
     val focusRequester = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 2)
     // 测速只在用户点击「重新测速」时执行，不在浮层打开期间后台轮询。
@@ -881,6 +883,12 @@ internal fun LiveLineOverlay(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            // 快进/快退单独一行，避免与收藏/解码/URL/测速/订阅/关闭挤在 420dp 内溢出。
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ControlButton("快退 10s", onSeekBack)
+                ControlButton("快进 10s", onSeekForward)
+            }
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ControlButton(
                     if (isFavorite) "♥ 已收藏" else "♥ 收藏",
@@ -892,7 +900,7 @@ internal fun LiveLineOverlay(
                 ControlButton("查看 URL", onViewUrl)
                 ControlButton("重新测速", { actions.testLiveChannelLines() })
                 if (actions.liveSourceLabels().size > 2) {
-                    ControlButton("IPTV订阅", onOpenSourcePicker)
+                    ControlButton("订阅", onOpenSourcePicker)
                 }
                 ControlButton("关闭", onClose)
             }
@@ -901,8 +909,8 @@ internal fun LiveLineOverlay(
 }
 
 /**
- * IPTV 订阅地址切换浮层：与「切换线路」分离的独立入口。
- * 第 0 项「合并全部」把当前生效的多个 IPTV 地址频道合并去重；其余项切换单个订阅地址。
+ * 直播源切换浮层：与「切换线路」分离的独立入口。
+ * 第 0 项「合并全部」把当前订阅的多个直播源频道合并去重；其余项切换单个直播源。
  */
 @Composable
 internal fun LiveSourceOverlay(
@@ -945,13 +953,13 @@ internal fun LiveSourceOverlay(
                 .padding(16.dp),
         ) {
             Text(
-                text = "切换 IPTV 订阅地址",
+                text = "切换直播源",
                 color = Color.White,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "「合并全部」会把多个 IPTV 地址的频道合并去重",
+                text = "「合并全部」会合并当前订阅的多个直播源频道并去重",
                 color = Color.White.copy(alpha = 0.6f),
                 style = MaterialTheme.typography.labelSmall,
             )

@@ -204,6 +204,10 @@ internal fun MobileHistoryScreen(
 
     // ---- 新增：封面装饰与脉冲 gate ----
     val newCount = filteredHistoryItems.count { it.newEpisodeHint != null }
+    // 当前筛选/搜索范围内已没有更新时自动退出「有更新」筛选，避免列表空白且 chip 无法取消。
+    LaunchedEffect(newCount) {
+        if (newCount == 0 && onlyUpdates) onlyUpdates = false
+    }
     val pulseEnabled = remember(newCount) { newCount in 1..3 }
     val decorCache = remember(filteredHistoryItems, pulseEnabled) {
         filteredHistoryItems.associateWith { it.toCoverDecor(pulseEnabled) }
@@ -498,6 +502,7 @@ internal fun MobileHistoryScreen(
                                                 label = "↺ 有更新 $newCount",
                                                 selected = onlyUpdates,
                                                 accent = true,
+                                                enabled = newCount > 0 || onlyUpdates,
                                                 onClick = { onlyUpdates = !onlyUpdates },
                                             )
                                         }

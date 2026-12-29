@@ -39,22 +39,18 @@ fun normalizeLiveSourceUrl(raw: String): String =
 fun liveSourceUrlKey(raw: String): String = normalizeLiveSourceUrl(raw)
 
 /**
- * 当前生效的 IPTV 源列表：
- * - 合并模式：所有启用订阅的 liveUrls + 未被任何订阅认领的手动 liveSourceUrls；
- * - 非合并模式：当前订阅的 liveUrls + 未被任何订阅认领的手动 liveSourceUrls；
- *   当前订阅被禁用时只保留手动源；无活动订阅时回退到全部启用订阅（兼容旧数据）。
+ * 当前生效的 IPTV 源列表：始终跟随当前订阅，不随「多订阅合并」开关跨订阅合并。
+ * - 当前订阅启用：当前订阅的 liveUrls + 未被任何订阅认领的手动 liveSourceUrls；
+ * - 当前订阅被禁用：只保留手动源；
+ * - 无活动订阅（或活动订阅已不存在）：回退到全部启用订阅的 liveUrls + 手动源（兼容旧数据）。
  * 按 URL 去重并保持顺序；行内参数优先于 meta，meta UA 优先于全局 UA。
  */
 fun effectiveLiveSources(settings: AppSettings): List<LiveSourceSpec> {
     val subscriptions = settings.subscriptionSources
-    val selectedSubscriptions = if (settings.mergeMultiSourceEnabled) {
-        subscriptions.filter { it.enabled }
-    } else {
-        val active = subscriptions.firstOrNull { it.id == settings.activeSubscriptionId }
-        when {
-            active != null -> if (active.enabled) listOf(active) else emptyList()
-            else -> subscriptions.filter { it.enabled }
-        }
+    val active = subscriptions.firstOrNull { it.id == settings.activeSubscriptionId }
+    val selectedSubscriptions = when {
+        active != null -> if (active.enabled) listOf(active) else emptyList()
+        else -> subscriptions.filter { it.enabled }
     }
     val ownedKeys = subscriptions.flatMap { it.liveUrls }.mapTo(mutableSetOf()) { liveSourceUrlKey(it) }
     val manualUrls = settings.liveSourceUrls.filter { liveSourceUrlKey(it) !in ownedKeys }
@@ -77,6 +73,19 @@ fun effectiveLiveSources(settings: AppSettings): List<LiveSourceSpec> {
             timeoutSec = meta?.timeoutSec?.coerceAtLeast(0) ?: 0,
         )
     }
+}
+
+/**
+ * 视频源所属的订阅：仅当该视频源被唯一一个「启用」订阅登记时返回该订阅，
+ * 无归属或同时被多个启用订阅登记（冲突）时返回 null。
+ */
+fun subscriptionOwningVideoLine(
+    subscriptions: List<SubscriptionSource>,
+    apiLineId: String,
+): SubscriptionSource? {
+    if (apiLineId.isBlank()) return null
+    val owners = subscriptions.filter { it.enabled && apiLineId in it.videoLineIds }
+    return owners.singleOrNull()
 }
 
 /** 直播源展示标签：优先 `lives[].name`，否则回退「源N · 文件名」。 */

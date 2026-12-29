@@ -163,12 +163,6 @@ internal object SettingsStorageKeys {
     const val DOH_MODE = "doh_mode"
     const val LAN_RESOLVER_ENABLED = "lan_resolver_enabled"
     const val LAN_RESOLVER_CONFIRMED = "lan_resolver_confirmed"
-    const val AI_SEARCH_ENABLED = "ai_search_enabled"
-    const val VOICE_SEARCH_ENABLED = "voice_search_enabled"
-    const val AI_TEXT_REDACTION = "ai_text_redaction"
-    const val AI_ONLY_TITLE_YEAR = "ai_only_title_year"
-    const val AI_MISS_BEHAVIOR = "ai_miss_behavior"
-    const val AI_RESULT_CACHE_MINUTES = "ai_result_cache_minutes"
     const val UPDATE_WIFI_ONLY = "update_wifi_only"
     const val UPDATE_EXPORT_BEFORE_INSTALL = "update_export_before_install"
     const val UPDATE_ROLLBACK_HOURS = "update_rollback_hours"
@@ -360,12 +354,6 @@ internal fun readLegacySettings(
         dohMode = string(SettingsStorageKeys.DOH_MODE, "subscription"),
         lanResolverEnabled = boolean(SettingsStorageKeys.LAN_RESOLVER_ENABLED, false),
         lanResolverConfirmed = boolean(SettingsStorageKeys.LAN_RESOLVER_CONFIRMED, false),
-        aiSearchEnabled = boolean(SettingsStorageKeys.AI_SEARCH_ENABLED, false),
-        voiceSearchEnabled = boolean(SettingsStorageKeys.VOICE_SEARCH_ENABLED, false),
-        aiTextRedactionEnabled = boolean(SettingsStorageKeys.AI_TEXT_REDACTION, true),
-        aiOnlyTitleYearEnabled = boolean(SettingsStorageKeys.AI_ONLY_TITLE_YEAR, true),
-        aiMissBehavior = string(SettingsStorageKeys.AI_MISS_BEHAVIOR, "stay"),
-        aiResultCacheMinutes = int(SettingsStorageKeys.AI_RESULT_CACHE_MINUTES, 30).coerceIn(0, 24 * 60),
         updateExportBeforeInstall = boolean(SettingsStorageKeys.UPDATE_EXPORT_BEFORE_INSTALL, true),
         updateRollbackHours = int(SettingsStorageKeys.UPDATE_ROLLBACK_HOURS, 24).coerceIn(0, 168),
         updateStrongReminderOnly = boolean(SettingsStorageKeys.UPDATE_STRONG_REMINDER_ONLY, true),

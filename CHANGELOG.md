@@ -1,3 +1,28 @@
+## v1.0.150
+
+**你会感觉到**：
+
+- 彻底移除「AI 找片 / 语音找片」入口与相关配置，设置页更精简；修复 10 处逻辑边界（直播加载跳页、详情返回与续播、外部投屏返回、源管理返回、直播运行态重置等）。
+- 手机首页支持下拉刷新，顶栏来源下拉自适应宽度，首页错误态可直接「导入订阅 / 去源管理」，详情页顶栏改「影片详情」并补充无剧集提示，历史页「有更新」筛选无更新时自动关闭。
+- IPTV 更顺手：切换订阅时直播源跟随当前订阅，默认直播源支持「合并全部」且不跨订阅合并，设置首页可快捷切换订阅源与直播源，播放器按钮改名「订阅」，手机/TV 直播支持快进/快退 10 秒。
+
+### 新增与优化
+
+- 移除 AI：删除 `app/src/main/java/com/tvbox/app/ai/` 与对应测试，清理 ViewModel、导航、设置页、设置目录、`AppSettings`、旧设置快照/编解码、`build.gradle.kts`、`AndroidManifest.xml`、`PRIVACY.md` 中的 AI 字段、入口与配置。
+- 手机 UI：首页 `PullToRefreshBox` 下拉刷新；顶栏来源下拉 `weight(1f)` 自适应，无源时点击进入视频源管理；首页错误态增加「导入订阅 / 去源管理」；详情页顶栏改「影片详情」；手机/TV 详情页无剧集时提示「当前线路暂无可用剧集，请切换其他线路」；历史页「有更新」筛选无更新时自动关闭并禁用 chip。
+- IPTV 订阅联动：`effectiveLiveSources` 始终按当前订阅 `liveUrls` + 无主手动源，不再随多订阅合并跨订阅合并；新增 `subscriptionOwningVideoLine`，`updateHomeApiLine` 在唯一启用归属且该订阅有直播源时联动切换 `activeSubscriptionId` 并刷新直播；更新合并开关文档与 UI 文案。
+- 默认直播源与快捷切换：`LiveSourceSetting` 默认区只列当前订阅直播源 + 「合并全部」；新增 `setLiveSourceDefaultUrl(url)`，保存直播源按 URL 保留默认项；手机设置首页新增「快捷切换」卡，TV 设置概览新增「快捷切换」区（订阅源 + IPTV 直播源 chips + 直播源管理入口）。
+- 播放器：手机 `PlayerChromeAction("订阅")`、TV `ControlButton("订阅")`，面板标题/说明改为「切换直播源」/「合并当前订阅的多个直播源频道并去重」；手机开启直播 seek（进度条 + ±10s，保留上一台/下一台），TV 新增 `LiveRemoteEffect.SeekBy` 映射 `SeekBack`/`SeekForward` → ±10s，线路浮层新增「快退 10s」「快进 10s」，不可 seek 时明确提示；`LivePrompt` 移到所有浮层之后绘制。
+
+### 修复
+
+- 直播/平台直播加载不再强制改写 `screen`/`destination`；`resumeHistory` 增加 `screen == Detail` 守卫并新增 `cancelDetailLoads()`；新增 `resetLiveChannelRuntimeState()` 统一重置直播运行态并刷新 `liveLineStartAtMs`；`selectedSourceIndex` 统一 0=合并全部；`openPlayer` 按最终选择重算续播位置；外部投屏返回来源页且不写历史；`openEpgReminderChannel` 补返回栈；源管理记录并按来源返回（底部按钮改「返回」）；`remeasurePlatformLiveLatencies` 使用 try/finally 复位；`updateLiveSourceUrls` 在直播页时刷新直播。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`（1516 个测试 0 失败）、`:app:lintDebug`、`:app:verifyVersionName`、`:app:verifyVersionCode`、`:app:assembleRelease` 通过。
+- 静态门禁：audit_all（--fail-on P1，仅既有 P2 T-Q22）、pending_todo_lint、check_direct_log、check_action_pins、check_schema、release_checklist 通过。
+
 ## v1.0.149
 
 **你会感觉到**：

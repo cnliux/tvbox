@@ -224,13 +224,6 @@ data class AppSettings(
     /** 局域网解析服务默认关闭；首次开启必须先确认安全提示。 */
     val lanResolverEnabled: Boolean = false,
     val lanResolverConfirmed: Boolean = false,
-    val aiSearchEnabled: Boolean = false,
-    val voiceSearchEnabled: Boolean = false,
-    val aiTextRedactionEnabled: Boolean = true,
-    val aiOnlyTitleYearEnabled: Boolean = true,
-    /** AI 未命中行为：stay（留在推荐页）/ search（切普通搜索）。 */
-    val aiMissBehavior: String = "stay",
-    val aiResultCacheMinutes: Int = 30,
     val updateExportBeforeInstall: Boolean = true,
     val updateRollbackHours: Int = 24,
     val updateStrongReminderOnly: Boolean = true,
@@ -276,8 +269,9 @@ data class AppSettings(
      */
     val activeSubscriptionId: String = "",
     /**
-     * 多订阅合并开关：开启后首页/搜索/播放与 IPTV 直播源为所有「启用」订阅的并集；
-     * 关闭（默认）则保持「仅当前订阅」的隔离语义。仅当存在多个订阅时才有差异。
+     * 多订阅合并开关：开启后首页/搜索/播放为所有「启用」订阅的视频源并集（仅点播源/webtv）；
+     * IPTV 直播源始终跟随当前订阅，不随本开关跨订阅合并。关闭（默认）则保持「仅当前订阅」的隔离语义。
+     * 仅当存在多个订阅时才有差异。
      */
     val mergeMultiSourceEnabled: Boolean = false,
     /**
