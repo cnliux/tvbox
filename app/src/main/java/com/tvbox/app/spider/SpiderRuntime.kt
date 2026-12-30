@@ -254,21 +254,51 @@ object SpiderRuntime {
     @Volatile
     private var lastSpiderError: String = ""
 
-    fun setLastSpiderError(value: String?) {
-        lastSpiderError = value.orEmpty().trim().take(160)
+    /** 按站点隔离的诊断：巡检并发时避免把 A 站的报错/详情摘要串到 B 站报告里。 */
+    private val lastSpiderErrorsBySite = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun setLastSpiderError(value: String?) = setLastSpiderError(null, value)
+
+    fun setLastSpiderError(siteKey: String?, value: String?) {
+        val text = value.orEmpty().trim().take(160)
+        lastSpiderError = text
+        if (!siteKey.isNullOrBlank()) {
+            if (text.isEmpty()) lastSpiderErrorsBySite.remove(siteKey) else lastSpiderErrorsBySite[siteKey] = text
+        }
     }
 
     fun lastSpiderError(): String = lastSpiderError
+
+    fun lastSpiderError(siteKey: String?): String =
+        if (siteKey.isNullOrBlank()) lastSpiderError else lastSpiderErrorsBySite[siteKey].orEmpty()
 
     /** 最近一次详情响应的结构摘要（条目数/首个条目 id、片名、播放地址），排障用。 */
     @Volatile
     private var lastDetailSummary: String = ""
 
-    fun setLastDetailSummary(value: String?) {
-        lastDetailSummary = value.orEmpty().trim().take(220)
+    private val lastDetailSummariesBySite = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun setLastDetailSummary(value: String?) = setLastDetailSummary(null, value)
+
+    fun setLastDetailSummary(siteKey: String?, value: String?) {
+        val text = value.orEmpty().trim().take(220)
+        lastDetailSummary = text
+        if (!siteKey.isNullOrBlank()) {
+            if (text.isEmpty()) lastDetailSummariesBySite.remove(siteKey) else lastDetailSummariesBySite[siteKey] = text
+        }
     }
 
     fun lastDetailSummary(): String = lastDetailSummary
+
+    fun lastDetailSummary(siteKey: String?): String =
+        if (siteKey.isNullOrBlank()) lastDetailSummary else lastDetailSummariesBySite[siteKey].orEmpty()
+
+    /** 巡检开始前清空该站点的诊断记录（保留全局值，不影响正在进行的播放诊断）。 */
+    fun resetLastSpiderDiagnostics(siteKey: String?) {
+        if (siteKey.isNullOrBlank()) return
+        lastSpiderErrorsBySite.remove(siteKey)
+        lastDetailSummariesBySite.remove(siteKey)
+    }
 
     /** v1.0.137 遗留的全局崩溃标记 key（升级后需一次性清除）。 */
     private const val LEGACY_HOME_PENDING = "home_pending"

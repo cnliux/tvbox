@@ -20,9 +20,10 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 internal object CategoryAuditRunner {
 
-    /** 非点播采集类站点（网盘/听书/音乐/体育/直播/弹幕/壁纸/推送）不参与采集巡检。 */
+    /** 非点播采集类站点（网盘/听书/音乐/体育/直播/弹幕/壁纸/推送/看球/教育等）不参与采集巡检。 */
     private val SKIP_NAME_KEYWORDS = listOf(
         "盘", "听书", "音乐", "体育", "弹幕", "壁纸", "推送", "直播", "电台", "网盘",
+        "看球", "回放", "小说", "教育", "课堂", "急救", "儿童", "启蒙", "MV", "广告", "搜搜",
     )
 
     data class Outcome(
@@ -54,30 +55,61 @@ internal object CategoryAuditRunner {
     }
 
     /** 网盘/音乐/直播等站点不参与「采集站」巡检。 */
-    fun shouldSkip(line: ApiLine): Boolean {
-        if (SKIP_NAME_KEYWORDS.any { line.name.contains(it, ignoreCase = true) }) return true
-        val ext = line.baseUrls.firstOrNull()
-            ?.let { runCatching { SpiderSourceCodec.decode(it) }.getOrNull() }
-            ?.ext.orEmpty()
-        return ext.contains("Cloud-drive", ignoreCase = true)
+    fun shouldSkip(line: ApiLine): Boolean =
+        SKIP_NAME_KEYWORDS.any { line.name.contains(it, ignoreCase = true) }
+
+    /** 登录/配置/公告类伪分类：不是内容分类，选中必然详情失败（如 BiliGuard 的「登陆配置」）。 */
+    private val PSEUDO_CATEGORY_KEYWORDS = listOf("登陆", "登录", "配置", "公告", "说明")
+
+    /** 单站最多尝试的内容分类数：覆盖常见「电影空、短剧/动漫有片」站点，又不至于无限翻页。 */
+    private const val MAX_AUDIT_CATEGORIES = 8
+
+    internal fun isPseudoCategory(name: String): Boolean =
+        PSEUDO_CATEGORY_KEYWORDS.any { name.contains(it, ignoreCase = true) }
+
+    /**
+     * 巡检分类排序：过滤伪分类 → 精确「电影」优先（避免「豆瓣电影Top250」等含「电影」的旧片榜
+     * 抢先，首条常无可用播放源）→ 其它含「电影」分类 → 其余内容分类。
+     */
+    internal fun orderedAuditCategories(
+        categories: List<com.tvbox.app.domain.Category>,
+    ): List<com.tvbox.app.domain.Category> {
+        val content = categories.filterNot { isPseudoCategory(it.name) }
+        val exactMovie = content.filter { it.name.trim() == "电影" }
+        val movieLike = content.filter { it.name.trim() != "电影" && it.name.contains("电影") }
+        val rest = content.filterNot { it.name.contains("电影") }
+        return (exactMovie + movieLike + rest).take(MAX_AUDIT_CATEGORIES)
+    }
+
+    /** 站点 key：诊断信息按站点隔离，避免并发巡检时串到别的站点。 */
+    private fun siteKeyOf(line: ApiLine): String {
+        val raw = line.baseUrls.firstOrNull().orEmpty()
+        return runCatching { SpiderSourceCodec.decode(raw) }.getOrNull()?.siteKey.orEmpty()
     }
 
     suspend fun audit(repository: MovieRepository, line: ApiLine, budgetMs: Long): Outcome {
         val crawler = crawlerLabel(line)
+        val siteKey = siteKeyOf(line)
+        com.tvbox.app.spider.SpiderRuntime.resetLastSpiderDiagnostics(siteKey)
         val categories = withTimeoutOrNull(budgetMs) { repository.getCategories(line.id) }
             ?: return Outcome(line.name, crawler, "-", "分类", false, "分类接口超时")
         if (categories.isEmpty()) {
             // getVod 把异常吞成空响应：把 jar 的原始报错带出来，才能区分「jar 报错」与「站点没分类」。
-            val err = com.tvbox.app.spider.SpiderRuntime.lastSpiderError()
+            val err = com.tvbox.app.spider.SpiderRuntime.lastSpiderError(siteKey)
             return Outcome(
                 line.name, crawler, "-", "分类", false,
                 if (err.isBlank()) "分类为空（jar 未报错）" else "分类为空（$err）",
             )
         }
-        // 优先「电影」，再依次试其它分类：短剧/动漫站常把内容放在自己的分类里，
+        // 优先精确「电影」，再依次试其它内容分类：短剧/动漫站常把内容放在自己的分类里，
         // 只试「电影」会把「该分类空、其它分类有片」误判成站点不可用。
-        val ordered = (listOfNotNull(categories.firstOrNull { it.name.contains("电影") }) +
-            categories.filterNot { it.name.contains("电影") }).take(3)
+        val ordered = orderedAuditCategories(categories)
+        if (ordered.isEmpty()) {
+            return Outcome(
+                line.name, crawler, categories.first().name, "分类", false,
+                "无可用内容分类（仅含登录/配置类伪分类：${categories.joinToString("、") { it.name }.take(80)}）",
+            )
+        }
         var page: com.tvbox.app.domain.PagedMovies? = null
         var target = ordered.first()
         for (candidate in ordered) {
@@ -130,8 +162,8 @@ internal object CategoryAuditRunner {
         }
         val play = playSource ?: run {
             // 带上 jar 详情原始响应（SpiderApi 旁路记录），否则只能看到「主线路获取失败」这一句。
-            val raw = com.tvbox.app.spider.SpiderRuntime.lastSpiderError()
-            val summary = com.tvbox.app.spider.SpiderRuntime.lastDetailSummary()
+            val raw = com.tvbox.app.spider.SpiderRuntime.lastSpiderError(siteKey)
+            val summary = com.tvbox.app.spider.SpiderRuntime.lastDetailSummary(siteKey)
             val detail = buildString {
                 append(detailFailure ?: "详情为空（${movie.name}）")
                 if (summary.isNotBlank()) append(" | 详情条目: ").append(summary)

@@ -242,7 +242,7 @@ internal class SpiderApi(
         val spider = spider() ?: return@withContext MacCmsResponse()
         val pg = (page ?: 1).coerceAtLeast(1).toString()
         // 每次调用先清掉上一次的错误，巡检据此判断「空结果」到底是不是 jar 抛错。
-        SpiderRuntime.setLastSpiderError(null)
+        SpiderRuntime.setLastSpiderError(cacheSiteKey, null)
         runCatching {
             when {
                 !ids.isNullOrBlank() -> {
@@ -255,6 +255,7 @@ internal class SpiderApi(
                     // 「jar 返回空串」「返回非 JSON」还是「我们解析丢了」。
                     if (parsedDetail.list.isEmpty()) {
                         SpiderRuntime.setLastSpiderError(
+                            cacheSiteKey,
                             "detail 空(" + (detailRaw?.trim()?.take(120) ?: "<null>") + ")" +
                                 " ids=${idList.joinToString(",").take(40)}",
                         )
@@ -263,6 +264,7 @@ internal class SpiderApi(
                     // （片名空 / vod_id 空 / vod_play_url 空），巡检会把它带进失败原因。
                     parsedDetail.list.firstOrNull()?.let { vod ->
                         SpiderRuntime.setLastDetailSummary(
+                            cacheSiteKey,
                             "n=${parsedDetail.list.size} id=${vod.vodId.take(24)} " +
                                 "name=${vod.vodName.take(24)} url=${vod.vodPlayUrl.take(70)}",
                         )
@@ -322,7 +324,7 @@ internal class SpiderApi(
             }
         }.onFailure { e ->
             TLog.w("SpiderApi") { "spider ${source.api} 调用失败: ${e.message}" }
-            SpiderRuntime.setLastSpiderError("$action: ${e.message ?: e::class.java.simpleName}")
+            SpiderRuntime.setLastSpiderError(cacheSiteKey, "$action: ${e.message ?: e::class.java.simpleName}")
         }.getOrDefault(MacCmsResponse())
     }
 
