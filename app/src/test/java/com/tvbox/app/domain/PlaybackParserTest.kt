@@ -16,6 +16,10 @@ class PlaybackParserTest {
         baseUrls = listOf("https://example.test/api.php/provide/vod/"),
     )
 
+    private val legacyQuantumLine = testLine.copy(
+        baseUrls = listOf("https://cj.lziapi.com/api.php/provide/vod/"),
+    )
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -244,11 +248,34 @@ class PlaybackParserTest {
             """.trimIndent(),
         )
 
-        val page = response.toPagedMovies(testLine)
+        val page = response.toPagedMovies(legacyQuantumLine)
 
         assertEquals(listOf("电影片", "喜剧片"), page.categories.map { it.name })
         assertEquals(listOf(0, 1), page.categories.map { it.parentId })
         assertEquals(listOf("正常电影"), page.movies.map { it.name })
+    }
+
+    @Test
+    fun genericSourceKeepsCategory44AndInfersParents() {
+        val response = json.decodeFromString<MacCmsResponse>(
+            """
+            {
+              "code": 1,
+              "class": [
+                {"type_id": 1, "type_pid": 0, "type_name": "电影"},
+                {"type_id": 4, "type_pid": 0, "type_name": "动漫"},
+                {"type_id": 44, "type_pid": 0, "type_name": "港台动漫"},
+                {"type_id": 45, "type_pid": 0, "type_name": "海外动漫"}
+              ],
+              "list": []
+            }
+            """.trimIndent(),
+        )
+
+        val page = response.toPagedMovies(testLine)
+
+        assertEquals(listOf("电影", "动漫", "港台动漫", "海外动漫"), page.categories.map { it.name })
+        assertEquals(listOf(0, 0, 4, 4), page.categories.map { it.parentId })
     }
 
     @Test

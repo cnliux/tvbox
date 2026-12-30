@@ -38,6 +38,160 @@ fun normalizeLiveSourceUrl(raw: String): String =
 /** 直播源去重/元数据查找键：归一化后的纯 URL。 */
 fun liveSourceUrlKey(raw: String): String = normalizeLiveSourceUrl(raw)
 
+/** 归一化用于持久化的直播源地址：保留行内请求头参数，去掉尾部斜杠。 */
+fun normalizeLiveSourceStoredUrl(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val endpoint = parseLiveSourceEndpoint(trimmed)
+    val base = endpoint.url.trim().trimEnd('/')
+    if (base.isBlank()) return ""
+    if (endpoint.headers.isEmpty()) return base
+    return base + endpoint.headers.entries.joinToString("") { "|${it.key}=${it.value}" }
+}
+
+enum class LiveSourceOrigin(val label: String) {
+    Subscription("订阅导入"),
+    Manual("自定义"),
+}
+
+/** 判断直播源来源：被任意订阅 liveUrls 认领即为订阅导入，否则为自定义/手动添加。 */
+fun liveSourceOriginOf(settings: AppSettings, rawUrl: String): LiveSourceOrigin {
+    val key = liveSourceUrlKey(rawUrl)
+    if (key.isBlank()) return LiveSourceOrigin.Manual
+    val owned = settings.subscriptionSources.any { subscription ->
+        subscription.liveUrls.any { liveSourceUrlKey(it) == key }
+    }
+    return if (owned) LiveSourceOrigin.Subscription else LiveSourceOrigin.Manual
+}
+
+/** 订阅导入直播源后的合并结果；[addedUrls] 为本次新增（已归一化去重）的地址。 */
+data class LiveSourceImportResult(
+    val settings: AppSettings,
+    val addedUrls: List<String>,
+    val adoptedDefault: Boolean,
+)
+
+/**
+ * 把订阅解析出的 IPTV 条目并入统一列表/元数据：
+ * - URL 归一化并按 [liveSourceUrlKey] 去重，保留已有顺序与默认源；
+ * - 元数据按 URL 键合并（名称/UA/超时/播放器类型，非空优先）；
+ * - 首次导入 IPTV 且未显式设置默认源时，自动把首个新增源设为默认。
+ */
+fun mergeImportedLiveSources(
+    settings: AppSettings,
+    entries: List<LiveSourceEntry>,
+): LiveSourceImportResult {
+    val hasExistingIptv = settings.liveSourceUrls.isNotEmpty() ||
+        settings.subscriptionSources.any { it.liveUrls.isNotEmpty() }
+    val previousDefaultUrl = settings.liveSourceUrls.getOrNull(settings.liveSourceDefaultIndex)
+    val previousDefaultKey = previousDefaultUrl?.let(::liveSourceUrlKey)?.takeIf { it.isNotBlank() }
+
+    val mergedUrls = LinkedHashMap<String, String>()
+    settings.liveSourceUrls.forEach { raw ->
+        val normalized = normalizeLiveSourceStoredUrl(raw)
+        val key = liveSourceUrlKey(normalized)
+        if (key.isNotBlank()) mergedUrls.putIfAbsent(key, normalized)
+    }
+    val addedUrls = mutableListOf<String>()
+    entries.forEach { entry ->
+        val normalized = normalizeLiveSourceStoredUrl(entry.url)
+        val key = liveSourceUrlKey(normalized)
+        if (key.isNotBlank() && mergedUrls.putIfAbsent(key, normalized) == null) {
+            addedUrls += normalized
+        }
+    }
+
+    val normalizedMeta = LinkedHashMap<String, LiveSourceMeta>()
+    settings.liveSourceMeta.forEach { (rawKey, meta) ->
+        val key = liveSourceUrlKey(rawKey)
+        if (key.isNotBlank()) normalizedMeta[key] = meta
+    }
+    entries.forEach { entry ->
+        val key = liveSourceUrlKey(entry.url)
+        if (key.isBlank()) return@forEach
+        val existing = normalizedMeta[key]
+        val merged = LiveSourceMeta(
+            name = entry.name.ifBlank { existing?.name.orEmpty() },
+            userAgent = entry.userAgent.ifBlank { existing?.userAgent.orEmpty() },
+            timeoutSec = if (entry.timeoutSec > 0) entry.timeoutSec else existing?.timeoutSec ?: 0,
+            playerType = if (entry.playerType != 0) entry.playerType else existing?.playerType ?: 0,
+        )
+        if (merged.name.isNotBlank() || merged.userAgent.isNotBlank() ||
+            merged.timeoutSec > 0 || merged.playerType != 0
+        ) {
+            normalizedMeta[key] = merged
+        }
+    }
+
+    val urls = mergedUrls.values.toList()
+    val adoptedDefault = !hasExistingIptv && previousDefaultKey == null && addedUrls.isNotEmpty()
+    val defaultIndex = when {
+        adoptedDefault -> urls.indexOfFirst { liveSourceUrlKey(it) == liveSourceUrlKey(addedUrls.first()) }
+        previousDefaultKey != null -> urls.indexOfFirst { liveSourceUrlKey(it) == previousDefaultKey }
+        else -> -1
+    }
+    return LiveSourceImportResult(
+        settings = settings.copy(
+            liveSourceUrls = urls,
+            liveSourceMeta = normalizedMeta,
+            liveSourceDefaultIndex = defaultIndex,
+        ),
+        addedUrls = addedUrls,
+        adoptedDefault = adoptedDefault && defaultIndex >= 0,
+    )
+}
+
+/** 手动添加/更新自定义直播源：归一化去重，可同时写入名称与设为默认。 */
+fun addCustomLiveSource(
+    settings: AppSettings,
+    rawUrl: String,
+    name: String = "",
+    setAsDefault: Boolean = false,
+): AppSettings {
+    val normalized = normalizeLiveSourceStoredUrl(rawUrl)
+    val key = liveSourceUrlKey(normalized)
+    if (key.isBlank()) return settings
+    val existingUrls = settings.liveSourceUrls
+    val previousDefaultKey = existingUrls.getOrNull(settings.liveSourceDefaultIndex)
+        ?.let(::liveSourceUrlKey)?.takeIf { it.isNotBlank() }
+    val mergedUrls = LinkedHashMap<String, String>()
+    existingUrls.forEach { raw ->
+        val existingNormalized = normalizeLiveSourceStoredUrl(raw)
+        val existingKey = liveSourceUrlKey(existingNormalized)
+        if (existingKey.isNotBlank()) mergedUrls.putIfAbsent(existingKey, existingNormalized)
+    }
+    val urls = if (key in mergedUrls) {
+        mergedUrls.values.toList()
+    } else {
+        mergedUrls[key] = normalized
+        mergedUrls.values.toList()
+    }
+    val targetIndex = when {
+        setAsDefault -> urls.indexOfFirst { liveSourceUrlKey(it) == key }
+        previousDefaultKey != null -> urls.indexOfFirst { liveSourceUrlKey(it) == previousDefaultKey }
+        else -> -1
+    }
+    val meta = LinkedHashMap<String, LiveSourceMeta>()
+    settings.liveSourceMeta.forEach { (rawKey, metaValue) ->
+        val metaKey = liveSourceUrlKey(rawKey)
+        if (metaKey.isNotBlank()) meta.putIfAbsent(metaKey, metaValue)
+    }
+    val existingMeta = meta[key]
+    val mergedMeta = (existingMeta ?: LiveSourceMeta()).copy(
+        name = name.trim().ifBlank { existingMeta?.name.orEmpty() },
+    )
+    if (mergedMeta.name.isNotBlank() || mergedMeta.userAgent.isNotBlank() ||
+        mergedMeta.timeoutSec > 0 || mergedMeta.playerType != 0
+    ) {
+        meta[key] = mergedMeta
+    }
+    return settings.copy(
+        liveSourceUrls = urls,
+        liveSourceMeta = meta,
+        liveSourceDefaultIndex = targetIndex,
+    )
+}
+
 /**
  * 当前生效的 IPTV 源列表：聚合所有「启用」订阅的 liveUrls + 未被任何订阅认领的手动 liveSourceUrls。
  * IPTV 源不按当前订阅隔离：切换订阅不会改变 IPTV 源列表，「合并全部」会合并所有启用订阅的直播源；

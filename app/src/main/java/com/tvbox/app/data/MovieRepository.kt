@@ -184,7 +184,7 @@ class DefaultMovieRepository(
             Result.failure(error)
         }
         val primaryResponse = primary.getOrNull()
-        val primaryCategories = primaryResponse?.categoriesOrDerived().orEmpty()
+        val primaryCategories = primaryResponse?.categoriesOrDerived(line).orEmpty()
         val shouldFallback = primary.isFailure ||
             (primaryCategories.isEmpty() && (primaryResponse?.code ?: 0) != 0)
         val categories = if (primaryCategories.isNotEmpty()) {
@@ -195,7 +195,7 @@ class DefaultMovieRepository(
             val fallback = try {
                 Result.success(
                     withFallback(line) { api ->
-                        api.getVod(action = "videolist", page = 1).categoriesOrDerived()
+                        api.getVod(action = "videolist", page = 1).categoriesOrDerived(line)
                     },
                 )
             } catch (cancelled: CancellationException) {

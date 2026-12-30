@@ -6,6 +6,8 @@ import com.tvbox.app.data.network.executeCancellable
 import com.tvbox.app.data.network.parseNetworkPayload
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
@@ -115,15 +117,15 @@ object MacCmsNetwork {
     /** 分类接口慢源专用：读 15s / 整次 20s，避免 7.5s 默认预算把慢源分类直接判失败。 */
     private val slowContent by lazy {
         HttpClients.content.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(SLOW_CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(SLOW_READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .callTimeout(SLOW_CALL_TIMEOUT_SEC, TimeUnit.SECONDS)
             .build()
     }
 
     private suspend fun requestVod(
         baseUrl: String,
-        endpoint: okhttp3.HttpUrl,
+        endpoint: HttpUrl,
         action: String,
         page: Int?,
         typeId: Int?,
@@ -133,36 +135,85 @@ object MacCmsNetwork {
         extend: Map<String, String>,
         slow: Boolean,
     ): MacCmsResponse {
-        val url = endpoint.newBuilder().apply {
-            addQueryParameter("ac", action)
-            page?.let { addQueryParameter("pg", it.toString()) }
-            typeId?.let { addQueryParameter("t", it.toString()) }
-            keyword?.takeIf { it.isNotBlank() }?.let { addQueryParameter("wd", it) }
-            hours?.let { addQueryParameter("h", it.toString()) }
-            ids?.takeIf { it.isNotBlank() }?.let { addQueryParameter("ids", it) }
-            // 生态约定：普通 MacCMS 源筛选值以 `+` 连接进 `f` 参数（如 喜剧+大陆+2024）。
-            if (extend.isNotEmpty()) {
-                addQueryParameter("f", extend.values.joinToString("+"))
-            }
-        }.build()
-        val request = Request.Builder().url(url).get().apply {
-            // 站点级 header（Referer/Cookie/UA 等）优先，部分源缺它会 403/空数据。
-            val siteHeaders = headersByUrl[baseUrl].orEmpty()
-            siteHeaders.forEach { (key, value) -> header(key, value) }
-            // 自定义 UA：站点未声明 UA 时用全局 UA 兜底。
-            if (siteHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                com.tvbox.app.data.network.GlobalUserAgent.value.takeIf { it.isNotBlank() }
-                    ?.let { header("User-Agent", it) }
-            }
-        }.build()
         // PE-4：内容接口走带响应体上限的 client（20MiB），恶意/被劫持源返回
         // 超大响应体不再全量读入内存（default 无 cap，OTA 下载依赖它）。
         val client = if (slow) slowContent else HttpClients.content
-        return client
-            .executeCancellable(request, NetworkRetryPolicy.IdempotentGet)
-            .use { response ->
-                parseNetworkPayload { json.decodeFromString<MacCmsResponse>(response.body.string()) }
+        suspend fun execute(keywordParam: String?): MacCmsResponse {
+            val url = endpoint.newBuilder()
+                .appendMacCmsVodQuery(
+                    action = action,
+                    page = page,
+                    typeId = typeId,
+                    keyword = keyword,
+                    keywordParam = keywordParam,
+                    hours = hours,
+                    ids = ids,
+                    extend = extend,
+                )
+                .build()
+            val request = Request.Builder().url(url).get().apply {
+                // 站点级 header（Referer/Cookie/UA 等）优先，部分源缺它会 403/空数据。
+                val siteHeaders = headersByUrl[baseUrl].orEmpty()
+                siteHeaders.forEach { (key, value) -> header(key, value) }
+                // 自定义 UA：站点未声明 UA 时用全局 UA 兜底。
+                if (siteHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                    com.tvbox.app.data.network.GlobalUserAgent.value.takeIf { it.isNotBlank() }
+                        ?.let { header("User-Agent", it) }
+                }
+            }.build()
+            return client
+                .executeCancellable(request, NetworkRetryPolicy.IdempotentGet)
+                .use { response ->
+                    parseNetworkPayload { json.decodeFromString<MacCmsResponse>(response.body.string()) }
+                }
+        }
+        if (keyword.isNullOrBlank()) return execute(keywordParam = null)
+        // 部分 MacCMS 源关闭了 wd 关键字搜索（返回 403/纯文本/code=1002），
+        // 但同接口接受 search= 或 key=；按顺序回退，成功即返回。
+        var lastAttempt: Result<MacCmsResponse>? = null
+        for (keywordParam in SEARCH_KEYWORD_PARAMS) {
+            val attempt = try {
+                Result.success(execute(keywordParam))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                Result.failure(error)
             }
+            val response = attempt.getOrNull()
+            if (response != null && isUsableSearchResponse(response)) return response
+            lastAttempt = attempt
+        }
+        return lastAttempt!!.getOrThrow()
+    }
+}
+
+private const val SLOW_CONNECT_TIMEOUT_SEC = 5L
+private const val SLOW_READ_TIMEOUT_SEC = 15L
+private const val SLOW_CALL_TIMEOUT_SEC = 20L
+
+internal val SEARCH_KEYWORD_PARAMS = listOf("wd", "search", "key")
+
+internal fun isUsableSearchResponse(response: MacCmsResponse): Boolean = response.code == 1
+
+internal fun HttpUrl.Builder.appendMacCmsVodQuery(
+    action: String,
+    page: Int?,
+    typeId: Int?,
+    keyword: String?,
+    keywordParam: String?,
+    hours: Int?,
+    ids: String?,
+    extend: Map<String, String>,
+): HttpUrl.Builder = apply {
+    addQueryParameter("ac", action)
+    page?.let { addQueryParameter("pg", it.toString()) }
+    typeId?.let { addQueryParameter("t", it.toString()) }
+    keyword?.takeIf { it.isNotBlank() }?.let { addQueryParameter(keywordParam ?: "wd", it) }
+    hours?.let { addQueryParameter("h", it.toString()) }
+    ids?.takeIf { it.isNotBlank() }?.let { addQueryParameter("ids", it) }
+    // 生态约定：普通 MacCMS 源筛选值以 `+` 连接进 `f` 参数（如 喜剧+大陆+2024）。
+    if (extend.isNotEmpty()) {
+        addQueryParameter("f", extend.values.joinToString("+"))
     }
 }
 

@@ -2481,6 +2481,8 @@ private fun LiveSourceSetting(
                 val selected = selectedSourceIndex == labelIndex
                 val key = com.tvbox.app.domain.liveSourceUrlKey(spec.url)
                 val result = state.live.sourceTestResults[key]
+                val origin = com.tvbox.app.domain.liveSourceOriginOf(state.appSettings, spec.url)
+                val isDefault = defaultUrlKey != null && key == defaultUrlKey
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2508,6 +2510,27 @@ private fun LiveSourceSetting(
                                 maxLines = 1,
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = origin.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TvColors.TextSecondary,
+                            )
+                            if (isDefault) {
+                                Text(
+                                    text = "默认",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TvColors.Accent,
+                                )
+                            }
+                            if (selected) {
+                                Text(
+                                    text = "当前",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TvColors.Accent,
+                                )
+                            }
+                        }
                         if (!result.isNullOrBlank()) {
                             Text(
                                 text = result,
@@ -2516,9 +2539,17 @@ private fun LiveSourceSetting(
                             )
                         }
                     }
-                    if (selected) {
-                        Text("当前", style = MaterialTheme.typography.labelSmall, color = TvColors.Accent)
-                    }
+                    Text(
+                        text = if (isDefault) "✓ 默认" else "设为默认",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isDefault) TvColors.TextSecondary else TvColors.Accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(role = Role.Button, enabled = !isDefault) {
+                                actions.setLiveSourceDefaultUrl(spec.url)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
                 }
             }
             Row(
@@ -2600,6 +2631,7 @@ private fun LiveSourceSetting(
                 effectiveSources.forEach { spec ->
                     val isDefault = defaultUrlKey != null &&
                         com.tvbox.app.domain.liveSourceUrlKey(spec.url) == defaultUrlKey
+                    val origin = com.tvbox.app.domain.liveSourceOriginOf(state.appSettings, spec.url)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2611,12 +2643,30 @@ private fun LiveSourceSetting(
                             color = if (isDefault) TvColors.AccentSoft.copy(alpha = 0.15f)
                                     else TvColors.SurfaceRaised.copy(alpha = 0.5f),
                         ) {
-                            Text(
-                                text = if (isDefault) "✓ ${spec.name.ifBlank { spec.url }}" else spec.name.ifBlank { spec.url },
+                            Column(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
-                            )
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = if (isDefault) "✓ ${spec.name.ifBlank { spec.url }}" else spec.name.ifBlank { spec.url },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = origin.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TvColors.TextSecondary,
+                                    )
+                                    if (isDefault) {
+                                        Text(
+                                            text = "默认",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TvColors.Accent,
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (isDefault) {
                             SettingsActionButton(
@@ -3467,6 +3517,8 @@ private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewMo
     // 「添加直播源」弹窗：单条地址快捷添加，避免用户为加一条源而滚动到编辑区找保存按钮。
     var addSourceDialogVisible by remember { mutableStateOf(false) }
     var newSourceUrl by remember { mutableStateOf("") }
+    var newSourceName by remember { mutableStateOf("") }
+    var newSourceSetDefault by remember { mutableStateOf(false) }
 
     PageSurface { padding ->
         Box(
@@ -3516,7 +3568,12 @@ private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewMo
             // 规范 3：添加直播源的入口固定在右下角、滚动时永远可见；电视端仍用页内编辑区。
             if (isMobile) {
                 ExtendedFloatingActionButton(
-                    onClick = { newSourceUrl = ""; addSourceDialogVisible = true },
+                    onClick = {
+                        newSourceUrl = ""
+                        newSourceName = ""
+                        newSourceSetDefault = state.appSettings.liveSourceDefaultIndex < 0
+                        addSourceDialogVisible = true
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(20.dp),
@@ -3536,7 +3593,7 @@ private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewMo
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "输入 M3U/TXT 直播源地址，将追加到现有直播源列表末尾。",
+                        text = "输入 M3U/TXT 直播源地址，将追加到现有直播源列表末尾；名称可选。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3547,6 +3604,34 @@ private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewMo
                         placeholder = { Text("https://example.com/live.m3u") },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = newSourceName,
+                        onValueChange = { newSourceName = it },
+                        singleLine = true,
+                        placeholder = { Text("显示名称（可选）") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "同时设为默认",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "设为默认后优先使用此直播源",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = newSourceSetDefault,
+                            onCheckedChange = { newSourceSetDefault = it },
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -3555,12 +3640,11 @@ private fun LiveSourceManagementScreen(state: TvBoxUiState, actions: TvBoxViewMo
                     enabled = newSourceUrl.trim().isNotBlank(),
                     onClick = {
                         val url = newSourceUrl.trim()
-                        if (url.isNotEmpty() && url !in state.appSettings.liveSourceUrls) {
-                            // 追加到末尾；默认源下标指向已有行，追加不改变原默认。
-                            actions.updateLiveSourceUrls(
-                                urls = state.appSettings.liveSourceUrls + url,
-                                defaultGroup = state.appSettings.liveSourceDefaultGroup,
-                                defaultIndex = state.appSettings.liveSourceDefaultIndex,
+                        if (url.isNotEmpty()) {
+                            actions.addLiveSource(
+                                url = url,
+                                name = newSourceName.trim(),
+                                setAsDefault = newSourceSetDefault,
                             )
                         }
                         addSourceDialogVisible = false

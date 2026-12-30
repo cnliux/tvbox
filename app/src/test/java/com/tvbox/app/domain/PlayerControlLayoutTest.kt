@@ -22,7 +22,7 @@ class PlayerControlLayoutTest {
         assertFalse(PlayerControlButton.Resize.storageKey in keys)
         assertFalse(PlayerControlButton.Skip.storageKey in keys)
         assertFalse(PlayerControlButton.Info.storageKey in keys)
-        assertFalse(PlayerControlButton.Url.storageKey in keys)
+        assertTrue(PlayerControlButton.Url.storageKey in keys)
         // 点播不该出现「线路(平台)」按钮，那是直播页的能力。
         assertFalse(PlayerControlButton.Lines.storageKey in keys)
     }
@@ -40,7 +40,7 @@ class PlayerControlLayoutTest {
         assertFalse(PlayerControlButton.Quality.storageKey in keys)
         assertFalse(PlayerControlButton.Resize.storageKey in keys)
         assertFalse(PlayerControlButton.Info.storageKey in keys)
-        assertFalse(PlayerControlButton.Url.storageKey in keys)
+        assertTrue(PlayerControlButton.Url.storageKey in keys)
     }
 
     @Test
@@ -52,7 +52,7 @@ class PlayerControlLayoutTest {
         assertFalse(PlayerControlButton.Episodes.storageKey in keys)
         assertFalse(PlayerControlButton.Resize.storageKey in keys)
         assertFalse(PlayerControlButton.Info.storageKey in keys)
-        assertFalse(PlayerControlButton.Url.storageKey in keys)
+        assertTrue(PlayerControlButton.Url.storageKey in keys)
     }
 
     @Test
@@ -94,7 +94,14 @@ class PlayerControlLayoutTest {
             hiddenGlobal = setOf(PlayerControlButton.Episodes.storageKey),
         )
         assertFalse(PlayerControlButton.Episodes.storageKey in keys)
-        assertFalse(PlayerControlButton.Url.storageKey in keys)
+        assertTrue(PlayerControlButton.Url.storageKey in keys)
+    }
+
+    @Test
+    fun `url button can still be hidden per surface`() {
+        val map = PlayerControlLayout.setVisible(emptyMap(), PlayerSurface.Vod, PlayerControlButton.Url, false)
+        assertFalse(PlayerControlLayout.isVisible(map, PlayerSurface.Vod, PlayerControlButton.Url))
+        assertTrue(PlayerControlLayout.isVisible(emptyMap(), PlayerSurface.Vod, PlayerControlButton.Url))
     }
 
     @Test

@@ -286,16 +286,26 @@ internal fun MobileQuickSwitchCard(
         effectiveLiveSources(state.appSettings)
     }
     val liveMeta = state.appSettings.liveSourceMeta
+    val defaultLiveKey = remember(state.appSettings, liveSources) {
+        state.appSettings.liveSourceUrls
+            .getOrNull(state.appSettings.liveSourceDefaultIndex)
+            ?.let { liveSourceUrlKey(it) }
+            ?.takeIf { key -> liveSources.any { liveSourceUrlKey(it.url) == key } }
+    }
     val selectedLiveIndex = state.live.selectedSourceIndex
+    val selectedLiveSpec = liveSources.getOrNull(selectedLiveIndex - 1)
+    val selectedLiveIsDefault = selectedLiveSpec != null &&
+        defaultLiveKey != null &&
+        liveSourceUrlKey(selectedLiveSpec.url) == defaultLiveKey
     val selectedLiveLabel = if (selectedLiveIndex <= 0) {
         "合并全部"
     } else {
-        liveSources.getOrNull(selectedLiveIndex - 1)?.let { spec ->
+        selectedLiveSpec?.let { spec ->
             liveSourceLabel(
                 spec.url,
                 liveMeta[liveSourceUrlKey(spec.url)]?.name.orEmpty(),
                 selectedLiveIndex - 1,
-            )
+            ) + if (selectedLiveIsDefault) "（默认）" else ""
         } ?: "合并全部"
     }
     var subMenuExpanded by remember { mutableStateOf(false) }
@@ -458,15 +468,18 @@ internal fun MobileQuickSwitchCard(
                     liveSources.forEachIndexed { index, spec ->
                         val labelIndex = index + 1
                         val selected = selectedLiveIndex == labelIndex
+                        val isDefault = defaultLiveKey != null &&
+                            liveSourceUrlKey(spec.url) == defaultLiveKey
                         val label = liveSourceLabel(
                             spec.url,
                             liveMeta[liveSourceUrlKey(spec.url)]?.name.orEmpty(),
                             index,
                         )
+                        val markedLabel = label + if (isDefault) "（默认）" else ""
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = if (selected) "✓ $label" else label,
+                                    text = if (selected) "✓ $markedLabel" else markedLabel,
                                     color = if (selected) TvColors.Accent else TvColors.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

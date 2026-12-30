@@ -6557,7 +6557,12 @@ class TvBoxViewModel(
                             val existingUrls = current.customVideoApiLines
                                 .map { it.baseUrl.lowercase() }.toSet()
                             val newVideo = imported.lines.count { it.baseUrl.lowercase() !in existingUrls }
-                            val newLive = imported.liveUrls.count { it !in current.liveSourceUrls }
+                            val existingLiveKeys = current.liveSourceUrls
+                                .mapTo(mutableSetOf()) { com.tvbox.app.domain.liveSourceUrlKey(it) }
+                            val newLive = imported.liveUrls
+                                .map { com.tvbox.app.domain.liveSourceUrlKey(it) }
+                                .distinct()
+                                .count { it !in existingLiveKeys }
                             buildString {
                                 append("订阅差异：新增 ${diff.added} 个，更新 ${diff.updated} 个，改名 ${diff.renamed} 个。")
                                 append("本次实际追加视频源 $newVideo 个、直播源 $newLive 个。")
@@ -6674,9 +6679,17 @@ class TvBoxViewModel(
                 val newLines = imported.lines.filter { it.baseUrl.lowercase() !in existingUrls }
                 val mergedCustom = (current.appSettings.customVideoApiLines + newLines)
                     .distinctBy { it.id }
-                val newLiveUrls = imported.liveUrls.filter { url ->
-                    url !in current.appSettings.liveSourceUrls
+                val importedLiveSources = buildList {
+                    addAll(imported.liveSources)
+                    imported.liveUrls.forEach { url ->
+                        if (none { com.tvbox.app.domain.liveSourceUrlKey(it.url) == com.tvbox.app.domain.liveSourceUrlKey(url) }) {
+                            add(com.tvbox.app.domain.LiveSourceEntry(url = url))
+                        }
+                    }
+                    warehouseChildren.forEach { child -> addAll(child.data?.liveSources.orEmpty()) }
                 }
+                val liveMerge = com.tvbox.app.domain.mergeImportedLiveSources(current.appSettings, importedLiveSources)
+                val newLiveUrls = liveMerge.addedUrls
                 // 导入前 dry-run：本地再解析一次直播源，把"能导入多少频道、哪些字段缺失"直接说出来。
                 // 并发校验并给每个源单独超时，避免大量直播源串行请求拖慢导入、或一条死链拖住全部。
                 val liveDryRuns: List<Pair<String, LiveSourceDryRun>> = coroutineScope {
@@ -6783,31 +6796,11 @@ class TvBoxViewModel(
                 } else {
                     importedSubId
                 }
-                val importedLiveSources = buildList {
-                    addAll(imported.liveSources)
-                    warehouseChildren.forEach { child -> addAll(child.data?.liveSources.orEmpty()) }
-                }
-                val mergedLiveMeta = current.appSettings.liveSourceMeta.toMutableMap().apply {
-                    importedLiveSources.forEach { entry ->
-                        val key = com.tvbox.app.domain.liveSourceUrlKey(entry.url)
-                        val existing = this[key]
-                        val meta = com.tvbox.app.domain.LiveSourceMeta(
-                            name = entry.name.ifBlank { existing?.name.orEmpty() },
-                            userAgent = entry.userAgent.ifBlank { existing?.userAgent.orEmpty() },
-                            timeoutSec = if (entry.timeoutSec > 0) entry.timeoutSec else existing?.timeoutSec ?: 0,
-                            playerType = if (entry.playerType != 0) entry.playerType else existing?.playerType ?: 0,
-                        )
-                        if (meta.name.isNotBlank() || meta.userAgent.isNotBlank() ||
-                            meta.timeoutSec > 0 || meta.playerType != 0
-                        ) {
-                            this[key] = meta
-                        }
-                    }
-                }
                 val settings = current.appSettings.copy(
                     customVideoApiLines = mergedCustom,
-                    liveSourceUrls = current.appSettings.liveSourceUrls + newLiveUrls,
-                    liveSourceMeta = mergedLiveMeta,
+                    liveSourceUrls = liveMerge.settings.liveSourceUrls,
+                    liveSourceMeta = liveMerge.settings.liveSourceMeta,
+                    liveSourceDefaultIndex = liveMerge.settings.liveSourceDefaultIndex,
                     epgUrl = if (adoptImportedEpg) imported.liveEpgUrls.first() else current.appSettings.epgUrl,
                     activeSubscriptionId = activeSubId,
                     subscriptionSources = mergedSubscriptions,
@@ -6855,6 +6848,7 @@ class TvBoxViewModel(
                     } else {
                         append(addedParts.joinToString("，"))
                     }
+                    if (liveMerge.adoptedDefault) append("，已将首个直播源设为默认")
                     if (adoptImportedEpg) append("，已启用订阅节目单地址")
                     val newSubscriptionCount = subscriptionEntries.count { entry ->
                         current.appSettings.subscriptionSources.none { it.id == entry.id }
@@ -7217,12 +7211,12 @@ class TvBoxViewModel(
         }
         val url = input.trim()
         val current = _state.value
-        val alreadyPresent = url in current.appSettings.liveSourceUrls
-        val settings = if (alreadyPresent) {
-            current.appSettings
-        } else {
-            current.appSettings.copy(liveSourceUrls = current.appSettings.liveSourceUrls + url)
-        }
+        val merge = com.tvbox.app.domain.mergeImportedLiveSources(
+            current.appSettings,
+            listOf(com.tvbox.app.domain.LiveSourceEntry(url = url)),
+        )
+        val alreadyPresent = merge.addedUrls.isEmpty()
+        val settings = merge.settings
         _state.update { it.copy(appSettings = settings) }
         saveSettings(settings)
         applyLiveSourceConfig(settings)
@@ -7232,6 +7226,7 @@ class TvBoxViewModel(
                 if (alreadyPresent) "该直播订阅地址已存在" else "已识别为 ${dryRun.format} 直播订阅并追加到直播源列表",
             )
             append("：共 ${dryRun.channelCount} 个频道 / ${dryRun.lineCount} 条线路 / ${dryRun.groupCount} 个分组")
+            if (merge.adoptedDefault) append("，已设为默认直播源")
             val warnings = dryRun.warnings()
             if (warnings.isNotEmpty()) append("；${warnings.joinToString("，")}")
             append("。")
@@ -7317,7 +7312,8 @@ class TvBoxViewModel(
         }
         val urls = current.appSettings.liveSourceUrls
         val existingIndex = urls.indexOfFirst { com.tvbox.app.domain.liveSourceUrlKey(it) == key }
-        val updatedUrls = if (existingIndex >= 0) urls else urls + url.trim()
+        val normalizedUrl = com.tvbox.app.domain.normalizeLiveSourceStoredUrl(url)
+        val updatedUrls = if (existingIndex >= 0) urls else urls + normalizedUrl
         val targetIndex = if (existingIndex >= 0) existingIndex else updatedUrls.lastIndex
         if (updatedUrls == urls && current.appSettings.liveSourceDefaultIndex == targetIndex) return
         val settings = current.appSettings.copy(
@@ -7353,6 +7349,22 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
         saveSettings(settings)
         applyLiveSourceConfig(settings)
+        if (_state.value.screen == TvScreen.Live) refreshLive()
+    }
+
+    /** 手动添加/更新自定义直播源（可选名称与同时设为默认）。 */
+    fun addLiveSource(url: String, name: String = "", setAsDefault: Boolean = false) {
+        val current = _state.value
+        val updated = com.tvbox.app.domain.addCustomLiveSource(
+            settings = current.appSettings,
+            rawUrl = url,
+            name = name,
+            setAsDefault = setAsDefault,
+        )
+        if (updated == current.appSettings) return
+        _state.update { it.copy(appSettings = updated) }
+        saveSettings(updated)
+        applyLiveSourceConfig(updated)
         if (_state.value.screen == TvScreen.Live) refreshLive()
     }
 

@@ -35,6 +35,7 @@ data class MacCmsResponse(
     val list: List<VodDto> = emptyList(),
 ) {
     fun toPagedMovies(apiLine: ApiLine): PagedMovies {
+        val hiddenCategoryIds = hiddenCategoryIdsFor(apiLine)
         val blockedCategoryIds = mutableSetOf<Int>()
         var addedBlockedCategory: Boolean
         do {
@@ -55,7 +56,11 @@ data class MacCmsResponse(
             // 部分 spider 用 Int.MAX_VALUE 表示「总数未知」：直接显示会变成「共 2147483647 部」。
             total = total.asInt(defaultValue = 0).coerceAtLeast(0).let { if (it >= Int.MAX_VALUE) 0 else it },
             apiLine = apiLine,
-            categories = categories.filterNot { it.typeId in blockedCategoryIds }.mapNotNull { it.toDomainOrNull() },
+            categories = inferMacCmsCategoryParents(
+                categories
+                    .filterNot { it.typeId in blockedCategoryIds }
+                    .mapNotNull { it.toDomainOrNull(hiddenCategoryIds) },
+            ),
             movies = list
                 .filterNot { it.typeId in blockedCategoryIds }
                 .mapNotNull {
@@ -70,18 +75,26 @@ data class MacCmsResponse(
  * 分类提取：优先 `class[]`；部分 MacCMS 源 `ac=list` 不返回 `class`（或只返回影片列表），
  * 此时从 `list[]` 的 `type_id/type_name` 反推分类，避免首页分类栏整块为空。
  */
-fun MacCmsResponse.categoriesOrDerived(): List<Category> {
-    val fromClass = categories.mapNotNull { it.toDomainOrNull() }
-    if (fromClass.isNotEmpty()) return fromClass
-    return list.mapNotNull { vod ->
+fun MacCmsResponse.categoriesOrDerived(apiLine: ApiLine? = null): List<Category> {
+    val hiddenCategoryIds = hiddenCategoryIdsFor(apiLine)
+    val fromClass = categories.mapNotNull { it.toDomainOrNull(hiddenCategoryIds) }
+    if (fromClass.isNotEmpty()) return inferMacCmsCategoryParents(fromClass)
+    val derived = list.mapNotNull { vod ->
         val id = vod.typeId
         val name = cleanHtml(vod.typeName)
         if (id <= 0 || name.isBlank() || isBlockedContent(name)) {
             null
         } else {
-            Category(id = id, parentId = 0, name = name)
+            Category(id = id, parentId = vod.typeId1.coerceAtLeast(0), name = name)
         }
     }.distinctBy { it.id }
+    val derivedIds = derived.mapTo(HashSet()) { it.id }
+    return inferMacCmsCategoryParents(
+        derived.map { category ->
+            val parentId = category.parentId
+            if (parentId == category.id || parentId !in derivedIds) category.copy(parentId = 0) else category
+        },
+    )
 }
 
 @Serializable
@@ -97,7 +110,7 @@ data class CategoryDto(
     // MacCMS/spider 生态的分类筛选声明（class[].filters）：类型/地区/年份/排序等。
     val filters: List<FilterGroupDto> = emptyList(),
 ) {
-    fun toDomainOrNull(): Category? {
+    fun toDomainOrNull(hiddenCategoryIds: Set<Int> = emptySet()): Category? {
         if (typeId <= 0 || typeName.isBlank()) return null
         if (typeId in hiddenCategoryIds) return null
         val name = cleanHtml(typeName)
@@ -151,6 +164,9 @@ data class VodDto(
     val typeId: Int = 0,
     @SerialName("type_name")
     val typeName: String = "",
+    @SerialName("type_id_1")
+    @Serializable(with = FlexibleTypeId::class)
+    val typeId1: Int = 0,
     @SerialName("vod_name")
     val vodName: String = "",
     @SerialName("vod_sub")
@@ -430,4 +446,17 @@ private fun JsonElement?.asInt(defaultValue: Int): Int {
     return primitive.intOrNull ?: primitive.content.toIntOrNull() ?: defaultValue
 }
 
-private val hiddenCategoryIds = setOf(41, 42, 43, 44)
+private val legacyQuantumHiddenCategoryIds = setOf(41, 42, 43, 44)
+
+/**
+ * 41–44 是旧量子采集源的演员/资讯分类，属于站点私有分类，不能对所有源一刀切隐藏
+ * （通用站点里 44 是正常的「港台动漫」等分类）。
+ */
+private fun hiddenCategoryIdsFor(apiLine: ApiLine?): Set<Int> {
+    val baseUrl = apiLine?.baseUrls?.firstOrNull().orEmpty()
+    val host = runCatching { java.net.URI(baseUrl).host }.getOrNull().orEmpty().lowercase()
+    val isLegacyQuantum = host.contains("lziapi.com") ||
+        host.contains("lzzy.tv") ||
+        host.startsWith("lzizy")
+    return if (isLegacyQuantum) legacyQuantumHiddenCategoryIds else emptySet()
+}

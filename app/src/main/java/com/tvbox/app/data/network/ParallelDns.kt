@@ -94,7 +94,7 @@ class ParallelDns(
 
     /** DoH 服务自身仍需系统 DNS 引导，故该 client 不挂本类，避免循环解析。 */
     private val dohClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        HttpClients.newBuilder()
             .addInterceptor(CleartextGuard())
             .connectTimeout(policy.dnsSystemTimeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
             .readTimeout(policy.dohTimeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)

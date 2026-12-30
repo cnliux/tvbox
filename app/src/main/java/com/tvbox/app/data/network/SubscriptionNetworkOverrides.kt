@@ -469,11 +469,15 @@ object SubscriptionNetworkOverrides {
     /** 外部数组拉取：复用主链路客户端（明文守卫/跳转追踪/连接池），并限制响应体大小。 */
     private val externalFetchClient: OkHttpClient by lazy {
         HttpClients.default.newBuilder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(EXTERNAL_FETCH_CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(EXTERNAL_FETCH_READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .callTimeout(EXTERNAL_FETCH_CALL_TIMEOUT_SEC, TimeUnit.SECONDS)
             .build()
     }
+
+    private const val EXTERNAL_FETCH_CONNECT_TIMEOUT_SEC = 3L
+    private const val EXTERNAL_FETCH_READ_TIMEOUT_SEC = 5L
+    private const val EXTERNAL_FETCH_CALL_TIMEOUT_SEC = 8L
 
     private val DEFAULT_FETCH_EXTERNAL: (String) -> String? = { url ->
         val request = okhttp3.Request.Builder().url(url).get().build()

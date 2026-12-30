@@ -1986,15 +1986,15 @@ private fun PlayerChromeMobilePanel(
     val mobileType = LocalMobileTypography.current
     Surface(
         color = Color(0xE61A1A1A),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
-                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.5f).dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.72f).dp)
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -2238,7 +2238,7 @@ private fun PlayerChromeMobilePanel(
                         )
                     }
                     // 信息行可能超出一屏：限制高度并允许滚动，不挤压上方的进度与功能行。
-                    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.38f).dp
+                    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.58f).dp
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2278,7 +2278,7 @@ private fun PlayerChromeMobilePanel(
                     val context = LocalContext.current
                     // 同一时间只展开一条地址，避免长地址把面板撑满；用下标+URL 作 key，同名地址不会互相展开。
                     var expandedKey by remember { mutableStateOf<String?>(null) }
-                    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.38f).dp
+                    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.58f).dp
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

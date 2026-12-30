@@ -28,7 +28,7 @@ object PlayerControlLayout {
      * 只列「锦上添花」的功能入口；核心控件由共享层固定渲染。
      */
     val defaults: Map<PlayerSurface, List<PlayerControlButton>> = mapOf(
-        // 点播：集数/源/清晰度/倍速是主路径；投屏在手机端保留；音轨/字幕/画面/跳过/信息/地址默认隐藏。
+        // 点播：集数/源/清晰度/倍速/地址是主路径；投屏在手机端保留；音轨/字幕/画面/跳过/信息默认隐藏。
         PlayerSurface.Vod to listOf(
             PlayerControlButton.Cast,
             PlayerControlButton.Episodes,
@@ -43,7 +43,7 @@ object PlayerControlLayout {
             PlayerControlButton.Url,
             PlayerControlButton.Settings,
         ),
-        // 电视直播：直播不可 seek / 无倍速，重点是换台、换线、收藏、投屏；画面/信息/地址默认隐藏。
+        // 电视直播：直播不可 seek / 无倍速，重点是换台、换线、收藏、投屏、地址；画面/信息默认隐藏。
         PlayerSurface.LiveTv to listOf(
             PlayerControlButton.Cast,
             PlayerControlButton.Favorite,
@@ -76,19 +76,16 @@ object PlayerControlLayout {
             PlayerControlButton.Resize,
             PlayerControlButton.Skip,
             PlayerControlButton.Info,
-            PlayerControlButton.Url,
             PlayerControlButton.Settings,
         ),
         PlayerSurface.LiveTv to setOf(
             PlayerControlButton.Resize,
             PlayerControlButton.Info,
-            PlayerControlButton.Url,
             PlayerControlButton.Settings,
         ),
         PlayerSurface.PlatformLive to setOf(
             PlayerControlButton.Resize,
             PlayerControlButton.Info,
-            PlayerControlButton.Url,
             PlayerControlButton.Settings,
         ),
     )

@@ -36,6 +36,8 @@ internal object BilibiliPlayback {
     private const val SERVER_CLASS = "com.github.catvod.utils.server.Server"
     private const val DANMAKU_PREFIX =
         "http://127.0.0.1:9975/api/danmu/?do=danmuku&vodName=https://api.bilibili.com/x/v1/dm/list.so?oid="
+    private const val LOCAL_PROBE_CONNECT_TIMEOUT_SEC = 1L
+    private const val LOCAL_PROBE_READ_TIMEOUT_SEC = 2L
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -84,8 +86,8 @@ internal object BilibiliPlayback {
         if (host != "127.0.0.1" && host != "localhost") return true
         return runCatching {
             val client = HttpClients.content.newBuilder()
-                .connectTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(LOCAL_PROBE_CONNECT_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(LOCAL_PROBE_READ_TIMEOUT_SEC, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { it.isSuccessful }

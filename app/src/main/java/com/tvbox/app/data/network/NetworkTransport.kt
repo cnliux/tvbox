@@ -66,7 +66,7 @@ object GlobalUserAgent {
 
 /**
  * 全局 OkHttpClient 出口：统一连接/读/写/整次调用超时口径，避免各仓库各写一套。
- * 需要特殊口径时用 [default.newBuilder] 派生，不要直接 new Builder。
+ * 需要特殊口径时用 [default.newBuilder] 派生；独立引导 client（如 DoH）用 [newBuilder]。
  *
  * 分工：本对象 + [Timeouts]（applyBudget）是主链路的唯一网络出口；
  * [NetworkPolicy.applyPolicy] 只服务不经本对象构建的独立 client（如 ParallelDns.dohClient），
@@ -95,8 +95,11 @@ object HttpClients {
      * 业务接口默认口径：T1-09 起统一取 [Timeouts.Scenario.DETAIL] 档位，
      * 不再手写连接 10s / 读 20s / 调用 60s 这类魔法数字。
      */
+    /** 全仓唯一的原始 OkHttpClient.Builder 出口（T-Q22）；独立 client 不得自行 new Builder。 */
+    fun newBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
+
     val default: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        newBuilder()
             // T1-03：手动跟进所有跳转，拦截每一跳以便 classify / mustWarn / mustRecomputeUa。
             // PE-6：必须先于 cleartextGuard 注册——应用拦截器按注册顺序入链，跳转拦截器
             // 跟进每一跳都经 chain.proceed 重新走后续链；若 guard 在前，只有首跳经过计数/

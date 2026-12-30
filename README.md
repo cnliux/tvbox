@@ -5,7 +5,7 @@
 
 应用本身不内置任何影视源或直播源，只提供播放、解析、管理与同步能力；用户通过订阅地址或配置文件导入自己的源。
 
-构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.151` / `20151`；
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.152` / `20152`；
 用户实际收到的版本以仓库根目录 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
 并启用 R8 full mode 与资源压缩。
 
@@ -240,8 +240,8 @@ bash tools/check_schema.sh
 3. 提交并推送 `main`，然后打 tag：
 
 ```powershell
-git tag -a v1.0.151 -m "聚合视频 v1.0.151"
-git push origin v1.0.151
+git tag -a v1.0.152 -m "聚合视频 v1.0.152"
+git push origin v1.0.152
 ```
 
 4. `.github/workflows/release.yml` 由 `v*` tag 触发，校验版本一致后构建签名 APK，

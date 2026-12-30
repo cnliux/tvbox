@@ -1,3 +1,32 @@
+## v1.0.152
+
+**你会感觉到**：
+
+- 整份订阅巡检修复：27 个缺少分类父级的 MacCMS 站点自动补齐电影/电视剧/综艺/动漫/短剧/伦理/体育赛事等父子分类；13 个关闭 `wd` 搜索的站点自动回退 `search=`/`key=`，天涯等站点恢复搜索；通用站点的「港台动漫」等分类不再被误隐藏。
+- 导入含 IPTV 的订阅时，直播源按 URL 归一化去重并自动并入统一列表/元数据；首次导入且未显式设置默认源时自动把首个新 IPTV 设为默认。直播源管理显示来源/默认标记、每行可设为默认，添加弹窗支持显示名称与「同时设为默认」；手机快捷切换显示默认标记。
+- 手机播放器面板更大（最大高度约 72%，播放信息/播放地址子面板约 58%），底栏「地址」按钮默认显示（仍可在播放器按钮设置中隐藏）。
+- 网络层将 OkHttpClient.Builder 收口到 `HttpClients.newBuilder()`，并清理 9 处裸超时数字（保持原超时值）。
+
+### 新增与优化
+
+- 分类推断：新增 `MacCmsCategoryTaxonomy.kt`，仅在 `class[]` 全部缺 `type_pid` 时按标准 MacCMS 分类名与别名（电影/电影片、电视剧/连续剧、综艺/综艺片、动漫/动漫片、短剧/爽文短剧/ai短剧、伦理/伦理片、体育赛事）推断父分类；`VodDto` 支持 `type_id_1`，`ac=list` 无分类时从 `videolist` 条目反推父子关系；`MovieRepository.getCategories` 与 `MacCmsResponse.toPagedMovies` 均接入。
+- 隐藏分类修复：移除全局 `hiddenCategoryIds = {41,42,43,44}`，改为仅对旧量子采集域名（`lziapi.com`/`lzizy*`/`lzzy.tv`）生效，避免误隐藏通用站点的 44 港台动漫等分类。
+- 搜索回退：`MacCmsApi` 在关键字搜索时按 `wd` → `search` → `key` 顺序尝试；`wd` 返回非 JSON/HTTP 4xx/`code != 1`（如茅台 1002、樱花 403、天涯「暂不支持搜索」）时自动切换，仍保留取消透传与重试策略。
+- IPTV 合并与默认：新增 `normalizeLiveSourceStoredUrl`（保留行内请求头、去尾斜杠）、`mergeImportedLiveSources`（按 `liveSourceUrlKey` 去重、合并元数据、首次导入自动默认）、`addCustomLiveSource`（名称/同时设为默认）、`liveSourceOriginOf`（订阅导入/自定义来源）；`importSourceConfigInternal`、`importLiveSubscriptionIfPresent`、`setLiveSourceDefaultUrl` 全部接入。
+- 直播源管理 UI：`LiveSourceSetting` 快速切换/默认列表显示来源标签与默认标记，每行提供「设为默认」；`LiveSourceManagementScreen` 添加弹窗新增可选名称与「同时设为默认」；`MobileQuickSwitchCard` 直播源菜单与当前标签显示「（默认）」。
+- 手机播放器：`PlayerChromeMobilePanel` 最大高度 50%→72%、圆角 12→16dp、内边距 12→16dp；信息/地址子面板 38%→58%；`PlayerControlLayout.defaultHidden` 将 `Url` 移出点播/电视直播/平台直播默认隐藏集合。
+- 网络收口：`HttpClients.newBuilder()` 成为全仓唯一原始 Builder 出口，`NetworkTransport`/`ParallelDns` 改用它（ParallelDns 保持独立系统 DNS，避免循环解析）；`MacCmsApi` 慢分类 5s/15s/20s、`SubscriptionNetworkOverrides` 3s/5s/8s、`BilibiliPlayback` 1s/2s、`NetdiskLoginScreen` 500ms 改为具名常量。
+
+### 修复
+
+- 订阅全量巡检（`https://cnliux.github.io/1`，81 个站点）：58 个 API 可达（含需跟随重定向的红牛资源站、滴滴资源），23 个远端不可用（18 连接超时、2 连接重置、1 自签名 TLS、1 反爬滑块、1 已关闭）仅记录、不修改远端订阅、不绕过远端限制；3 个无尽站点搜索仍被远端 Cloudflare 403 拦截。
+- 测试：新增 `MacCmsCategoryTaxonomyTest`、`MacCmsApiSearchFallbackTest`；扩展 `PlaybackParserTest`（旧量子隐藏仅限量子域名、通用站点保留 44 并推断父级）、`LiveSourceMergeTest`（归一化/去重/默认/来源/自定义添加）、`PlayerControlLayoutTest`（地址默认可见且仍可按场景隐藏）。
+
+### 检查
+
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`（1534 个测试 0 失败）、`:app:lintDebug`、`:app:verifyVersionName`、`:app:verifyVersionCode`、`:app:assembleRelease` 通过。
+- 静态门禁：`audit_all --fail-on P1` 0 缺陷（T-Q22 已修复）、`pending_todo_lint`、`check_direct_log`、`check_action_pins`、`gen_nsc --check`、`gen_oss_notices --check`、`verify_guardrails.sh`、`check_schema.sh`、`check_timeouts.py --strict`（0 告警）、`release_checklist --tag v1.0.152`、`release_verify.py --self-test` 通过。
+
 ## v1.0.151
 
 **你会感觉到**：

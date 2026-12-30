@@ -309,11 +309,13 @@ private suspend fun evaluateOnMain(webView: WebView, script: String): String? =
         val deferred = kotlinx.coroutines.CompletableDeferred<String?>()
         webView.evaluateJavascript(script) { value -> deferred.complete(value) }
         try {
-            kotlinx.coroutines.withTimeout(500L) { deferred.await() }
+            kotlinx.coroutines.withTimeout(EVALUATE_ON_MAIN_TIMEOUT_MS) { deferred.await() }
         } catch (e: Exception) {
             null
         }
     }
+
+private const val EVALUATE_ON_MAIN_TIMEOUT_MS = 500L
 
 private const val MOBILE_UA =
     "Mozilla/5.0 (Linux; Android 12; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) " +
