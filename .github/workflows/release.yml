@@ -15,6 +15,10 @@ permissions:
   contents: write
   issues: write
 
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -108,6 +112,11 @@ jobs:
           python3 tools/pending_todo_lint.py --root .
           python3 tools/check_direct_log.py --root .
           python3 tools/check_action_pins.py --root .
+          python3 tools/gen_oss_notices.py --check --root .
+          python3 tools/gen_nsc.py --check --root .
+          python3 tools/check_no_secret_in_dex.py --self-test
+          bash tools/verify_guardrails.sh
+          python3 tools/check_timeouts.py --root .
 
       - name: Restore release keystore
         env:
@@ -191,13 +200,20 @@ jobs:
             exit 1
           fi
           "$APKSIGNER" verify --verbose --print-certs "dist/${APK_NAME}"
+          APKSIGNER_OUTPUT=$("$APKSIGNER" verify --print-certs "dist/${APK_NAME}")
           if [ -n "${TVBOX_RELEASE_CERT_SHA256:-}" ]; then
-            "$APKSIGNER" verify --print-certs "dist/${APK_NAME}" \
-              | grep -iq "${TVBOX_RELEASE_CERT_SHA256}" || {
-                echo "::error::APK 签名证书指纹与基线不一致，终止发布"
-                exit 1
-              }
+            echo "$APKSIGNER_OUTPUT" | grep -iq "${TVBOX_RELEASE_CERT_SHA256}" || {
+              echo "::error::APK 签名证书指纹与基线不一致，终止发布"
+              exit 1
+            }
           fi
+          CERT_SHA256=$(echo "$APKSIGNER_OUTPUT" | grep -i -m1 'certificate SHA-256 digest' | sed 's/.*: *//' | tr -d '\r' | tr 'A-F' 'a-f' || true)
+          if [ -z "$CERT_SHA256" ]; then
+            echo "::error::无法从 apksigner 输出读取签名证书 SHA-256，终止发布"
+            exit 1
+          fi
+          echo "RELEASE_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+          echo "APK signing certificate SHA-256: $CERT_SHA256"
 
       - name: Verify arm64-v8a only
         run: |
@@ -292,6 +308,8 @@ jobs:
             exit 1
           fi
           echo "update.json versionName=${UPDATE_JSON_VERSION} 与 tag 一致"
+          echo "APK_SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "APK_SIZE=$SIZE" >> "$GITHUB_ENV"
 
       # P09：在发布前扫描 dist/ 下所有 APK，生成 manifest.json（含 sha256 / 字节数），
       # 供 CDN、爬虫和用户校验本次 Release 的资产完整性。
@@ -397,29 +415,73 @@ jobs:
             exit 1
           fi
 
+      - name: Generate release body
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python3 - "$RELEASE_TAG" "$APK_NAME" "$APK_SHA256" "$APK_SIZE" "$RELEASE_CERT_SHA256" > build/release-body.md <<'PYEOF'
+          import re
+          import sys
+
+          tag, apk_name, apk_sha, apk_size, cert = sys.argv[1:6]
+          version = tag.lstrip("v")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          match = re.search(rf"^## v?{re.escape(version)}\b.*?(?=^## v?\d|\Z)", text, re.S | re.M)
+          lines = []
+          if match:
+              highlights = re.search(r"\*\*你会感觉到\*\*\s*：(.*?)(?=^###\s|\Z)", match.group(0), re.S | re.M)
+              if highlights:
+                  lines = [
+                      re.sub(r"^>?\s*-\s*", "", item.strip())
+                      for item in highlights.group(1).splitlines()
+                      if re.match(r"^>?\s*-\s+", item.strip())
+                  ]
+          print(f"聚合视频 手机/电视合集版 {tag}。")
+          print()
+          print("**身份卡**")
+          print()
+          print("- 官方渠道：https://github.com/cnliux/tvbox")
+          print("- 包名：`com.tvbox.app`")
+          print(f"- 签名证书 SHA-256 前 8 字节：`{cert[:8]}`")
+          print()
+          if lines:
+              print("**你会感觉到**")
+              print()
+              for line in lines[:3]:
+                  print(f"- {line}")
+              print()
+          print("**安装包校验**")
+          print()
+          print(f"- 文件：`{apk_name}`（{int(apk_size):,} 字节）")
+          print(f"- APK SHA-256：`{apk_sha}`")
+          print(f"- 签名证书 SHA-256：`{cert}`")
+          print(f"- 校验命令：`apksigner verify --print-certs {apk_name}`")
+          print()
+          print("**说明**")
+          print()
+          print("- 不内置任何点播视频接口与电视直播源，视频源与直播源均需自行导入")
+          print("- 平台直播站点（斗鱼/虎牙等）可管控")
+          print("- APK 已使用 release keystore 签名")
+          PYEOF
+          cat build/release-body.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
           tag_name: ${{ env.RELEASE_TAG }}
           name: 聚合视频 ${{ env.RELEASE_TAG }}
-          body: |
-            聚合视频 手机/电视合集版 ${{ env.RELEASE_TAG }}。
-
-            - 不内置任何点播视频接口与电视直播源，视频源与直播源均需自行导入
-            - 平台直播站点（斗鱼/虎牙等）可管控
-            - APK 已使用 release keystore 签名
+          body_path: build/release-body.md
           generate_release_notes: true
 
-      # S7-39：发布后跑一遍 8 项断言（资产/sha/版本/ABI/密钥/SBOM/半截上传物）。
+      # S7-39：发布后跑一遍 10 项断言（资产/sha/版本/ABI/密钥/SBOM/半截上传物/描述身份卡）。
       # 任一失败 → 开 issue 并标 verification-failed，而不是等用户来问。
       - name: Post-release verification
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TVBOX_RELEASE_CERT_SHA256: ${{ secrets.TVBOX_RELEASE_CERT_SHA256 }}
         run: |
           set +e
-          python3 tools/release_verify.py --tag "$RELEASE_TAG" --sbom dist/sbom.cdx.json --require-tools --cert-sha256 "${TVBOX_RELEASE_CERT_SHA256:-}"
+          python3 tools/release_verify.py --tag "$RELEASE_TAG" --sbom dist/sbom.cdx.json --require-tools --cert-sha256 "${RELEASE_CERT_SHA256:-}"
           STATUS=$?
           set -e
           if [ "$STATUS" -ne 0 ]; then

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """S7-39：发布后校验清单自动化（README「发布后核对资产与 update.json」的机器版）。
 
-一条命令跑 9 项断言：
-  ① manifest.json 内 3 个 flavor asset 都在，且本地文件字节数 == manifest.size
+一条命令跑 10 项断言：
+  ① manifest.json 内 APK asset 都在，且本地文件字节数 == manifest.size（兼容单 APK 与多 flavor）
   ② 每个 APK 的 sha256 与 manifest.json / update.json 三方一致
   ③ update.json.versionName == tag（堵住「v1.0.39 标题」那类插值 bug）
   ④ update.json.apkSha256 非空（S1-02 硬闸）
@@ -11,9 +11,10 @@
   ⑦ SBOM 附件存在（S4-20）
   ⑧ gh release view --json assets：没有 .apk.1 / 半截上传物
   ⑨ apksigner verify --print-certs：APK 必须由 release keystore 签名
+  ⑩ Release 描述包含身份卡、与 update.json 一致的 APK SHA-256 与签名证书前 8 字节
 
 用法：
-    python3 tools/release_verify.py --tag v1.0.43 --skip-remote
+    python3 tools/release_verify.py --tag v1.0.43
     python3 tools/release_verify.py --tag v1.0.43 --gh-repo cnliux/tvbox
     python3 tools/release_verify.py --self-test     # 不依赖仓库/网络的纯函数回归
 
@@ -228,10 +229,31 @@ def verify_apk_tooling(
     return problems, warnings
 
 
+def verify_release_body(body: str, apk_sha256: str, cert_sha256: str = "") -> list[str]:
+    """断言 ⑩：Release 描述必须带身份卡、APK SHA-256 与签名证书前 8 字节。"""
+    problems: list[str] = []
+    if not body.strip():
+        return ["Release 描述为空，缺少身份卡与安装包校验信息"]
+    if "身份卡" not in body:
+        problems.append("Release 描述缺少「身份卡」")
+    if apk_sha256 and apk_sha256.lower() not in body.lower():
+        problems.append("Release 描述缺少与 update.json 一致的 APK SHA-256")
+    if cert_sha256:
+        prefix = cert_sha256[:8].lower()
+        if prefix and prefix not in body.lower():
+            problems.append(f"Release 描述缺少签名证书 SHA-256 前 8 字节（{prefix}）")
+    return problems
+
+
 def verify_sbom_and_release(
-    sbom: Path | None, gh_repo: str, tag: str, allow_missing_sbom: bool = False
+    sbom: Path | None,
+    gh_repo: str,
+    tag: str,
+    update: dict,
+    cert_sha256: str = "",
+    allow_missing_sbom: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """断言 ⑦⑧。gh CLI 缺失/未登录只告警（本地重跑场景）。"""
+    """断言 ⑦⑧⑩。gh CLI 缺失/未登录只告警（本地重跑场景）。"""
     problems: list[str] = []
     warnings: list[str] = []
     if sbom is None or not sbom.is_file():
@@ -243,22 +265,28 @@ def verify_sbom_and_release(
         warnings.append("未找到 gh CLI，跳过 Release 资产半截上传检查（⑧）")
         return problems, warnings
     out = subprocess.run(
-        ["gh", "release", "view", tag, "--repo", gh_repo, "--json", "assets"],
+        ["gh", "release", "view", tag, "--repo", gh_repo, "--json", "assets,body"],
         capture_output=True,
         text=True,
     )
     if out.returncode != 0:
-        warnings.append(f"gh release view 失败，跳过⑧：{out.stderr.strip()[:160]}")
+        warnings.append(f"gh release view 失败，跳过⑧⑩：{out.stderr.strip()[:160]}")
         return problems, warnings
     try:
-        assets = json.loads(out.stdout).get("assets", [])
+        release = json.loads(out.stdout)
+        assets = release.get("assets", [])
     except ValueError:
-        warnings.append("gh release view 输出不是 JSON，跳过⑧")
+        warnings.append("gh release view 输出不是 JSON，跳过⑧⑩")
         return problems, warnings
     for asset in assets:
         name = asset.get("name", "")
         if PARTIAL_UPLOAD_PATTERN.search(name):
             problems.append(f"Release 中发现半截上传物：{name}")
+    problems += verify_release_body(
+        str(release.get("body", "")),
+        str(update.get("apkSha256", "")),
+        cert_sha256,
+    )
     return problems, warnings
 
 
@@ -285,7 +313,7 @@ def verify(args: argparse.Namespace) -> tuple[int, dict]:
         warnings.append(f"未找到 {apk.name}，跳过⑤⑥（本地重跑可只校验 JSON 三方一致）")
 
     sbom = Path(args.sbom) if args.sbom else None
-    more, warn = verify_sbom_and_release(sbom, args.gh_repo, args.tag, args.allow_missing_sbom)
+    more, warn = verify_sbom_and_release(sbom, args.gh_repo, args.tag, update, args.cert_sha256, args.allow_missing_sbom)
     problems += more
     warnings += warn
 
@@ -349,7 +377,14 @@ def self_test() -> int:
     assert SIGNER_OUTPUT_PATTERN.search("Signer #1 certificate DN: CN=TVBox")
     assert SIGNER_OUTPUT_PATTERN.search("V2 Signer: certificate MD5 digest: abc")
     assert not SIGNER_OUTPUT_PATTERN.search("DOES NOT VERIFY")
-    print("release_verify self-test: 6 组断言通过")
+
+    cert = "abcd1234" + "0" * 56
+    good_body = f"**身份卡**\n- 签名证书 SHA-256 前 8 字节：`abcd1234`\n- APK SHA-256：`{'a' * 64}`\n"
+    assert verify_release_body(good_body, "a" * 64, cert) == []
+    assert any("身份卡" in p for p in verify_release_body("发布说明", "a" * 64, cert))
+    assert any("APK SHA-256" in p for p in verify_release_body(good_body, "b" * 64, cert))
+    assert any("前 8 字节" in p for p in verify_release_body(good_body, "a" * 64, "ffffffff" + "0" * 56))
+    print("release_verify self-test: 7 组断言通过")
     return 0
 
 
@@ -370,7 +405,7 @@ def _configure(parser: argparse.ArgumentParser) -> None:
 def _build(args: argparse.Namespace) -> tuple[int, dict]:
     if args.self_test:
         code = self_test()
-        return code, {"self_test": True, "assertions": 6}
+        return code, {"self_test": True, "assertions": 7}
     if not args.tag:
         raise UsageError("需要 --tag（或使用 --self-test）")
     return verify(args)

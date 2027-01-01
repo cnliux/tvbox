@@ -605,8 +605,11 @@ private fun PlatformLiveBrowseSurface(
                         // 列数随可用宽度推导：每格不小于 176dp，竖屏自然回落到 2–3 列，
                         // 避免 4 列时平台名/房间名只剩 1–2 个字符。
                         val touchCapacity = (maxWidth / 176.dp).toInt().coerceIn(2, 4)
-                        val autoColumns = if (touchMode) touchCapacity else TvLayout.PlatformLiveColumns
-                        val effectiveColumns = GridColumns.resolve(columnsOverride, autoColumns)
+                        val effectiveColumns = if (touchMode) {
+                            GridColumns.resolveTouch(columnsOverride, touchCapacity)
+                        } else {
+                            GridColumns.resolve(columnsOverride, TvLayout.PlatformLiveColumns)
+                        }
                         LazyVerticalGrid(
                             state = resolvedGridState,
                             columns = GridCells.Fixed(effectiveColumns),

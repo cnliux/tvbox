@@ -15,6 +15,16 @@ class GridColumnsTest {
     }
 
     @Test
+    fun `touch explicit columns never exceed adaptive capacity`() {
+        assertEquals(3, GridColumns.resolveTouch(GridColumns.AUTO, 3))
+        assertEquals(1, GridColumns.resolveTouch(1, 3))
+        assertEquals(3, GridColumns.resolveTouch(4, 3))
+        assertEquals(2, GridColumns.resolveTouch(10, 2))
+        assertEquals(4, GridColumns.resolveTouch(10, 4))
+        assertEquals(1, GridColumns.resolveTouch(GridColumns.AUTO, 0))
+    }
+
+    @Test
     fun `tv and mobile auto columns follow current layout formulas`() {
         assertEquals(7, GridColumns.autoVodColumns(touchMode = false, screenWidthDp = 1280, tvPosterMinWidthDp = 148))
         assertEquals(6, GridColumns.autoVodColumns(touchMode = false, screenWidthDp = 1280, tvPosterMinWidthDp = 178))

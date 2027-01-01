@@ -23,7 +23,7 @@
 | 应用架构 | 单 APK + 运行时设备模式（TV/手机） | 上游分端构建 | 少一半维护面，用户升级只装一个包 |
 | UI | Compose 重写（首页/历史/设置/播放器） | 上游为传统 View 体系 | 遥控焦点与 TV 大屏体验需要自绘 |
 | 数据层 | DataStore + 多 prefs + 备份/迁移体系 | 上游以 prefs 为主 | 换机可携带、恢复出厂可闭环 |
-| 发布 | GitHub Actions 构建三渠道资产 + SHA256 manifest | 上游发布流程不同 | 侧载分发的完整性校验 |
+| 发布 | GitHub Actions 构建单包多端 APK（arm64-v8a）+ SHA256 manifest + SBOM + update.json | 上游发布流程不同 | 侧载分发的完整性校验 |
 | 合规 | `SECURITY.md` / `PRIVACY.md` / OSS 清单 / 首次运行契约 | 上游无对应文档 | 应用商店与备案问询需要 |
 
 ## 三、待回灌 / 待 triage（含 66 commits behind）

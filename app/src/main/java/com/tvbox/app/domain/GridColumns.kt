@@ -17,6 +17,19 @@ object GridColumns {
         if (configured > AUTO) configured.coerceIn(MIN, MAX) else auto.coerceAtLeast(MIN)
 
     /**
+     * 手机端列数：允许比自动更少（如 1 列），但不超过当前屏宽能容纳的自适应列数，
+     * 避免共享设置里过高的手动值把卡片挤到最小卡宽以下；电视端仍用 [resolve] 自由覆盖。
+     */
+    fun resolveTouch(configured: Int, auto: Int): Int {
+        val autoColumns = auto.coerceAtLeast(MIN)
+        return if (configured > AUTO) {
+            configured.coerceIn(MIN, MAX).coerceAtMost(autoColumns)
+        } else {
+            autoColumns
+        }
+    }
+
+    /**
      * 点播封面自动列数：TV 与 GridCells.Adaptive(minSize = PosterGridMinWidth) 同公式
      * （首页左右各 28dp、卡间距 16dp），手机沿用 MobileHomeFeed 的 108dp 最小卡宽公式
      * （左右各 8dp、间距 8dp）。

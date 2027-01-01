@@ -6,8 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        谢谢帮忙！你填的内容会汇总进 `docs/DEVICE_MATRIX.md`，
-        并在 Release body 里点名致谢（**被点名的人会留下来**）。
+        谢谢帮忙！你填的型号与怪癖会用于后续真机兼容性回归与排障参考。
 
   - type: input
     id: model
@@ -69,5 +68,5 @@ body:
   - type: input
     id: handle
     attributes:
-      label: 你的 GitHub ID（用于 Release 点名致谢）
+      label: 你的 GitHub ID（可选，便于跟进问题）
       placeholder: "@yourname"

@@ -4,15 +4,10 @@
 
 ## 漏洞披露方式（请优先走私密渠道）
 
-**强烈建议使用 GitHub 私密漏洞报告（Private vulnerability reporting）**：
-仓库设置 → Security → Enable private vulnerability reporting（零成本，无需额外账号）。
-开启后，报告不会在修复前公开暴露 0-day。
+**请使用 GitHub 私密漏洞报告（Private vulnerability reporting）**：
+https://github.com/cnliux/tvbox/security/advisories/new
 
-也可通过邮箱联系维护者，并在主题注明 `[SECURITY]`，避免被当作普通 issue 忽略：
-```
-security@<本仓库维护者的联系邮箱>
-```
-（具体邮箱见仓库 README / GitHub Profile；若无独立安全邮箱，请务必使用上述私密漏洞报告。）
+通过该入口提交后，报告不会在修复前公开暴露 0-day。若暂时无法使用该入口，可先通过仓库 Issues 联系维护者，但不要在公开 issue 中贴出漏洞细节。
 
 > ⚠️ **请勿在公开 issue 中贴出可复现的漏洞细节**。对于本项目的局域网管理面、
 > OTA 签名链、订阅导入这类可被直接利用的面，公开 0-day 会伤及所有未修复的存量用户。

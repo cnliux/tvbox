@@ -1117,7 +1117,7 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         SettingsGroupDivider()
         AGridColumnsRow(
             title = "点播封面每行数量",
-            subtitle = "默认自动（当前 ${autoVideoColumns} 列），可自由调 1~${GridColumns.MAX} 列；TV 与手机共用",
+            subtitle = "默认自动（当前 ${autoVideoColumns} 列）；电视可调 1~${GridColumns.MAX} 列，手机按屏宽上限显示",
             value = state.appSettings.videoGridColumns,
             autoValue = autoVideoColumns,
             setting = QuantitySettings.VideoGridColumns,
@@ -1848,7 +1848,7 @@ private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     ASection("平台直播") {
         AGridColumnsRow(
             title = "房间每行数量",
-            subtitle = "默认自动（当前 ${autoLiveColumns} 列），可自由调 1~${GridColumns.MAX} 列；TV 与手机共用",
+            subtitle = "默认自动（当前 ${autoLiveColumns} 列）；电视可调 1~${GridColumns.MAX} 列，手机按屏宽上限显示",
             value = state.appSettings.platformLiveGridColumns,
             autoValue = autoLiveColumns,
             setting = QuantitySettings.PlatformLiveGridColumns,

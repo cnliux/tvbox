@@ -1837,7 +1837,7 @@ private fun MobileHomeFeed(
         // 手机端每格最小宽度：360~411dp 主流窄屏可放 3 列，480dp 以上自然升到 4 列。
         val capacity = ((maxWidth - gridPadding * 2 + gridSpacing) / (108.dp + gridSpacing))
             .toInt().coerceAtLeast(1)
-        val effectiveCapacity = GridColumns.resolve(state.appSettings.videoGridColumns, capacity)
+        val effectiveCapacity = GridColumns.resolveTouch(state.appSettings.videoGridColumns, capacity)
         PullToRefreshBox(
             isRefreshing = pullRefreshing,
             onRefresh = {

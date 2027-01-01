@@ -1,3 +1,22 @@
+## v1.0.159
+
+**你会感觉到**：
+
+- GitHub Release 说明现在直接展示身份卡、变更摘要、APK SHA-256 与签名证书指纹，下载前即可核对安装包身份。
+- 手机端手动调高的点播封面/平台直播房间列数会按当前屏宽自适应上限收敛，不再把卡片挤成细条；电视端仍可自由调 1~10 列。
+- 贡献指南、发布文档、隐私与安全说明已对齐当前实际流程，避免照着过期要求操作。
+
+### 改进
+
+- 发布流程（`.github/workflows/release.yml`）：Release 描述由 `Generate release body` 生成，包含身份卡、CHANGELOG 摘要、APK 大小/SHA-256、证书指纹与 `apksigner` 校验命令；发布后校验新增描述身份卡断言；补充发布并发保护，并把 CI 的 OSS/NSC/密钥自检/护栏/超时门禁同步到 Release 流水线。
+- 发布后校验（`tools/release_verify.py`）：新增 Release 描述身份卡、APK SHA-256 与证书前 8 字节校验及自测用例；修正脚本说明中的单 APK/多 flavor 表述。
+- 自适应列数（`GridColumns` / `PlatformLiveScreen` / `TvBoxApp`）：新增 `resolveTouch`，手机端点播封面与平台直播房间的手动列数按屏宽自适应上限收敛，电视端保留 1~10 列自由调整；设置页说明同步更新，并补充 `GridColumnsTest` 用例。
+- 文档与模板：`CONTRIBUTING.md` 与 PR 模板对齐中文单语 Compose 文案与 CHANGELOG 实际格式；README 发布 tag 示例改为通用的 annotated tag；`PRIVACY.md` 更新核对版本并补充离线缓存文件说明；`SECURITY.md` 改用 GitHub 私密漏洞报告入口；`UPSTREAM.md` 改为单包多端发布描述；`device-matrix.yml` 移除不存在的文档/Release 点名承诺；`PENDING_ITEMS.md` 基线与闭环版本范围更新。
+
+### 检查
+
+- 本地执行 `release_checklist.py --tag v1.0.159`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.158
 
 **你会感觉到**：

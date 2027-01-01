@@ -5,7 +5,7 @@
 
 应用本身不内置任何影视源或直播源，只提供播放、解析、管理与同步能力；用户通过订阅地址或配置文件导入自己的源。
 
-构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.158` / `20158`；
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.159` / `20159`；
 用户实际收到的版本以仓库根目录 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
 并启用 R8 full mode 与资源压缩。
 
@@ -126,7 +126,7 @@ EPG 查找使用预建规范化索引（`EpgLookupIndex`）：频道名精确 �
 ## 设置
 
 - **设备模式**：自动 / 电视 / 手机；可手动覆盖。
-- **外观**：主题强调色、字号、点播封面每行数量与平台直播房间每行数量（默认自动，可自由调 1~10 列）、播放器隐藏控件、按场景隐藏。
+- **外观**：主题强调色、字号、点播封面每行数量与平台直播房间每行数量（默认自动；电视可调 1~10 列，手机按屏宽自适应上限显示）、播放器隐藏控件、按场景隐藏。
 - **网络**：自定义 UA、UA 作用域、DoH 档位、订阅 DoH/代理/hosts/headers、局域网解析、FLV 代理模式。
 - **播放**：解码策略、硬解设备白名单、画面比例、倍速、手势、快进/快退步长、首包超时、重连次数、缓冲目标、后台播放模式。
 - **历史与隐私**：观看历史策略、历史/搜索 TTL、访客模式、搜索隐私、历史隐私、崩溃日志仅本地。
@@ -243,16 +243,16 @@ bash tools/check_schema.sh
 
 1. 更新 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，同步更新 `README.md` 版本行、`CHANGELOG.md` 顶部条目与 `PENDING_ITEMS.md` 基线。
 2. 运行 `python tools/release_checklist.py --tag vX.Y.Z` 与本地测试/lint/静态门禁。
-3. 提交并推送 `main`，然后打 tag：
+3. 提交并推送 `main`，然后打 annotated tag：
 
 ```powershell
-git tag -a v1.0.153 -m "聚合视频 v1.0.153"
-git push origin v1.0.153
+git tag -a vX.Y.Z -m "聚合视频 vX.Y.Z"
+git push origin vX.Y.Z
 ```
 
 4. `.github/workflows/release.yml` 由 `v*` tag 触发，校验版本一致后构建签名 APK，
-   发布 Release，并自动提交包含 SHA-256 与文件大小的 `update.json`。
-5. 发布后核对 Release 资产与线上 `update.json`，不要仅凭 tag 判定成功。
+   发布 Release（描述包含身份卡、变更摘要、APK 与证书校验信息），并自动提交包含 SHA-256 与文件大小的 `update.json`。
+5. 发布后核对 Release 资产、描述中的身份卡/校验信息与线上 `update.json`，不要仅凭 tag 判定成功。
 
 签名信息从 `local.properties`、Gradle 属性或环境变量读取，密钥文件不入库：
 
@@ -266,6 +266,7 @@ TVBOX_RELEASE_KEY_PASSWORD=***
 ## 文档
 
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
+- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 隐私与数据处理：[PRIVACY.md](PRIVACY.md)
 - 安全披露：[SECURITY.md](SECURITY.md) · 与上游的关系：[UPSTREAM.md](UPSTREAM.md)
 - 第三方许可：[OSS_NOTICES.md](OSS_NOTICES.md)

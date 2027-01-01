@@ -15,8 +15,8 @@
 - **遥控器键位**：改 `RemoteKeyBindings` / 路由后，补对应单测（`RemoteKeyBindingsTest` / `LiveRemoteKeyRouterTest`），并确认键位语料（G3）通过。
 - **设置持久化**：改偏好/DataStore 结构必须带 `schemaVersion` 迁移，保证旧数据可读、不静默丢弃。
 - **新增依赖**：重新生成 `OSS_NOTICES`（开源许可清单），并在 PR 里说明许可证。
-- **新增用户可见字符串**：进 `strings.xml`，不在 Compose 里硬编码中文。
-- **用户可见行为变化**：按两段式更新 `CHANGELOG.md`（「你会感觉到 / 已知问题」）。
+- **用户可见文案**：当前为中文单语 Compose 界面，文案直接写在对应页面中并保持简洁一致；`strings.xml` 仅保留 `app_name` 等系统级资源，后续引入多语言时再统一迁移。
+- **用户可见行为变化**：更新 `CHANGELOG.md`，以「你会感觉到」开头列出 1~3 条用户能感知的变化，再按「新增 / 修复 / 改进 / 检查」分类记录；`release.yml` 会抽取「你会感觉到」写入 `update.json.release_highlights` 与 Release 描述。
 
 ## 分支与提交
 
