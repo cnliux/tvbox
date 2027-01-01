@@ -59,6 +59,11 @@ class SettingsCatalogTest {
 
         val search = AppSettings(hotWordCount = 30, searchSuggestionCount = 8)
         assertEquals(2, settingsCategoryDeviationCount(SettingsCategory.Search, search))
+
+        val grid = AppSettings(videoGridColumns = 4, platformLiveGridColumns = 6)
+        assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.General, grid))
+        assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.Live, grid))
+        assertEquals(2, settingsDeviationCount(grid))
     }
 
     @Test
@@ -86,6 +91,8 @@ class SettingsCatalogTest {
         assertTrue(ua.any { it.category == SettingsCategory.Sources })
         val combined = searchSettingsIndex("跳过 片头")
         assertTrue(combined.any { it.title == "跳过片头" && it.category == SettingsCategory.Playback })
+        assertTrue(searchSettingsIndex("封面 列数").any { it.category == SettingsCategory.General })
+        assertTrue(searchSettingsIndex("平台直播 房间").any { it.category == SettingsCategory.Live })
         assertTrue(searchSettingsIndex("不存在的关键词xyz").isEmpty())
     }
 

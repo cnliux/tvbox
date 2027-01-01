@@ -1,18 +1,20 @@
-## v1.0.153
+## v1.0.154
 
 **你会感觉到**：
 
-- 内置「分类巡检（电影分类）」结果更准确：优先检查精确「电影」分类，跳过登录/配置类伪分类，并排除网盘/直播/体育/音乐/教育/MV 等非采集站；带 `Cloud-drive` 配置的采集站（如立播）不再被漏掉。
-- 并发巡检时失败原因与详情摘要按站点隔离，不再把别的站点错误写进当前站点。
+- 设置里可以自由调节「点播封面每行数量」和「平台直播房间每行数量」：默认自动保持现有布局，1~10 列可随意增减，立即生效并持久化，手机和电视设置页都有。
+- 点播 / 平台直播播放器操控更顺手：平台直播控制栏新增「节目」「重连」，节目列表可上下切房、滑到底自动加载下一页并跨页续播；电视控制栏在设置按钮被隐藏时保留「更多」入口，设置面板可直接调画面 / 倍速 / 投屏 / 收藏。
+- 手机版平台直播搜索框不再独占一整行，已并入顶部返回栏与返回按钮同排显示，把空间还给房间网格。
 
-### 修复
+### 改进
 
-- 分类巡检规则（`CategoryAuditRunner`）：补充跳过关键词（看球/回放/小说/教育/课堂/急救/儿童/启蒙/MV/广告/搜搜），移除 `Cloud-drive` ext 跳过；新增伪分类过滤（登陆/登录/配置/公告/说明）；分类排序改为精确「电影」优先、其次其它含「电影」分类、其余内容分类，单站最多尝试 8 个分类；巡检开始重置站点诊断并按 siteKey 读取失败详情。
-- 站点诊断隔离（`SpiderRuntime` / `SpiderApi`）：`lastSpiderError` / `lastDetailSummary` 增加按 siteKey 的读写与 `resetLastSpiderDiagnostics(siteKey)`，保留原全局方法兼容。
-- 饭太硬订阅巡检归因：核心 19 个点播采集站可播 12 个、不可用 7 个（1 个需网盘扫码登录，6 个为远端接口/上游超时）；修复后真机分类巡检 20 站完成（直链 12 / 需客户端模块 1 / 不可用 7）；未修改远端订阅/jar。
-- 测试：新增 `CategoryAuditRunnerTest`（4 个用例）。
+- 网格列数设置（`GridColumns` / `AppSettings` / `SettingsPreferencesCodec` / `LegacySettingsSnapshot` / `SettingsBits` / `SettingsMobileScreen` / `SettingsTvSplitScreen` / `SettingsCatalog` / `TvBoxViewModel`）：新增列数策略与 `GridColumnsStepper` 控件，设置页支持 0=自动、1~10 列逐列增减与一键恢复默认；新旧设置读写兼容、分组重置、偏离计数与设置搜索索引同步；点播 `MovieGrid` / `MobileHomeFeed` 与平台直播房间网格接入。
+- 平台直播播放器操控（`PlatformLiveScreen` / `PlatformLivePlaybackLogic` / `TvBoxViewModel` / `PlayerChrome`）：控制栏增加「节目」「重连」；节目列表支持触底自动加载、加载中 / 失败重试与遥控下键加载；「下一间」位于已加载末尾且还有下一页时自动加载并切到新页第一间；触摸端节目面板居中显示并带「关闭」按钮；房间切换按钮文案统一为「上一间 / 下一间」。
+- 播放器设置面板（`PlayerChrome` / `PlayerControlPolicy`）：电视端设置按钮被默认隐藏或用户隐藏但设置面板可用时保留「更多」兜底入口；电视设置面板新增画面 / 倍速 / 投屏 / 收藏直切项并保持面板打开；手机设置面板线路项去重。
+- 手机平台直播搜索（`PlatformLiveScreen`）：搜索框并入顶部返回行，使用紧凑胶囊输入框与清除按钮；电视端仍保留整行搜索框；网格滚动定位按端区分搜索项偏移。
+- 文档（`README` / `RemoteKeyBindings`）：同步点播与平台直播按键说明。
+- 测试：新增 `GridColumnsTest`，补充 `PlatformLivePlaybackLogicTest`（下一间 / 跨页决策）、`PlayerControlPolicyTest`（更多兜底）、`QuantitySettingsTest`、`SettingsCatalogTest`、设置编解码与旧版快照读写用例。
 
 ### 检查
 
-- `:app:testDebugUnitTest`（1538 个测试 0 失败）、`:app:lintDebug`、`:app:assembleRelease` 通过。
-- 静态门禁：`pending_todo_lint`、`check_direct_log` 通过。
+- 由 GitHub Actions 发布流水线执行 `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 与静态门禁。

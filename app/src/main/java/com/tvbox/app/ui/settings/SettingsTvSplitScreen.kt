@@ -83,6 +83,7 @@ import com.tvbox.app.domain.SubscriptionSource
 import com.tvbox.app.domain.FastSeekSetting
 import com.tvbox.app.domain.dangerousActionConfirmation
 import com.tvbox.app.domain.DeviceMode
+import com.tvbox.app.domain.GridColumns
 import com.tvbox.app.domain.HistoryPolicy
 import com.tvbox.app.domain.DirectTuneTimeout
 import com.tvbox.app.domain.ThemeAccent
@@ -114,13 +115,17 @@ import com.tvbox.app.ui.PinPadMode
 import com.tvbox.app.ui.SleepTimer
 import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
+import com.tvbox.app.ui.LocalTouchMode
 import com.tvbox.app.ui.components.DangerConfirmDialog
+import com.tvbox.app.ui.components.GridColumnsStepper
+import com.tvbox.app.ui.components.currentWindowWidthDp
 import com.tvbox.app.ui.components.SettingsGroupDivider
 import com.tvbox.app.ui.components.TextValueEditor
 import com.tvbox.app.ui.components.TvChoiceChips
 import com.tvbox.app.ui.components.QuantityChoiceChips
 import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.theme.TvColors
+import com.tvbox.app.ui.theme.TvLayout
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
@@ -534,6 +539,11 @@ private fun TvOverviewDetail(
 @Composable
 private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
+    val autoVideoColumns = GridColumns.autoVodColumns(
+        touchMode = LocalTouchMode.current,
+        screenWidthDp = currentWindowWidthDp(),
+        tvPosterMinWidthDp = TvLayout.PosterGridMinWidth.value.toInt(),
+    )
     val exportScope = androidx.compose.runtime.rememberCoroutineScope()
     val exportContext = LocalContext.current
     TvASection("设备与外观") {
@@ -578,6 +588,15 @@ private fun TvGeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.fontScale,
             label = { it.displayName },
             onSelect = actions::updateFontScale,
+        )
+        SettingsGroupDivider()
+        TvAGridColumnsRow(
+            title = "点播封面每行数量",
+            subtitle = "默认自动（当前 ${autoVideoColumns} 列），可自由调 1~${GridColumns.MAX} 列；TV 与手机共用",
+            value = state.appSettings.videoGridColumns,
+            autoValue = autoVideoColumns,
+            setting = QuantitySettings.VideoGridColumns,
+            onChange = { v -> actions.updateAppSettings { it.copy(videoGridColumns = GridColumns.clampConfigured(v)) } },
         )
     }
     TvSettingsGroupGap()
@@ -1027,6 +1046,11 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
     val kidsLockConfigured = ParentalLock.isConfigured(state.appSettings.effectiveKidsLockPinHash())
+    val autoLiveColumns = GridColumns.autoPlatformLiveColumns(
+        touchMode = LocalTouchMode.current,
+        screenWidthDp = currentWindowWidthDp(),
+        tvColumns = TvLayout.PlatformLiveColumns,
+    )
     // 弹窗触发控件的回焦锚点（V7）：PIN 盘关闭后把焦点还给「设置/更换」按钮，
     // 否则焦点残留在已销毁的弹窗焦点树上，遥控 OK/方向键全部失灵。
     val kidsLockBtnFocus = remember { FocusRequester() }
@@ -1044,6 +1068,19 @@ private fun TvLiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             if (runCatching { kidsLockBtnFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
+    TvASection("平台直播") {
+        TvAGridColumnsRow(
+            title = "房间每行数量",
+            subtitle = "默认自动（当前 ${autoLiveColumns} 列），可自由调 1~${GridColumns.MAX} 列；TV 与手机共用",
+            value = state.appSettings.platformLiveGridColumns,
+            autoValue = autoLiveColumns,
+            setting = QuantitySettings.PlatformLiveGridColumns,
+            onChange = { v ->
+                actions.updateAppSettings { it.copy(platformLiveGridColumns = GridColumns.clampConfigured(v)) }
+            },
+        )
+    }
+    TvSettingsGroupGap()
     TvASection("EPG 节目单") {
         TvAQuantityChipsRow(
             title = "EPG 节目条数",
@@ -2381,6 +2418,30 @@ private fun TvAQuantityChipsRow(
 ) {
     TvAChipsRow(title = title, subtitle = subtitle, value = value) {
         TvQuantityChips(setting = setting, selected = selected, onSelect = onSelect)
+    }
+}
+
+/** 网格列数自由调节行：默认自动，手动可逐列调整。 */
+@Composable
+private fun TvAGridColumnsRow(
+    title: String,
+    subtitle: String,
+    value: Int,
+    autoValue: Int,
+    setting: QuantitySetting,
+    onChange: (Int) -> Unit,
+) {
+    TvAChipsRow(
+        title = title,
+        subtitle = subtitle,
+        value = if (value <= 0) "自动" else "$value 列",
+    ) {
+        GridColumnsStepper(
+            value = value,
+            setting = setting,
+            autoValue = autoValue,
+            onChange = onChange,
+        )
     }
 }
 

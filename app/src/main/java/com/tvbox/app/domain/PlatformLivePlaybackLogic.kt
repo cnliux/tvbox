@@ -36,6 +36,31 @@ fun nextRotatedPlatformLiveCandidate(
     return null
 }
 
+/** 平台直播播放器「下一间」决策：范围内前进、到已加载末尾时按需加载下一页、无更多页时回到开头。 */
+sealed interface PlatformLiveNextRoomDecision {
+    data class SwitchTo(val index: Int) : PlatformLiveNextRoomDecision
+    data object LoadMore : PlatformLiveNextRoomDecision
+}
+
+/**
+ * 纯函数：根据当前房间下标、已加载数量与分页状态决定「下一间」动作。
+ * 已加载范围内直接切到下一间；位于已加载末尾且还有下一页时请求加载更多；否则循环回第一间。
+ */
+fun nextPlatformLiveRoomDecision(
+    currentIndex: Int,
+    loadedCount: Int,
+    roomPage: Int,
+    roomPageCount: Int,
+): PlatformLiveNextRoomDecision {
+    if (loadedCount <= 0) return PlatformLiveNextRoomDecision.SwitchTo(0)
+    val current = currentIndex.coerceIn(0, loadedCount - 1)
+    return when {
+        current < loadedCount - 1 -> PlatformLiveNextRoomDecision.SwitchTo(current + 1)
+        roomPage < roomPageCount -> PlatformLiveNextRoomDecision.LoadMore
+        else -> PlatformLiveNextRoomDecision.SwitchTo(0)
+    }
+}
+
 /**
  * 内置默认 EPG 节目单地址（开箱即用的兜底）。
  *

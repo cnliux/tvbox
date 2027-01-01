@@ -85,6 +85,8 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putInt(SettingsStorageKeys.OUTRO_SKIP_SECONDS, settings.outroSkipSeconds)
     putBoolean(SettingsStorageKeys.HOME_CONTINUE_WATCHING, settings.homeContinueWatchingEnabled)
     putString(SettingsStorageKeys.FONT_SCALE, settings.fontScale.storageKey)
+    putInt(SettingsStorageKeys.VIDEO_GRID_COLUMNS, settings.videoGridColumns)
+    putInt(SettingsStorageKeys.PLATFORM_LIVE_GRID_COLUMNS, settings.platformLiveGridColumns)
     putString(SettingsStorageKeys.THEME_ACCENT, settings.themeAccent.storageKey)
     putBoolean(SettingsStorageKeys.CHECK_UPDATES_ON_STARTUP, settings.checkUpdatesOnStartup)
     putBoolean(SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH, settings.playbackAgentAutoSwitchEnabled)

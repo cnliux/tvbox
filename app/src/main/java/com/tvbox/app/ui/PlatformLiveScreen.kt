@@ -14,6 +14,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import com.tvbox.app.domain.GridColumns
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -42,7 +46,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -70,6 +77,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key as ComposeKey
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -335,6 +343,9 @@ private fun PlatformLiveRoomsScreen(
         filterPlatformLiveRooms(state.platformLiveRooms, query)
     }
     val touchMode = LocalTouchMode.current
+    val searchField: @Composable () -> Unit = {
+        PlatformLiveSearchField(query = query, onQueryChange = { query = it }, compact = true)
+    }
     val gridState = rememberLazyGridState()
     val selectedRoomFocusRequester = remember { FocusRequester() }
     val emptyFavoriteFocusRequester = remember { FocusRequester() }
@@ -352,8 +363,9 @@ private fun PlatformLiveRoomsScreen(
         if (state.platformLiveRooms.isEmpty()) return@LaunchedEffect
         val selectedRoom = state.platformLiveRooms.getOrNull(selectedRoomIndex)
         val filteredIndex = filteredRooms.indexOfFirst { it.id == selectedRoom?.id }
-        // 网格第 0 项是搜索框，房间从下标 1 开始。
-        gridState.scrollToItem(if (filteredIndex >= 0) filteredIndex + 1 else 0)
+        // 电视端网格第 0 项是搜索框；手机端搜索框已移到顶部固定栏，房间从下标 0 开始。
+        val gridIndexOffset = if (touchMode) 0 else 1
+        gridState.scrollToItem(if (filteredIndex >= 0) filteredIndex + gridIndexOffset else 0)
         if (touchMode) return@LaunchedEffect
         withFrameNanos { }
         runCatching { selectedRoomFocusRequester.requestFocus() }
@@ -440,10 +452,14 @@ private fun PlatformLiveRoomsScreen(
         loadingMore = !favoritesMode && state.platformLiveLoadingMore,
         loadingMoreError = if (favoritesMode) null else state.platformLiveLoadingMoreError,
         onRetryLoadMore = actions::loadMorePlatformLiveRooms,
+        columnsOverride = GridColumns.clampConfigured(state.appSettings.platformLiveGridColumns),
+        touchHeader = if (touchMode) searchField else null,
     ) {
-        // 搜索框占满一整行；遥控端可聚焦输入，触摸端直接点。
-        item(key = "platform-live-search", span = { GridItemSpan(maxLineSpan) }) {
-            PlatformLiveSearchField(query = query, onQueryChange = { query = it })
+        // 电视端搜索框占满一整行（遥控可聚焦输入）；手机端搜索框并入顶部返回行，不再独占网格行。
+        if (!touchMode) {
+            item(key = "platform-live-search", span = { GridItemSpan(maxLineSpan) }) {
+                PlatformLiveSearchField(query = query, onQueryChange = { query = it })
+            }
         }
         if (query.isNotBlank() && filteredRooms.isEmpty()) {
             item(key = "platform-live-search-empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -492,6 +508,8 @@ private fun PlatformLiveBrowseSurface(
     loadingMoreError: String? = null,
     onRetryLoadMore: (() -> Unit)? = null,
     columnsOverride: Int = 0,
+    /** 手机端顶部固定栏的附加内容（如平台直播搜索框），与返回按钮同一行。 */
+    touchHeader: (@Composable () -> Unit)? = null,
     content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit,
 ) {
     PageSurface(
@@ -508,6 +526,7 @@ private fun PlatformLiveBrowseSurface(
                 modifier = Modifier.padding(padding),
             )
             else -> {
+                val touchMode = LocalTouchMode.current
                 val resolvedGridState = gridState ?: rememberLazyGridState()
                 val headerVisible by remember(resolvedGridState) {
                     derivedStateOf {
@@ -519,27 +538,38 @@ private fun PlatformLiveBrowseSurface(
                         .fillMaxSize()
                         .padding(padding)
                         .padding(
-                            horizontal = if (LocalTouchMode.current) 3.dp else 29.dp,
-                            vertical = if (LocalTouchMode.current) 10.dp else 24.dp,
+                            horizontal = if (touchMode) 3.dp else 29.dp,
+                            vertical = if (touchMode) 10.dp else 24.dp,
                         ),
                 ) {
                     // 手机端没有返回键、也没有遥控器：标题随首项滚出后整页只剩网格，
                     // 用户看不出还能退回上一级。这里固定一个「返回」，不参与 headerVisible 的显隐。
-                    if (LocalTouchMode.current && onBack != null) {
+                    if (touchMode && (onBack != null || touchHeader != null)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .clickable(role = Role.Button) { onBack() }
-                                    .padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("‹ 返回", style = MaterialTheme.typography.labelLarge)
+                            if (onBack != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(MaterialTheme.shapes.small)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable(role = Role.Button) { onBack() }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("‹ 返回", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            if (touchHeader != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = if (onBack != null) 8.dp else 0.dp),
+                                ) {
+                                    touchHeader()
+                                }
                             }
                         }
                     }
@@ -571,17 +601,12 @@ private fun PlatformLiveBrowseSurface(
                             }
                         }
                     }
-                    val touchMode = LocalTouchMode.current
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         // 列数随可用宽度推导：每格不小于 176dp，竖屏自然回落到 2–3 列，
                         // 避免 4 列时平台名/房间名只剩 1–2 个字符。
                         val touchCapacity = (maxWidth / 176.dp).toInt().coerceIn(2, 4)
-                        val effectiveColumns = when {
-                            columnsOverride > 0 ->
-                                if (touchMode) columnsOverride.coerceAtMost(touchCapacity) else columnsOverride
-                            touchMode -> touchCapacity
-                            else -> TvLayout.PlatformLiveColumns
-                        }
+                        val autoColumns = if (touchMode) touchCapacity else TvLayout.PlatformLiveColumns
+                        val effectiveColumns = GridColumns.resolve(columnsOverride, autoColumns)
                         LazyVerticalGrid(
                             state = resolvedGridState,
                             columns = GridCells.Fixed(effectiveColumns),
@@ -1088,7 +1113,9 @@ private fun PlatformLivePlayerScreen(
             isLocked = { chrome.locked },
             currentPositionMs = { 0L },
             durationMs = { null },
-            onToggleControls = { chrome.toggle() },
+            onToggleControls = {
+                if (chrome.panel != PlayerPanel.None) chrome.closePanel() else chrome.toggle()
+            },
             onLockedTap = {},
             onPlaybackToggle = {},
             onSeekBy = { _, _ -> },
@@ -1483,6 +1510,25 @@ private fun PlatformLivePlayerScreen(
                 PlayerChromeAction(
                     label = "线路",
                     onClick = { showLineControl = true; chrome.bump() },
+                )
+            )
+        }
+        if (state.platformLiveRooms.isNotEmpty()) {
+            add(
+                PlayerChromeAction(
+                    label = "节目",
+                    onClick = { showRoomList = true; chrome.bump() },
+                )
+            )
+        }
+        if (player != null) {
+            add(
+                PlayerChromeAction(
+                    label = "重连",
+                    onClick = {
+                        actions.reconnectPlatformLiveChannel()
+                        chrome.bump()
+                    },
                 )
             )
         }
@@ -2031,12 +2077,27 @@ private fun PlatformLivePlayerScreen(
                     chrome.bump()
                 },
                 onClose = { showRoomList = false },
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth(0.36f)
-                    .fillMaxHeight(0.86f)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(start = 28.dp, top = 20.dp, bottom = 20.dp),
+                hasMore = state.platformLivePlayerReturnDestination != PlatformLiveDestination.Favorites &&
+                    state.platformLiveRoomPage < state.platformLiveRoomPageCount,
+                loadingMore = state.platformLiveLoadingMore,
+                loadingMoreError = state.platformLiveLoadingMoreError,
+                onLoadMore = actions::loadMorePlatformLiveRooms,
+                touch = isMobile,
+                modifier = if (isMobile) {
+                    Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth(0.9f)
+                        .fillMaxHeight(0.82f)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
+                } else {
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(0.36f)
+                        .fillMaxHeight(0.86f)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(start = 28.dp, top = 20.dp, bottom = 20.dp)
+                },
             )
         }
 
@@ -2098,6 +2159,11 @@ private fun PlatformLiveRoomListPanel(
     onPick: (Int) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    hasMore: Boolean = false,
+    loadingMore: Boolean = false,
+    loadingMoreError: String? = null,
+    onLoadMore: (() -> Unit)? = null,
+    touch: Boolean = false,
 ) {
     val safeCurrent = currentIndex.coerceIn(0, rooms.lastIndex.coerceAtLeast(0))
     var focusedIndex by remember(rooms.firstOrNull()?.id, safeCurrent) {
@@ -2113,6 +2179,19 @@ private fun PlatformLiveRoomListPanel(
         // 焦点行滚出可视区时把它带回来，遥控快速连按不会选到屏幕外。
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == focusedIndex }) {
             listState.scrollToItem(focusedIndex)
+        }
+    }
+    // 列表接近底部时自动加载下一页；失败后等待用户点「重试」或遥控在下键触发，避免失败循环。
+    val nearListEnd by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            lastVisible >= info.totalItemsCount - 2
+        }
+    }
+    LaunchedEffect(nearListEnd, hasMore, loadingMore, loadingMoreError, rooms.size) {
+        if (nearListEnd && hasMore && !loadingMore && loadingMoreError == null) {
+            onLoadMore?.invoke()
         }
     }
     // 半透明遮罩：点画面空白处收起，与电视直播频道列表一致。
@@ -2141,7 +2220,11 @@ private fun PlatformLiveRoomListPanel(
                         true
                     }
                     ComposeKey.DirectionDown -> {
-                        focusedIndex = (focusedIndex + 1).coerceAtMost(rooms.lastIndex.coerceAtLeast(0))
+                        if (focusedIndex < rooms.lastIndex) {
+                            focusedIndex += 1
+                        } else if (loadingMoreError != null || (hasMore && !loadingMore)) {
+                            onLoadMore?.invoke()
+                        }
                         true
                     }
                     ComposeKey.DirectionCenter, ComposeKey.Enter -> {
@@ -2156,19 +2239,39 @@ private fun PlatformLiveRoomListPanel(
         shape = MaterialTheme.shapes.medium,
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "节目列表 · $categoryName",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (touch) {
+                    TextButton(
+                        onClick = onClose,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("关闭", color = Color.White)
+                    }
+                }
+            }
+            val roomSummary = if (hasMore) {
+                "已加载 ${rooms.size} 个房间 · 还有更多"
+            } else {
+                "共 ${rooms.size} 个房间"
+            }
             Text(
-                text = "节目列表 · $categoryName",
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "共 ${rooms.size} 个房间   ▲▼ 选择   确认 播放   返回 关闭",
+                text = if (touch) {
+                    "$roomSummary   点击选择   返回关闭"
+                } else {
+                    "$roomSummary   ▲▼ 选择   确认 播放   返回 关闭"
+                },
                 color = Color.White.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
+                maxLines = 2,
             )
             Spacer(modifier = Modifier.height(8.dp))
             LazyColumn(
@@ -2183,6 +2286,53 @@ private fun PlatformLiveRoomListPanel(
                         playing = index == currentIndex,
                         onClick = { onPick(index) },
                     )
+                }
+                if (hasMore || loadingMore || loadingMoreError != null) {
+                    item(key = "room-list-load-more") {
+                        when {
+                            loadingMore -> Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Text(
+                                    text = "正在加载更多房间…",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+
+                            loadingMoreError != null -> Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "加载更多失败：$loadingMoreError",
+                                    color = TvColors.Danger,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TextButton(
+                                    onClick = { onLoadMore?.invoke() },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("重试", color = Color.White)
+                                }
+                            }
+
+                            else -> TextButton(
+                                onClick = { onLoadMore?.invoke() },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("加载更多", color = Color.White)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2290,7 +2440,69 @@ internal fun filterPlatformLiveRooms(rooms: List<PlatformLiveRoom>, query: Strin
 
 /** 平台直播搜索框：本地按主播/房间名过滤，输入即生效，右侧一键清除。 */
 @Composable
-private fun PlatformLiveSearchField(query: String, onQueryChange: (String) -> Unit) {
+private fun PlatformLiveSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    compact: Boolean = false,
+) {
+    if (compact) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(TvColors.SurfaceRaised)
+                .padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = TvColors.TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "搜索主播 / 房间",
+                        color = TvColors.TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = TvColors.TextPrimary),
+                    cursorBrush = SolidColor(TvColors.Accent),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    decorationBox = { innerTextField ->
+                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxSize()) {
+                            innerTextField()
+                        }
+                    },
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { onQueryChange("") }
+                        .semantics { contentDescription = "清空搜索" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("✕", color = TvColors.TextSecondary, style = MaterialTheme.typography.labelLarge)
+                }
+            } else {
+                Spacer(modifier = Modifier.width(12.dp))
+            }
+        }
+        return
+    }
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,

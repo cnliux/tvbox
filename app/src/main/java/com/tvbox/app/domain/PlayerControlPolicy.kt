@@ -41,6 +41,13 @@ fun nextVideoScaleMode(current: VideoScaleMode): VideoScaleMode {
     return modes[(index + 1) % modes.size]
 }
 
+/**
+ * 播放器控制栏「更多」兜底：设置按钮被默认隐藏/用户隐藏但页面本身具备设置面板时，
+ * 保留一个可见入口，避免 6 键遥控等无 SETTINGS 键的设备进不了设置面板。
+ */
+fun shouldShowPlayerMoreFallback(settingsVisible: Boolean, settingsAvailable: Boolean): Boolean =
+    !settingsVisible && settingsAvailable
+
 /** 线路延迟分级阈值：绿 ≤300ms、黄 ≤800ms、红 >800ms。 */
 const val LATENCY_FAST_MAX_MS = 300L
 const val LATENCY_MEDIUM_MAX_MS = 800L

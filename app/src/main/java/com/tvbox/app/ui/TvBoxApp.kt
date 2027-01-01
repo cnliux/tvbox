@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import com.tvbox.app.domain.GridColumns
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -1616,9 +1617,15 @@ private fun MovieGrid(
         )
         return
     }
+    val configuredVideoColumns = GridColumns.clampConfigured(state.appSettings.videoGridColumns)
+    val videoColumns = if (configuredVideoColumns > GridColumns.AUTO) {
+        GridCells.Fixed(configuredVideoColumns)
+    } else {
+        GridCells.Adaptive(minSize = TvLayout.PosterGridMinWidth)
+    }
     Column(modifier = modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = TvLayout.PosterGridMinWidth),
+            columns = videoColumns,
             state = gridState,
             contentPadding = PaddingValues(bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1817,6 +1824,7 @@ private fun MobileHomeFeed(
         // 手机端每格最小宽度：360~411dp 主流窄屏可放 3 列，480dp 以上自然升到 4 列。
         val capacity = ((maxWidth - gridPadding * 2 + gridSpacing) / (108.dp + gridSpacing))
             .toInt().coerceAtLeast(1)
+        val effectiveCapacity = GridColumns.resolve(state.appSettings.videoGridColumns, capacity)
         PullToRefreshBox(
             isRefreshing = pullRefreshing,
             onRefresh = {
@@ -1828,7 +1836,7 @@ private fun MobileHomeFeed(
                 .windowInsetsPadding(WindowInsets.statusBars),
         ) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(capacity),
+                columns = GridCells.Fixed(effectiveCapacity),
                 state = movieGridState,
                 contentPadding = PaddingValues(start = gridPadding, top = 0.dp, end = gridPadding, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(gridSpacing),
@@ -1917,7 +1925,7 @@ private fun MobileHomeFeed(
                 when {
                     state.homeLoading -> item(span = { GridItemSpan(maxLineSpan) }) {
                         // 与真实网格同一套 108dp 最小列宽推导，避免加载完成时列数跳变。
-                        SkeletonGrid(columns = capacity, modifier = Modifier.fillMaxWidth())
+                        SkeletonGrid(columns = effectiveCapacity, modifier = Modifier.fillMaxWidth())
                     }
                     state.homeError != null -> item(span = { GridItemSpan(maxLineSpan) }) {
                         val secondary = homeErrorSecondaryAction(state, actions)

@@ -241,6 +241,11 @@ internal fun readLegacySettings(
         outroSkipSeconds = int(SettingsStorageKeys.OUTRO_SKIP_SECONDS, 0),
         homeContinueWatchingEnabled = boolean(SettingsStorageKeys.HOME_CONTINUE_WATCHING, false),
         fontScale = TvFontScale.fromStorageKey(string(SettingsStorageKeys.FONT_SCALE, TvFontScale.Normal.storageKey)),
+        videoGridColumns = quantity(SettingsStorageKeys.VIDEO_GRID_COLUMNS, QuantitySettings.VideoGridColumns),
+        platformLiveGridColumns = quantity(
+            SettingsStorageKeys.PLATFORM_LIVE_GRID_COLUMNS,
+            QuantitySettings.PlatformLiveGridColumns,
+        ),
         themeAccent = ThemeAccent.fromStorageKey(string(SettingsStorageKeys.THEME_ACCENT, ThemeAccent.Default.storageKey)),
         checkUpdatesOnStartup = boolean(SettingsStorageKeys.CHECK_UPDATES_ON_STARTUP, true),
         playbackAgentAutoSwitchEnabled = boolean(SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH, AppSettings().playbackAgentAutoSwitchEnabled),

@@ -47,6 +47,8 @@ class LegacySettingsSnapshotTest {
                 SettingsStorageKeys.OUTRO_SKIP_SECONDS to 30,
                 SettingsStorageKeys.HOME_CONTINUE_WATCHING to true,
                 SettingsStorageKeys.FONT_SCALE to TvFontScale.ExtraLarge.storageKey,
+                SettingsStorageKeys.VIDEO_GRID_COLUMNS to 4,
+                SettingsStorageKeys.PLATFORM_LIVE_GRID_COLUMNS to 3,
                 SettingsStorageKeys.CHECK_UPDATES_ON_STARTUP to false,
                 SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH to false,
                 SettingsStorageKeys.VIDEO_SCALE_MODE to VideoScaleMode.Zoom.storageKey,
@@ -80,6 +82,8 @@ class LegacySettingsSnapshotTest {
         assertEquals(30, settings.outroSkipSeconds)
         assertTrue(settings.homeContinueWatchingEnabled)
         assertEquals(TvFontScale.ExtraLarge, settings.fontScale)
+        assertEquals(4, settings.videoGridColumns)
+        assertEquals(3, settings.platformLiveGridColumns)
         assertEquals(false, settings.checkUpdatesOnStartup)
         assertEquals(false, settings.playbackAgentAutoSwitchEnabled)
         assertEquals(VideoScaleMode.Zoom, settings.videoScaleMode)

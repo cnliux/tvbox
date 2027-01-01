@@ -116,6 +116,7 @@ import com.tvbox.app.data.reset.AndroidFactoryResetDeps
 import com.tvbox.app.domain.FactoryReset
 import com.tvbox.app.domain.ResetTier
 import com.tvbox.app.domain.DeviceMode
+import com.tvbox.app.domain.GridColumns
 import com.tvbox.app.domain.FastSeekSetting
 import com.tvbox.app.domain.HistoryPolicy
 import com.tvbox.app.domain.KidsLockPolicy
@@ -146,12 +147,15 @@ import com.tvbox.app.ui.TvBoxUiState
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.components.ChoiceChips
 import com.tvbox.app.ui.components.DangerConfirmDialog
+import com.tvbox.app.ui.components.GridColumnsStepper
 import com.tvbox.app.ui.components.QuantityChoiceChips
+import com.tvbox.app.ui.components.currentWindowWidthDp
 import com.tvbox.app.ui.components.SettingsGroupDivider
 import com.tvbox.app.ui.components.TextValueEditor
 import com.tvbox.app.ui.theme.LocalMobileTypography
 import com.tvbox.app.ui.theme.MobileDimens
 import com.tvbox.app.ui.theme.TvColors
+import com.tvbox.app.ui.theme.TvLayout
 
 /**
  * 手机端设置页 —— 订阅优先的分区主页 + 分类详情：
@@ -1073,6 +1077,11 @@ private fun MobileSettingsDetailBody(
 @Composable
 private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     val detectedMode = DeviceMode.detectFromSystem(LocalContext.current)
+    val autoVideoColumns = GridColumns.autoVodColumns(
+        touchMode = LocalTouchMode.current,
+        screenWidthDp = currentWindowWidthDp(),
+        tvPosterMinWidthDp = TvLayout.PosterGridMinWidth.value.toInt(),
+    )
     ASection("设备") {
         AChoiceChipsRow(
             title = "设备模式",
@@ -1101,6 +1110,15 @@ private fun GeneralDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.fontScale,
             label = { it.displayName },
             onSelect = actions::updateFontScale,
+        )
+        SettingsGroupDivider()
+        AGridColumnsRow(
+            title = "点播封面每行数量",
+            subtitle = "默认自动（当前 ${autoVideoColumns} 列），可自由调 1~${GridColumns.MAX} 列；TV 与手机共用",
+            value = state.appSettings.videoGridColumns,
+            autoValue = autoVideoColumns,
+            setting = QuantitySettings.VideoGridColumns,
+            onChange = { v -> actions.updateAppSettings { it.copy(videoGridColumns = GridColumns.clampConfigured(v)) } },
         )
     }
     SettingsGroupGap()
@@ -1819,6 +1837,24 @@ private fun SourcesDetail(
 
 @Composable
 private fun LiveDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
+    val autoLiveColumns = GridColumns.autoPlatformLiveColumns(
+        touchMode = LocalTouchMode.current,
+        screenWidthDp = currentWindowWidthDp(),
+        tvColumns = TvLayout.PlatformLiveColumns,
+    )
+    ASection("平台直播") {
+        AGridColumnsRow(
+            title = "房间每行数量",
+            subtitle = "默认自动（当前 ${autoLiveColumns} 列），可自由调 1~${GridColumns.MAX} 列；TV 与手机共用",
+            value = state.appSettings.platformLiveGridColumns,
+            autoValue = autoLiveColumns,
+            setting = QuantitySettings.PlatformLiveGridColumns,
+            onChange = { v ->
+                actions.updateAppSettings { it.copy(platformLiveGridColumns = GridColumns.clampConfigured(v)) }
+            },
+        )
+    }
+    SettingsGroupGap()
     ASection("EPG 节目单") {
         AChoiceChipsRow(
             title = "EPG 缓存时长",
@@ -2627,6 +2663,30 @@ private fun AQuantityChipsRow(
 ) {
     AChipsRow(title = title, subtitle = subtitle, value = value) {
         QuantityChoiceChips(setting = setting, selected = selected, onSelect = onSelect)
+    }
+}
+
+/** 网格列数自由调节行：默认自动，手动可逐列调整。 */
+@Composable
+private fun AGridColumnsRow(
+    title: String,
+    subtitle: String,
+    value: Int,
+    autoValue: Int,
+    setting: QuantitySetting,
+    onChange: (Int) -> Unit,
+) {
+    AChipsRow(
+        title = title,
+        subtitle = subtitle,
+        value = if (value <= 0) "自动" else "$value 列",
+    ) {
+        GridColumnsStepper(
+            value = value,
+            setting = setting,
+            autoValue = autoValue,
+            onChange = onChange,
+        )
     }
 }
 

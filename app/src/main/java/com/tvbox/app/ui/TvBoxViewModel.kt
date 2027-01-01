@@ -87,6 +87,8 @@ import com.tvbox.app.domain.SearchEmission
 import com.tvbox.app.domain.searchErrorForEmission
 import com.tvbox.app.domain.SearchRelevanceRanker
 import com.tvbox.app.domain.otaFailureReason
+import com.tvbox.app.domain.PlatformLiveNextRoomDecision
+import com.tvbox.app.domain.nextPlatformLiveRoomDecision
 import com.tvbox.app.domain.nextRotatedPlatformLiveCandidate
 import com.tvbox.app.domain.epgFetchCandidates
 import com.tvbox.app.domain.resolveEffectiveEpgUrl
@@ -426,6 +428,7 @@ data class TvBoxUiState(
     val platformLiveRoomIndex: Int get() = platformLive.roomIndex
     val platformLiveRoomPageCount: Int get() = platformLive.roomPageCount
     val platformLiveRoomPage: Int get() = platformLive.roomPage
+    val platformLivePlayerReturnDestination: PlatformLiveDestination get() = platformLive.playerReturnDestination
     val platformLiveLoadingMore: Boolean get() = platformLive.loadingMore
     val platformLiveLoadingMoreError: String? get() = platformLive.loadingMoreError
     val platformLiveLoading: Boolean get() = platformLive.loading
@@ -654,6 +657,8 @@ class TvBoxViewModel(
     private var liveJob: Job? = null
     private var platformLiveJob: Job? = null
     private var platformLiveResolveJob: Job? = null
+    /** 播放器「下一间」位于已加载末尾且还有下一页：加载成功后自动切到新页第一间。 */
+    private var platformLivePendingNextRoom = false
     private var platformLiveQuickJob: Job? = null
     private var allPlatformLiveSites: List<PlatformLiveSite> = emptyList()
     private val quickCategoryTreeCache = mutableMapOf<String, PlatformLiveCategoryTree>()
@@ -4113,6 +4118,7 @@ class TvBoxViewModel(
                 // PF-6：字号在 GeneralDetail 展示并计入偏离统计，
                 // 不随本组重置就永远清不掉这条偏离项。
                 fontScale = d.fontScale,
+                videoGridColumns = d.videoGridColumns,
                 updateChannel = d.updateChannel,
                 checkUpdatesOnStartup = d.checkUpdatesOnStartup,
                 crashLogLocalOnly = d.crashLogLocalOnly,
@@ -4185,6 +4191,7 @@ class TvBoxViewModel(
             )
             // 直播：EPG / DoH / 选台 / 少儿锁。
             "Live" -> current.copy(
+                platformLiveGridColumns = d.platformLiveGridColumns,
                 epgCardRows = d.epgCardRows,
                 epgCacheHours = d.epgCacheHours,
                 epgTimezone = d.epgTimezone,
@@ -4604,6 +4611,7 @@ class TvBoxViewModel(
     }
 
     fun openPlatformLiveFavorites() {
+        platformLivePendingNextRoom = false
         platformLiveJob?.cancel()
         _state.update {
             it.copy(
@@ -4669,6 +4677,7 @@ class TvBoxViewModel(
     }
 
     fun selectPlatformLiveCategory(category: PlatformLiveCategory) {
+        platformLivePendingNextRoom = false
         val categoryIndex = _state.value.platformLive.categories
             .indexOfFirst { it.id == category.id }
             .coerceAtLeast(0)
@@ -4704,6 +4713,7 @@ class TvBoxViewModel(
     fun openPlatformLiveRoom(room: PlatformLiveRoom) {
         val index = _state.value.platformLive.rooms.indexOfFirst { it.id == room.id }
         if (index < 0) return
+        platformLivePendingNextRoom = false
         rememberPlatformLiveMemory(roomId = room.id)
         _state.update {
             it.copy(
@@ -4722,22 +4732,44 @@ class TvBoxViewModel(
 
     fun playNextPlatformLiveRoom() {
         val state = _state.value
-        val rooms = state.platformLive.rooms
+        val platformLive = state.platformLive
+        val rooms = platformLive.rooms
         if (rooms.isEmpty()) return
-        _state.update {
-            it.copy(platformLive = it.platformLive.copy(
-                roomIndex = (state.platformLive.roomIndex + 1) % rooms.size,
-                error = null,
-                stream = null),
-            )
+        // 收藏列表没有分类分页语义，始终在已收藏房间内循环；分类房间到已加载末尾时按分页状态
+        // 决定请求下一页（加载成功后自动切到新页第一间）还是回到开头。
+        val paged = platformLive.playerReturnDestination != PlatformLiveDestination.Favorites &&
+            platformLive.selectedCategory != null
+        val decision = nextPlatformLiveRoomDecision(
+            currentIndex = platformLive.roomIndex,
+            loadedCount = rooms.size,
+            roomPage = if (paged) platformLive.roomPage else 1,
+            roomPageCount = if (paged) platformLive.roomPageCount else 1,
+        )
+        when (decision) {
+            is PlatformLiveNextRoomDecision.SwitchTo -> {
+                platformLivePendingNextRoom = false
+                _state.update {
+                    it.copy(platformLive = it.platformLive.copy(
+                        roomIndex = decision.index,
+                        error = null,
+                        stream = null),
+                    )
+                }
+                resolvePlatformLiveRoom()
+            }
+
+            PlatformLiveNextRoomDecision.LoadMore -> {
+                platformLivePendingNextRoom = true
+                if (!platformLive.loading && !platformLive.loadingMore) loadMorePlatformLiveRooms()
+            }
         }
-        resolvePlatformLiveRoom()
     }
 
     fun playPreviousPlatformLiveRoom() {
         val state = _state.value
         val rooms = state.platformLive.rooms
         if (rooms.isEmpty()) return
+        platformLivePendingNextRoom = false
         val previousIndex = if (state.platformLive.roomIndex <= 0) rooms.lastIndex else {
             state.platformLive.roomIndex - 1
         }
@@ -4760,6 +4792,7 @@ class TvBoxViewModel(
         val current = _state.value
         val rooms = current.platformLive.rooms
         if (index !in rooms.indices || index == current.platformLive.roomIndex) return
+        platformLivePendingNextRoom = false
         platformLiveResolveJob?.cancel()
         platformLiveRecoveryInProgress = false
         platformLiveSameLineRetries = 0
@@ -8469,15 +8502,24 @@ class TvBoxViewModel(
             }
             runCatching { platformLiveRepository.getRooms(site.id, category.id, page) }
                 .onSuccess { result ->
+                    if (reset) platformLivePendingNextRoom = false
+                    val pendingNextRequest = !reset && platformLivePendingNextRoom
+                    var advanceAfterLoad = false
                     _state.update {
                         if (it.platformLive.selectedCategory?.id != category.id) it else {
+                            val oldRooms = it.platformLive.rooms
                             val rooms = if (reset) {
                                 result.rooms
                             } else {
-                                (it.platformLive.rooms + result.rooms).distinctBy { room -> room.id }
+                                (oldRooms + result.rooms).distinctBy { room -> room.id }
                             }
+                            val canAdvance = pendingNextRequest &&
+                                it.platformLive.destination == PlatformLiveDestination.Player &&
+                                result.rooms.isNotEmpty() && rooms.size > oldRooms.size
+                            if (canAdvance) advanceAfterLoad = true
                             it.copy(platformLive = it.platformLive.copy(
                                 rooms = rooms,
+                                roomIndex = if (canAdvance) oldRooms.size else it.platformLive.roomIndex,
                                 // 空页不推进页码：否则自动加载会连续把剩余页全部请求一遍。
                                 // 用「本次请求的页码」而不是服务端返回值，避免异常 page 造成跳页/重复请求。
                                 roomPage = if (result.rooms.isEmpty() && !reset) it.platformLive.roomPage else page,
@@ -8485,14 +8527,26 @@ class TvBoxViewModel(
                                 loading = false,
                                 loadingMore = false,
                                 loadingMoreError = null,
+                                notice = if (pendingNextRequest && result.rooms.isEmpty()) {
+                                    "没有更多房间了"
+                                } else {
+                                    it.platformLive.notice
+                                },
                                 error = if (rooms.isEmpty()) "这个分类暂时没有正在直播的房间" else null),
                             )
                         }
+                    }
+                    if (pendingNextRequest && !advanceAfterLoad) platformLivePendingNextRoom = false
+                    if (advanceAfterLoad) {
+                        platformLivePendingNextRoom = false
+                        resolvePlatformLiveRoom()
                     }
                 }
                 .onFailure { error ->
                     // 切分类/返回时旧请求被取消，不能被当成失败写进错误态。
                     if (error is CancellationException) throw error
+                    val pendingNextFailed = !reset && platformLivePendingNextRoom
+                    if (reset || pendingNextFailed) platformLivePendingNextRoom = false
                     _state.update {
                         if (it.platformLive.selectedCategory?.id != category.id) it else {
                             it.copy(platformLive = if (reset) {
@@ -8509,6 +8563,7 @@ class TvBoxViewModel(
                                 it.platformLive.copy(
                                     loadingMore = false,
                                     loadingMoreError = error.userMessage(),
+                                    notice = if (pendingNextFailed) "加载更多房间失败，请重试" else it.platformLive.notice,
                                 )
                             })
                         }

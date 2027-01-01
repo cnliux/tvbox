@@ -7,6 +7,43 @@ import org.junit.Test
 class PlatformLivePlaybackLogicTest {
 
     @Test
+    fun nextRoomAdvancesInsideLoadedRange() {
+        assertEquals(
+            PlatformLiveNextRoomDecision.SwitchTo(1),
+            nextPlatformLiveRoomDecision(currentIndex = 0, loadedCount = 3, roomPage = 1, roomPageCount = 2),
+        )
+        assertEquals(
+            PlatformLiveNextRoomDecision.SwitchTo(2),
+            nextPlatformLiveRoomDecision(currentIndex = 1, loadedCount = 3, roomPage = 1, roomPageCount = 1),
+        )
+    }
+
+    @Test
+    fun nextRoomAtLoadedEndRequestsMorePages() {
+        assertEquals(
+            PlatformLiveNextRoomDecision.LoadMore,
+            nextPlatformLiveRoomDecision(currentIndex = 2, loadedCount = 3, roomPage = 1, roomPageCount = 2),
+        )
+        // 越界下标先收敛到已加载末尾，仍应触发加载下一页而不是越界。
+        assertEquals(
+            PlatformLiveNextRoomDecision.LoadMore,
+            nextPlatformLiveRoomDecision(currentIndex = 99, loadedCount = 3, roomPage = 1, roomPageCount = 2),
+        )
+    }
+
+    @Test
+    fun nextRoomWrapsOnlyWhenNoMorePages() {
+        assertEquals(
+            PlatformLiveNextRoomDecision.SwitchTo(0),
+            nextPlatformLiveRoomDecision(currentIndex = 2, loadedCount = 3, roomPage = 2, roomPageCount = 2),
+        )
+        assertEquals(
+            PlatformLiveNextRoomDecision.SwitchTo(0),
+            nextPlatformLiveRoomDecision(currentIndex = 0, loadedCount = 1, roomPage = 1, roomPageCount = 1),
+        )
+    }
+
+    @Test
     fun emptyCandidatesReturnsNull() {
         val stream = resolved(emptyList(), 0)
         assertNull(nextRotatedPlatformLiveCandidate(stream))

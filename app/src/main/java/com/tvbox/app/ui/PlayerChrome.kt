@@ -109,6 +109,7 @@ import com.tvbox.app.domain.lineLatencyTier
 import com.tvbox.app.domain.lineLatencyTierLabel
 import com.tvbox.app.domain.nextPlaybackSpeed
 import com.tvbox.app.domain.nextVideoScaleMode
+import com.tvbox.app.domain.shouldShowPlayerMoreFallback
 import com.tvbox.app.domain.sortByLatency
 import com.tvbox.app.ui.components.MobileSortSegmented
 import com.tvbox.app.ui.theme.TvColors
@@ -847,8 +848,8 @@ private fun PlayerChromeTv(
                         ControlButton("下一台", { actions.onNext(); state.interaction++ })
                     }
                     if (capabilities.room) {
-                        ControlButton("上一个", { actions.onPrevious(); state.interaction++ })
-                        ControlButton("下一个", { actions.onNext(); state.interaction++ })
+                        ControlButton("上一间", { actions.onPrevious(); state.interaction++ })
+                        ControlButton("下一间", { actions.onNext(); state.interaction++ })
                     }
                     if (capabilities.cast) ControlButton(capabilities.castLabel ?: "投屏", { actions.onCast(); state.interaction++ },
                         primary = capabilities.castActive)
@@ -877,6 +878,11 @@ private fun PlayerChromeTv(
                     if (capabilities.url) ControlButton("地址", { state.togglePanel(PlayerPanel.Url, urlBtnFocus) },
                         Modifier.focusRequester(urlBtnFocus))
                     if (capabilities.settings) ControlButton("设置", { actions.onSettings(); state.interaction++ })
+                    if (shouldShowPlayerMoreFallback(capabilities.settings, panelCapabilities.settings)) {
+                        // 与手机端一致：设置按钮被默认隐藏/用户隐藏时保留「更多」兜底入口，
+                        // 让 6 键遥控也能打开设置面板（信息/线路/画面比例等）。
+                        ControlButton("更多", { state.openPanel(PlayerPanel.Settings); state.interaction++ })
+                    }
                     // 页面按钮（线路、弹幕、调试监控等）与内置按钮同排同样式。
                     capabilities.actions.forEach { action ->
                         ControlButton(
@@ -1044,9 +1050,9 @@ private fun PlayerChromeTouch(
                                 primary = true, modifier = playModifier, horizontalPadding = transferPadding)
                             // 直播开启 seek 后仍保留换台按钮（此前只在无 seek 分支渲染）。
                             if (capabilities.channel || capabilities.room) {
-                                ControlButton(if (capabilities.channel) "上一台" else "上一个", { actions.onPrevious(); state.interaction++ },
+                                ControlButton(if (capabilities.channel) "上一台" else "上一间", { actions.onPrevious(); state.interaction++ },
                                     modifier = episodeModifier, horizontalPadding = transferPadding)
-                                ControlButton(if (capabilities.channel) "下一台" else "下一个", { actions.onNext(); state.interaction++ },
+                                ControlButton(if (capabilities.channel) "下一台" else "下一间", { actions.onNext(); state.interaction++ },
                                     modifier = episodeModifier, horizontalPadding = transferPadding)
                             }
                             if (capabilities.episodes) {
@@ -1076,9 +1082,9 @@ private fun PlayerChromeTouch(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (capabilities.channel || capabilities.room) {
-                            ControlButton(if (capabilities.channel) "上一台" else "上一个", { actions.onPrevious(); state.interaction++ })
+                            ControlButton(if (capabilities.channel) "上一台" else "上一间", { actions.onPrevious(); state.interaction++ })
                             ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
-                            ControlButton(if (capabilities.channel) "下一台" else "下一个", { actions.onNext(); state.interaction++ })
+                            ControlButton(if (capabilities.channel) "下一台" else "下一间", { actions.onNext(); state.interaction++ })
                         } else {
                             ControlButton(if (staticData.playing) "暂停" else "播放", { actions.onToggle(); state.interaction++ }, primary = true)
                         }
@@ -1141,7 +1147,7 @@ private fun PlayerChromeTouch(
                     if (capabilities.settings) add(ChromeFeature("设置", state.panel == PlayerPanel.Settings) {
                         state.togglePanel(PlayerPanel.Settings)
                     })
-                    if (!capabilities.settings && panelCapabilities.settings) {
+                    if (shouldShowPlayerMoreFallback(capabilities.settings, panelCapabilities.settings)) {
                         // 手机没有遥控器设置键：当“设置”按钮被默认隐藏或用户隐藏时，
                         // 始终保留“更多”兜底入口，避免字幕/跳过/信息/地址等面板不可达。
                         add(ChromeFeature("更多", state.panel == PlayerPanel.Settings) {
@@ -1351,6 +1357,8 @@ private fun PlayerChromePanel(
     if (panel == PlayerPanel.Settings) {
         PlayerSettingsPanel(
             capabilities = capabilities,
+            data = data,
+            actions = actions,
             onOpenPanel = { target -> state.openPanel(target) },
             onClose = { state.closePanel() },
             modifier = modifier,
@@ -1724,6 +1732,8 @@ internal fun middleEllipsis(text: String, maxChars: Int = 72): String {
 @Composable
 private fun PlayerSettingsPanel(
     capabilities: PlayerChromeCapabilities,
+    data: PlayerChromeData,
+    actions: PlayerChromeActions,
     onOpenPanel: (PlayerPanel) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1749,6 +1759,26 @@ private fun PlayerSettingsPanel(
         if (capabilities.subtitleTracks) {
             add(PlayerSettingsItem("字幕", "选择字幕轨道", PlayerPanel.Subtitle))
         }
+        if (capabilities.resize) {
+            add(
+                PlayerSettingsItem(
+                    "画面",
+                    "当前：${data.resizeMode.displayName}，确认切换下一档",
+                    customAction = { actions.onSelectResize(nextVideoScaleMode(data.resizeMode)) },
+                    keepPanelOpen = true,
+                )
+            )
+        }
+        if (capabilities.speed) {
+            add(
+                PlayerSettingsItem(
+                    "倍速",
+                    "当前：${formatSpeedLabel(data.speed)}x，确认切换下一档",
+                    customAction = { actions.onSelectSpeed(nextPlaybackSpeed(data.speed)) },
+                    keepPanelOpen = true,
+                )
+            )
+        }
         if (capabilities.skip) {
             add(PlayerSettingsItem("跳过", "配置跳过片头 / 片尾", PlayerPanel.Skip))
         }
@@ -1757,6 +1787,26 @@ private fun PlayerSettingsPanel(
         }
         if (capabilities.url) {
             add(PlayerSettingsItem("播放地址", "查看当前播放 URL", PlayerPanel.Url))
+        }
+        if (capabilities.cast) {
+            add(
+                PlayerSettingsItem(
+                    capabilities.castLabel ?: "投屏",
+                    if (capabilities.castActive) "正在投屏，确认停止" else "投屏到局域网设备",
+                    customAction = actions.onCast,
+                    keepPanelOpen = true,
+                )
+            )
+        }
+        if (capabilities.favorite) {
+            add(
+                PlayerSettingsItem(
+                    "收藏",
+                    if (capabilities.favoriteSelected) "已收藏，确认取消" else "收藏当前内容",
+                    customAction = actions.onFavorite,
+                    keepPanelOpen = true,
+                )
+            )
         }
     }
     val firstFocus = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 3)
@@ -1787,9 +1837,10 @@ private fun PlayerSettingsPanel(
                     SettingsRowItem(
                         item = item,
                         onSelect = {
-                            // 页面自定义动作（线路浮层）先关设置面板再打开，保持单层浮层语义。
+                            // 页面自定义动作（线路浮层）先关设置面板再打开，保持单层浮层语义；
+                            // 画面/倍速/投屏/收藏等直切项保留面板，便于连续调整。
                             if (item.customAction != null) {
-                                onClose()
+                                if (!item.keepPanelOpen) onClose()
                                 item.customAction()
                             } else {
                                 item.target?.let(onOpenPanel)
@@ -1810,6 +1861,8 @@ private data class PlayerSettingsItem(
     val target: PlayerPanel? = null,
     /** 页面自定义动作（如打开直播页自己的线路浮层）；设置后忽略 [target]。 */
     val customAction: (() -> Unit)? = null,
+    /** 自定义动作执行后保持设置面板打开（画面/倍速/投屏/收藏等直切项）。 */
+    val keepPanelOpen: Boolean = false,
 )
 
 @Composable
@@ -2404,7 +2457,7 @@ private fun PlayerChromeMobilePanel(
                                 actions.onInteraction()
                             })
                         }
-                    }
+                    }.distinctBy { it.first }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (items.isEmpty()) {
                             Text(

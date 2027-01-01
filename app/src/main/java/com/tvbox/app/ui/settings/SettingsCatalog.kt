@@ -73,6 +73,7 @@ internal fun settingsCategoryDeviationCount(
             settings.deviceMode != d.deviceMode,
             settings.themeAccent != d.themeAccent,
             settings.fontScale != d.fontScale,
+            settings.videoGridColumns != d.videoGridColumns,
             settings.updateChannel != d.updateChannel,
             settings.checkUpdatesOnStartup != d.checkUpdatesOnStartup,
             settings.crashLogLocalOnly != d.crashLogLocalOnly,
@@ -146,6 +147,7 @@ internal fun settingsCategoryDeviationCount(
         ).count { it }
 
         SettingsCategory.Live -> listOf(
+            settings.platformLiveGridColumns != d.platformLiveGridColumns,
             settings.epgCardRows != d.epgCardRows,
             settings.epgCacheHours != d.epgCacheHours,
             settings.epgTimezone != d.epgTimezone,
@@ -201,6 +203,7 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.General, "设备模式", "电视 手机 自动识别 device")
     add(SettingsCategory.General, "主题颜色", "主题 强调色 配色 theme")
     add(SettingsCategory.General, "字体缩放", "字号 大小 font")
+    add(SettingsCategory.General, "点播封面每行数量", "点播 封面 列数 网格 海报 数量")
     add(SettingsCategory.General, "更新渠道", "正式版 尝鲜版 测试版 stable beta")
     add(SettingsCategory.General, "启动时检查更新", "自动检查更新 startup")
     add(SettingsCategory.General, "DLNA 接收端", "投屏 接收 dlna upnp")
@@ -261,6 +264,7 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Sources, "导出 UA 脱敏", "ua 脱敏 导出")
 
     // 直播
+    add(SettingsCategory.Live, "平台直播房间每行数量", "平台直播 房间 列数 网格 数量")
     add(SettingsCategory.Live, "EPG 缓存时长", "节目单 缓存 epg")
     add(SettingsCategory.Live, "EPG 时区", "时区 节目单 epg")
     add(SettingsCategory.Live, "EPG 地址", "节目单 地址 url epg")

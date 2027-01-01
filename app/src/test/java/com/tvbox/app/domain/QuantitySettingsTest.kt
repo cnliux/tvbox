@@ -54,6 +54,20 @@ class QuantitySettingsTest {
     }
 
     @Test
+    fun `网格列数默认自动且可自由调节`() {
+        val defaults = AppSettings()
+        assertEquals(0, QuantitySettings.VideoGridColumns.default)
+        assertEquals(10, QuantitySettings.VideoGridColumns.max)
+        assertEquals(0, QuantitySettings.PlatformLiveGridColumns.default)
+        assertEquals(10, QuantitySettings.PlatformLiveGridColumns.max)
+        assertEquals(QuantitySettings.VideoGridColumns.default, defaults.videoGridColumns)
+        assertEquals(QuantitySettings.PlatformLiveGridColumns.default, defaults.platformLiveGridColumns)
+        assertEquals(4, QuantitySettings.VideoGridColumns.clamp(4))
+        assertEquals(10, QuantitySettings.VideoGridColumns.clamp(99))
+        assertEquals(0, QuantitySettings.VideoGridColumns.clamp(-1))
+    }
+
+    @Test
     fun `可选档位在合法区间内且包含默认值`() {
         settings.forEach { setting ->
             assertTrue(setting.choices.contains(setting.default))

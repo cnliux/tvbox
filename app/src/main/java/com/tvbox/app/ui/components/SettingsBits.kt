@@ -34,18 +34,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.QuantitySetting
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * 设置页公共小件（原手机/TV 两份 private 实现的去重收敛）。
@@ -229,6 +233,106 @@ fun QuantityChoiceChips(
         { options, selectedValue, label, select -> ChoiceChips(options, selectedValue, label, select) },
 ) {
     chips(setting.choices, selected, { if (it == setting.default) "默认" else "$it" }, onSelect)
+}
+
+/** 当前窗口宽度（dp），与网格自适应公式保持同一口径。 */
+@Composable
+fun currentWindowWidthDp(): Int {
+    val widthPx = LocalWindowInfo.current.containerSize.width
+    val density = LocalDensity.current.density
+    return if (density > 0f) (widthPx / density).roundToInt() else 0
+}
+
+/**
+ * 网格列数自由调节器：0 表示自动（保持当前自适应效果），1..max 可逐列增减。
+ *
+ * 两端共用同一控件：触摸直接点按，TV 遥控可聚焦按钮后确认。默认状态下的「+」从当前
+ * 自动列数起步，避免从 1 列开始反复点；显式值可一键恢复默认自动。
+ */
+@Composable
+fun GridColumnsStepper(
+    value: Int,
+    setting: QuantitySetting,
+    autoValue: Int,
+    onChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    unit: String = " 列",
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        StepperButton(
+            text = "−",
+            description = "减少列数",
+            enabled = value > 0,
+            onClick = { onChange(if (value <= 1) 0 else value - 1) },
+        )
+        Text(
+            text = if (value <= 0) "自动" else "$value$unit",
+            color = TvColors.TextPrimary,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.widthIn(min = 48.dp),
+        )
+        StepperButton(
+            text = "+",
+            description = "增加列数",
+            enabled = value < setting.max,
+            onClick = {
+                val next = when {
+                    value <= 0 -> autoValue.coerceIn(1, setting.max)
+                    value < setting.max -> value + 1
+                    else -> value
+                }
+                onChange(next)
+            },
+        )
+        if (value > 0) {
+            StepperButton(
+                text = "默认",
+                description = "恢复默认自动列数",
+                enabled = true,
+                onClick = { onChange(setting.default) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StepperButton(
+    text: String,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                if (enabled) TvColors.Accent.copy(alpha = 0.14f)
+                else TvColors.SurfaceRaised.copy(alpha = 0.5f),
+            )
+            .tvFocusScale(shape = shape)
+            .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = description }
+            .focusable(enabled = enabled)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = if (enabled) TvColors.Accent else TvColors.TextTertiary,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
 }
 
 /**

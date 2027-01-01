@@ -222,6 +222,8 @@ class DataStoreAppSettingsRepositoryTest {
             outroSkipSeconds = 34,
             homeContinueWatchingEnabled = true,
             fontScale = TvFontScale.Large,
+            videoGridColumns = 4,
+            platformLiveGridColumns = 3,
             checkUpdatesOnStartup = false,
             playbackAgentAutoSwitchEnabled = false,
             videoScaleMode = VideoScaleMode.Zoom,

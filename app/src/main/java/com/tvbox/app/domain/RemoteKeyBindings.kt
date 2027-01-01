@@ -31,16 +31,16 @@ enum class RemoteKeyAction(val id: String, val displayName: String) {
     /** 定向暂停键（MEDIA_PAUSE 127）：明确要停，已暂停时 no-op（P2-12）。 */
     Pause("pause", "暂停（定向）"),
 
-    /** 方向键左（点播=快退、电视直播=换台、平台直播=换房间）。 */
+    /** 方向键左（点播=快退、电视直播=上一条线路、平台直播=上一条候选线路）。 */
     DirectionLeft("direction_left", "左键"),
 
-    /** 方向键右（点播=快进、电视直播=换台、平台直播=换房间）。 */
+    /** 方向键右（点播=快进、电视直播=下一条线路、平台直播=下一条候选线路）。 */
     DirectionRight("direction_right", "右键"),
 
-    /** 方向键上（电视直播=换线路、平台直播=换候选）。 */
+    /** 方向键上（电视直播=上一个频道、平台直播=上一个房间）。 */
     DirectionUp("direction_up", "上键"),
 
-    /** 方向键下（电视直播=换线路、平台直播=换候选）。 */
+    /** 方向键下（电视直播=下一个频道、平台直播=下一个房间）。 */
     DirectionDown("direction_down", "下键"),
 
     /** 确认键（OK / ENTER）：唤控制栏 / 确认 / 开列表。 */
@@ -64,7 +64,7 @@ enum class RemoteKeyAction(val id: String, val displayName: String) {
     /** 打开播放信息面板。 */
     Info("info", "播放信息"),
 
-    /** MENU 键：切倍速（点播）/ 重连（平台直播）/ 频道列表（电视直播）。 */
+    /** MENU 键：打开播放器设置面板（点播）/ 重连当前房间（平台直播）/ 频道列表（电视直播）。 */
     Menu("menu", "菜单（MENU）"),
 
     /** BACK 键（不在播放器消费，交由浮层层级处理）。 */

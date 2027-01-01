@@ -29,6 +29,10 @@ data class AppSettings(
     val outroSkipSeconds: Int = 0,
     val homeContinueWatchingEnabled: Boolean = false,
     val fontScale: TvFontScale = TvFontScale.Normal,
+    /** 点播封面每行列数；0=自动（保持当前按字体档/屏宽自适应）。 */
+    val videoGridColumns: Int = GridColumns.AUTO,
+    /** 平台直播房间每行列数；0=自动（保持当前按字体档/屏宽自适应）。 */
+    val platformLiveGridColumns: Int = GridColumns.AUTO,
     /** 主题强调色方案：影响全局 TvColors token 与 TV 焦点描边，默认跟随系统外观的「默认」。 */
     val themeAccent: ThemeAccent = ThemeAccent.Default,
     val checkUpdatesOnStartup: Boolean = true,
@@ -787,6 +791,10 @@ object QuantitySettings {
     val HistoryMaxItems = QuantitySetting(200, 20, 500, listOf(50, 100, 200, 300, 500))
     /** 多源搜索并发：默认 6（对照设置页方案；弱盒建议 4，增量去重后收益递减）。 */
     val MaxParallelSourceRequests = QuantitySetting(6, 1, 12, listOf(2, 3, 4, 6, 8, 10, 12))
+    /** 点播封面列数：0=自动，保持当前自适应布局；1..10 可自由调整。 */
+    val VideoGridColumns = QuantitySetting(GridColumns.AUTO, GridColumns.AUTO, GridColumns.MAX, emptyList())
+    /** 平台直播房间列数：0=自动，保持当前自适应布局；1..10 可自由调整。 */
+    val PlatformLiveGridColumns = QuantitySetting(GridColumns.AUTO, GridColumns.AUTO, GridColumns.MAX, emptyList())
 }
 
 enum class DeviceMode(val storageKey: String, val displayName: String, val description: String) {

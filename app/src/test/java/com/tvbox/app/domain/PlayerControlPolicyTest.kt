@@ -42,6 +42,14 @@ class PlayerControlPolicyTest {
     }
 
     @Test
+    fun moreFallbackOnlyWhenSettingsHiddenButAvailable() {
+        assertTrue(shouldShowPlayerMoreFallback(settingsVisible = false, settingsAvailable = true))
+        assertTrue(!shouldShowPlayerMoreFallback(settingsVisible = true, settingsAvailable = true))
+        assertTrue(!shouldShowPlayerMoreFallback(settingsVisible = false, settingsAvailable = false))
+        assertTrue(!shouldShowPlayerMoreFallback(settingsVisible = true, settingsAvailable = false))
+    }
+
+    @Test
     fun latencyTiersUse300And800Thresholds() {
         assertEquals(LineLatencyTier.Fast, lineLatencyTier(120L, tested = true))
         assertEquals(LineLatencyTier.Fast, lineLatencyTier(300L, tested = true))
