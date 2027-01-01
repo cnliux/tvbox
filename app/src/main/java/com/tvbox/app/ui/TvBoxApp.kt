@@ -1001,6 +1001,13 @@ private fun HistoryScreen(
                             ) { Text("取消") }
                         } else {
                             Button(
+                                onClick = { actions.openDownloads() },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = if (isMobile) Modifier.heightIn(min = 48.dp) else Modifier,
+                            ) {
+                                Text("离线缓存")
+                            }
+                            Button(
                                 enabled = state.historyItems.isNotEmpty(),
                                 onClick = { multiSelectMode = true },
                                 shape = RoundedCornerShape(8.dp),

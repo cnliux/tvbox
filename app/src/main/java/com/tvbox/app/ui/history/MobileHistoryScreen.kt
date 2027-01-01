@@ -354,6 +354,9 @@ internal fun MobileHistoryScreen(
                         color = TvColors.TextSecondary,
                         modifier = Modifier.padding(top = 4.dp),
                     )
+                    Row(modifier = Modifier.padding(top = 8.dp)) {
+                        HistoryChip(label = "离线缓存", onClick = { actions.openDownloads() })
+                    }
                     EmptyState(
                         title = "还没有观看记录和收藏",
                         subtitle = "观看影片会记录进度，详情页点「收藏 / 追更」也会集中在这里",
@@ -484,6 +487,7 @@ internal fun MobileHistoryScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        HistoryChip(label = "离线缓存", onClick = { actions.openDownloads() })
                                         HistoryContentFilter.entries.forEach { f ->
                                             HistoryChip(
                                                 label = f.label,
