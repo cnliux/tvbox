@@ -85,7 +85,7 @@ fun MobileNavWrapper(
         TvScreen.Search -> MobileNavScreen.Search
         TvScreen.Live -> MobileNavScreen.Live
         TvScreen.PlatformLive -> MobileNavScreen.PlatformLive
-        TvScreen.Player, TvScreen.Settings,
+        TvScreen.Player, TvScreen.Settings, TvScreen.Downloads,
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager,
         -> MobileNavScreen.Home
     }
@@ -101,7 +101,7 @@ fun MobileNavWrapper(
     }
     // 播放页、详情页、设置页与源管理页使用整页布局，不显示顶部搜索栏和底部导航。
     val showChrome = !liveImmersive && when (state.screen) {
-        TvScreen.Player, TvScreen.Detail, TvScreen.Settings,
+        TvScreen.Player, TvScreen.Detail, TvScreen.Settings, TvScreen.Downloads,
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager,
         -> false
         else -> true
