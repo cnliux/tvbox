@@ -414,6 +414,8 @@ internal data class PlayerChromeCapabilities(
     val channel: Boolean = false,
     val room: Boolean = false,
     val lines: Boolean = false,
+    /** 手机电视直播的「频道管理」入口：打开频道列表浮层（分组/收藏筛选 + 换台）。 */
+    val channelList: Boolean = false,
     val info: Boolean = false,
     val url: Boolean = false,
     /** 点播视频的音轨/字幕选择；面板为空时由共享层给出明确提示。 */
@@ -539,6 +541,7 @@ internal data class PlayerChromeActions(
     val onSelectSpeed: (Float) -> Unit = { _ -> },
     val onSelectResize: (VideoScaleMode) -> Unit = {},
     val onOpenLinePanel: () -> Unit = {},
+    val onOpenChannelPanel: () -> Unit = {},
     val onBack: () -> Unit = {},
     val onCast: () -> Unit = {},
     val onFavorite: () -> Unit = {},
@@ -1114,6 +1117,9 @@ private fun PlayerChromeTouch(
                     })
                     if (capabilities.lines) add(ChromeFeature("线路") {
                         actions.onOpenLinePanel(); state.interaction++
+                    })
+                    if (capabilities.channelList) add(ChromeFeature("频道管理") {
+                        actions.onOpenChannelPanel(); state.interaction++
                     })
                     if (capabilities.favorite) add(ChromeFeature(capabilities.favoriteLabel ?: "收藏", capabilities.favoriteSelected) {
                         actions.onFavorite(); state.interaction++

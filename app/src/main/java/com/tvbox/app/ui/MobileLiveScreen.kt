@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1063,10 +1064,12 @@ private fun MobileLivePlayerScreen(
     var showLinePanel by remember { mutableStateOf(false) }
     var showSourcePanel by remember { mutableStateOf(false) }
     var showEpgPanel by remember { mutableStateOf(false) }
-    BackHandler(enabled = showLinePanel || showSourcePanel || showEpgPanel) {
+    var showChannelPanel by remember { mutableStateOf(false) }
+    BackHandler(enabled = showLinePanel || showSourcePanel || showEpgPanel || showChannelPanel) {
         showLinePanel = false
         showSourcePanel = false
         showEpgPanel = false
+        showChannelPanel = false
     }
     // 离开播放页（换台/切 Tab/退出）即停线路测速，避免后台继续占用网络并把旧频道的
     // 测速结果写回当前频道（电视端 LiveTvChannelPanel 已做同样处理）。
@@ -1350,6 +1353,8 @@ private fun MobileLivePlayerScreen(
                         // 换线路：竖屏控制栏保留「线路」按钮（直播核心操作）。
                         // 仅在频道有多条线路时显示；点击由 onOpenLinePanel 处理。
                         lines = channel.lines.size > 1,
+                        // 全屏/竖屏都能打开频道管理浮层，解决横屏只能顺序切台的问题。
+                        channelList = true,
                         // 手机端调试按钮：竖屏精简后仍保留，替代原缓冲档位循环按钮。
                         debugActive = showDebugOverlay,
                         onToggleDebug = { showDebugOverlay = !showDebugOverlay; chrome.bump() },
@@ -1359,6 +1364,8 @@ private fun MobileLivePlayerScreen(
                                 add(
                                     PlayerChromeAction("订阅") {
                                         showLinePanel = false
+                                        showEpgPanel = false
+                                        showChannelPanel = false
                                         showSourcePanel = true
                                         chrome.bump()
                                     },
@@ -1367,6 +1374,9 @@ private fun MobileLivePlayerScreen(
                             if (!isPortrait) {
                                 add(
                                     PlayerChromeAction("节目单") {
+                                        showLinePanel = false
+                                        showSourcePanel = false
+                                        showChannelPanel = false
                                         showEpgPanel = true
                                         chrome.bump()
                                     },
@@ -1397,7 +1407,16 @@ private fun MobileLivePlayerScreen(
                         onNext = { actions.playNextLiveChannel(); chrome.bump() },
                         onOpenLinePanel = {
                             showSourcePanel = false
+                            showEpgPanel = false
+                            showChannelPanel = false
                             showLinePanel = true
+                            chrome.bump()
+                        },
+                        onOpenChannelPanel = {
+                            showLinePanel = false
+                            showSourcePanel = false
+                            showEpgPanel = false
+                            showChannelPanel = true
                             chrome.bump()
                         },
                         onSelectResize = { mode ->
@@ -1529,6 +1548,15 @@ private fun MobileLivePlayerScreen(
                     state = state,
                     actions = actions,
                     onClose = { showEpgPanel = false },
+                )
+            }
+            if (showChannelPanel) {
+                MobileLiveChannelPanel(
+                    state = state,
+                    actions = actions,
+                    currentIndex = state.liveChannelIndex,
+                    onClose = { showChannelPanel = false },
+                    onChannelPicked = onChannelPicked,
                 )
             }
         }
@@ -1909,6 +1937,176 @@ private fun MobileLivePlayerScreen(
             onClose = { showEpgPanel = false },
         )
     }
+    if (showChannelPanel) {
+        MobileLiveChannelPanel(
+            state = state,
+            actions = actions,
+            currentIndex = state.liveChannelIndex,
+            onClose = { showChannelPanel = false },
+            onChannelPicked = onChannelPicked,
+        )
+    }
+    }
+}
+
+/** 手机直播频道管理浮层：分组/收藏筛选 + 频道列表，点击换台，星标管理收藏。 */
+@Composable
+private fun MobileLiveChannelPanel(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    currentIndex: Int,
+    onClose: () -> Unit,
+    onChannelPicked: (Int, Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val channels = state.liveChannels
+    val groups = remember(channels) {
+        channels.map { it.groupName }.filter { it.isNotBlank() }.distinct()
+    }
+    var selectedGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    val filtered = remember(channels, selectedGroup, favoritesOnly, state.liveFavoriteKeys) {
+        channels.withIndex().filter { (_, channel) ->
+            (selectedGroup == null || channel.groupName == selectedGroup) &&
+                (!favoritesOnly || containsLiveFavorite(state.liveFavoriteKeys, channel.groupName, channel.name))
+        }
+    }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0),
+    )
+    val epgStale = actions.liveEpgStale()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) { onClose() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .fillMaxHeight(0.86f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(LiveCard)
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                ) { }
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "频道管理",
+                        style = LocalMobileTypography.current.playerPanelTitle,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "共 ${filtered.size}/${channels.size} 个频道 · 点击换台，星标管理收藏",
+                        style = LocalMobileTypography.current.meta,
+                        color = Color.White.copy(alpha = 0.6f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { onClose() }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("关闭", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                item(key = "group-all") {
+                    MobileLiveFilterChip(
+                        text = "全部",
+                        selected = selectedGroup == null && !favoritesOnly,
+                        onClick = {
+                            selectedGroup = null
+                            favoritesOnly = false
+                        },
+                    )
+                }
+                item(key = "favorites") {
+                    MobileLiveFilterChip(
+                        text = "★ 收藏",
+                        selected = favoritesOnly,
+                        onClick = { favoritesOnly = !favoritesOnly },
+                    )
+                }
+                items(groups, key = { "group-$it" }) { group ->
+                    MobileLiveFilterChip(
+                        text = group,
+                        selected = selectedGroup == group,
+                        onClick = { selectedGroup = if (selectedGroup == group) null else group },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (favoritesOnly) "还没有收藏频道" else "该分组暂无频道",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = LocalMobileTypography.current.body,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                ) {
+                    itemsIndexed(
+                        filtered,
+                        key = { _, entry -> "${entry.value.groupName}#${entry.value.number}#${entry.index}" },
+                    ) { _, entry ->
+                        val item = entry.value
+                        MobileLiveChannelRow(
+                            channel = item,
+                            isPlaying = entry.index == currentIndex,
+                            isFavorite = actions.isLiveFavorite(item),
+                            nowTitle = actions.liveEpgNow(item)?.title?.let { title ->
+                                if (epgStale) "$title~" else title
+                            },
+                            nextTitle = actions.liveEpgNext(item)?.title,
+                            onClick = {
+                                onChannelPicked(entry.index, item.number)
+                                onClose()
+                            },
+                            onToggleFavorite = {
+                                val wasFavorite = actions.isLiveFavorite(item)
+                                actions.toggleLiveFavorite(item)
+                                Toast.makeText(
+                                    context,
+                                    if (wasFavorite) "已取消收藏" else "已收藏",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
