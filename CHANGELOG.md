@@ -1,3 +1,17 @@
+## v1.0.158
+
+**你会感觉到**：
+
+- 修复手机版平台直播房间列表不显示：搜索框不再异常撑高整页，进入分类后房间卡片恢复正常排列与滚动。
+
+### 修复
+
+- 平台直播手机端紧凑搜索框的 `BasicTextField` 装饰容器由 `fillMaxSize()` 改为 `fillMaxWidth()`，避免输入框占满父级剩余高度、把下方房间网格挤出可视区域。
+
+### 检查
+
+- 由 GitHub Actions 执行 `:app:testDebugUnitTest`、`:app:lintDebug`、静态门禁与 Release 构建。
+
 ## v1.0.157
 
 **你会感觉到**：

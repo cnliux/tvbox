@@ -2480,7 +2480,8 @@ private fun PlatformLiveSearchField(
                     cursorBrush = SolidColor(TvColors.Accent),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxSize()) {
+                        // 只撑满宽度；fillMaxSize 会吃满父级可用高度，把手机端房间网格挤出屏幕。
+                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxWidth()) {
                             innerTextField()
                         }
                     },
