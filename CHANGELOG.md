@@ -1,3 +1,23 @@
+## v1.0.157
+
+**你会感觉到**：
+
+- 点播影视现在支持离线缓存：详情页、历史页与设置页都能进入「离线缓存」，可按集或整季缓存，缓存完成后没网也能直接播放。
+- 缓存支持 mp4/ts 等直链与 m3u8（含加密、多清晰度与独立音轨），带实时进度、取消、重试、删除与后台下载通知。
+- 缓存文件保存在应用私有空间，离线缓存页显示已用/可用空间，删除即释放；同一线路的已缓存剧集可连续播放。
+
+### 新增
+
+- 离线缓存领域模型与存储（`domain/VodDownload.kt`、`data/VodDownloadStore.kt`）：稳定任务 id、状态/进度/分组/离线播放列表构建、私有目录路径校验与持久化。
+- 离线缓存管理器（`data/VodDownloadManager.kt`）：复用播放链路解析 jar/网页/直链与 UA/Referer/网盘鉴权头；直链流式下载与 HLS 下载（主播放列表选最高码率、默认音轨、AES-128 密钥、fMP4 初始化分片、字节范围分片、本地 m3u8 重写）；并发 2 任务、进度节流、失败保留分片重试、取消/删除清理与空间检查。
+- 前台保活服务（`data/VodDownloadService.kt`）：缓存期间显示进度通知，无活动任务自动退出。
+- 离线缓存页（`ui/DownloadScreen.kt`）：当前影片按集缓存面板、缓存列表、进度条、播放/取消/重试/删除与空间汇总；入口覆盖详情页、历史页（手机/电视）、设置页（手机/电视）。
+- 离线播放（`PlaybackSniffer.kt` / `TvBoxViewModel.kt`）：应用私有目录本地文件直连 ExoPlayer（绕过本地回环代理，避免 HLS 分片 token 失效）；离线播放不写入常规观看历史，返回时恢复原详情影片与选集位置。
+
+### 检查
+
+- 新增 `VodDownloadTest`、`VodHlsPlaylistTest` 与 `HttpClientsTimeoutTest` 离线缓存客户端断言；由 GitHub Actions 执行 `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 与静态门禁。
+
 ## v1.0.156
 
 **你会感觉到**：
