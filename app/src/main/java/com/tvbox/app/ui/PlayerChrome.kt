@@ -17,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -1004,7 +1005,7 @@ private fun PlayerChromeTouch(
                         content = statusContent,
                     )
                 }
-                if (state.panel != PlayerPanel.None) {
+                if (portrait && state.panel != PlayerPanel.None) {
                     PlayerChromeMobilePanel(
                         section = state.panel,
                         data = staticData,
@@ -1200,6 +1201,38 @@ private fun PlayerChromeTouch(
                     }
                 }
             }
+        }
+        // 横屏全屏：面板改为右侧抽屉，独立于底栏，避免被底栏挤压裁切。
+        if (!portrait && state.panel != PlayerPanel.None) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                    ) { state.closePanel() },
+            )
+            PlayerChromeMobilePanel(
+                section = state.panel,
+                data = staticData,
+                capabilities = panelCapabilities,
+                actions = actions,
+                onClose = { state.closePanel() },
+                onOpenPanel = { state.openPanel(it) },
+                onOpenLinePanel = { state.closePanel(); actions.onOpenLinePanel() },
+                episodeSortReverse = episodeSortReverse,
+                onSortReverse = onSortReverse,
+                introSkipSeconds = introSkipSeconds,
+                outroSkipSeconds = outroSkipSeconds,
+                onIntroSkip = onIntroSkip,
+                onOutroSkip = onOutroSkip,
+                sideSheet = true,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.46f),
+            )
         }
     }
 }
@@ -2041,18 +2074,36 @@ private fun PlayerChromeMobilePanel(
     outroSkipSeconds: Int,
     onIntroSkip: (Int) -> Unit,
     onOutroSkip: (Int) -> Unit,
+    /** 横屏全屏侧边抽屉：固定标题、内容区独立滚动、铺满高度。 */
+    sideSheet: Boolean = false,
+    modifier: Modifier = Modifier.fillMaxWidth(),
 ) {
     val mobileType = LocalMobileTypography.current
+    val outerScrollState = rememberScrollState()
+    val bodyScrollState = rememberScrollState()
+    val panelInteraction = remember { MutableInteractionSource() }
     Surface(
-        color = Color(0xE61A1A1A),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
+        color = if (sideSheet) Color(0xF21A1A1A) else Color(0xE61A1A1A),
+        shape = if (sideSheet) {
+            RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+        } else {
+            RoundedCornerShape(16.dp)
+        },
+        modifier = modifier,
     ) {
         Column(
-            modifier = Modifier
-                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.72f).dp)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+            modifier = if (sideSheet) {
+                Modifier
+                    .fillMaxSize()
+                    .clickable(interactionSource = panelInteraction, indication = null) { onClose() }
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(16.dp)
+            } else {
+                Modifier
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.72f).dp)
+                    .verticalScroll(outerScrollState)
+                    .padding(16.dp)
+            },
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2077,6 +2128,14 @@ private fun PlayerChromeMobilePanel(
                     Text("收起", color = Color.White.copy(alpha = 0.75f), style = mobileType.chip)
                 }
             }
+            Column(
+                modifier = if (sideSheet) {
+                    Modifier.fillMaxWidth().weight(1f).verticalScroll(bodyScrollState)
+                } else {
+                    Modifier.fillMaxWidth()
+                },
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             when (section) {
                 PlayerPanel.Episodes -> {
                     val epList = if (episodeSortReverse) data.episodes.asReversed() else data.episodes
@@ -2491,6 +2550,7 @@ private fun PlayerChromeMobilePanel(
                     }
                 }
                 PlayerPanel.None -> Unit
+            }
             }
         }
     }

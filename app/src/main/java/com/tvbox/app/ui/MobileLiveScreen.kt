@@ -1298,7 +1298,11 @@ private fun MobileLivePlayerScreen(
                 actions.playNextLiveChannel()
             },
             onToggleControls = {
-                if (!isPortrait) chrome.toggle()
+                if (chrome.panel != PlayerPanel.None) {
+                    chrome.closePanel()
+                } else if (!isPortrait) {
+                    chrome.toggle()
+                }
             },
             controls = {
                 PlayerChrome(
