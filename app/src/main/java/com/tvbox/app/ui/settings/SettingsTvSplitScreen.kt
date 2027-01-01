@@ -492,6 +492,7 @@ private fun TvOverviewDetail(
                     selected = biliLoggedIn,
                     onClick = onOpenBilibiliLogin,
                 )
+                TvFocusButton(text = "离线缓存", onClick = { actions.openDownloads() })
                 TvFocusButton(text = "清理存储", onClick = { showStorageCleanup = true })
                 if (!state.updateChecking) {
                     TvFocusButton(
@@ -1687,6 +1688,13 @@ private fun TvDataDetail(state: TvBoxUiState, actions: TvBoxViewModel, onClearHi
     }
     TvSettingsGroupGap()
     TvASection("备份与清理") {
+        TvAButtonRow(
+            title = "离线缓存",
+            subtitle = "管理已缓存的点播剧集，支持离线播放、重试与删除",
+            text = "管理",
+            onClick = { actions.openDownloads() },
+        )
+        SettingsGroupDivider()
         TvAButtonRow(
             title = "存储清理",
             subtitle = "扫描临时分片、旧版 JAR 与过期日志，预览后可分类清理",

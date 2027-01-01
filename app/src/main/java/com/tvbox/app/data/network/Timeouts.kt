@@ -44,6 +44,9 @@ object Timeouts {
     /** 播放中缓冲：12s 无 byte 推进才允许换源；不是 connect/read 两段式。 */
     const val BUFFER_STALL_MS: Long = 12_000L
 
+    /** 点播离线缓存：整次调用不设总时长上限（由用户取消/读超时兜底），沿用 OTA 读写预算。 */
+    const val OFFLINE_DOWNLOAD_CALL_TIMEOUT_MS: Long = 0L
+
     fun forScenario(scenario: Scenario): Budget = when (scenario) {
         Scenario.PROBE -> PROBE
         Scenario.DETAIL -> DETAIL

@@ -348,6 +348,14 @@ internal suspend fun resolvePlaybackTarget(
     allowSniff: Boolean,
 ): PlaybackTarget? {
     if (rawUrl.isBlank()) return null
+    // 离线缓存文件（应用私有目录）：绕过本地回环 HTTP 代理，直接交给 ExoPlayer 的 FileDataSource，
+    // 否则 HLS 相对分片地址不带代理 token 会被 /file/ 端点拒绝。
+    if (isOfflineDownloadFileUrl(rawUrl)) {
+        val normalized = rawUrl.trim()
+        val mime = offlineLocalMediaMime(normalized)
+        return PlaybackTarget(url = normalized, headers = emptyMap(), mime = mime)
+            .withFallbackPlaybackUserAgent()
+    }
     // 每次解析前清掉上一轮的失败线索，避免把上一条线路的 HTTP 状态贴到这次失败上。
     com.tvbox.app.spider.SpiderRuntime.setLastFailureHint(null)
     com.tvbox.app.spider.SpiderRuntime.setLastPlaybackMessage(null)
@@ -415,10 +423,11 @@ internal suspend fun resolvePlaybackVariants(
     context: Context,
     rawUrl: String,
     allowSniff: Boolean,
+    bypassCache: Boolean = false,
 ): PlaybackVariants? {
     if (rawUrl.isBlank()) return null
     val cacheKey = PlaybackTargetCache.key(rawUrl)
-    PlaybackTargetCache.get(cacheKey)?.let { return it }
+    if (!bypassCache) PlaybackTargetCache.get(cacheKey)?.let { return it }
     val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
     if (decoded != null && decoded.qualities.size > 1 && !decoded.needsSniff) {
         val mainIndex = decoded.qualities.indexOfFirst { it.url == decoded.url }
@@ -462,6 +471,71 @@ internal suspend fun resolvePlaybackVariants(
     val target = resolvePlaybackTarget(context, rawUrl, allowSniff) ?: return null
     return PlaybackVariants(listOf(PlaybackVariant("默认", target)), 0)
         .also { PlaybackTargetCache.put(cacheKey, it) }
+}
+
+/** 应用私有目录下的离线缓存文件 URI（file://.../vod_downloads/...）。 */
+internal fun isOfflineDownloadFileUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (!trimmed.startsWith("file:", ignoreCase = true)) return false
+    val path = trimmed.substringBefore('?').substringBefore('#')
+    return path.contains("/vod_downloads/")
+}
+
+private fun offlineLocalMediaMime(url: String): String {
+    val ext = url.substringBefore('?').substringBefore('#')
+        .substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "m3u8", "m3u" -> "application/x-mpegURL"
+        "mp4", "m4v" -> "video/mp4"
+        "webm" -> "video/webm"
+        "mkv" -> "video/x-matroska"
+        "ts" -> "video/mp2t"
+        "flv" -> "video/x-flv"
+        "mov" -> "video/quicktime"
+        "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        else -> ""
+    }
+}
+
+/**
+ * 点播集地址 → 可播放目标（播放页与离线缓存共用）：
+ * - jar 占位集先调 playerContent，再走统一解析；
+ * - 裸占位 id 同样先走 playerContent；
+ * - 普通直链 / 嗅探包装 / 播放页交给 [resolvePlaybackVariants]。
+ *
+ * [bypassCache] 用于重试：跳过 10 分钟解析缓存，避免复用过期的签名直链。
+ */
+internal suspend fun resolveVodPlaybackVariants(
+    context: Context,
+    rawUrl: String,
+    sourceLineId: String,
+    sourceName: String,
+    resolvePlayback: suspend (apiLineId: String, flag: String, id: String) -> String?,
+    allowSniff: Boolean = true,
+    bypassCache: Boolean = false,
+): PlaybackVariants? {
+    if (rawUrl.isBlank()) return null
+    val cacheKey = PlaybackTargetCache.key(rawUrl)
+    if (!bypassCache) PlaybackTargetCache.get(cacheKey)?.let { return it }
+    val decoded = com.tvbox.app.spider.PlaybackPlayUrl.decode(rawUrl)
+    if (decoded?.needsPlayerContent == true) {
+        val lineId = decoded.lineId.ifBlank { sourceLineId }
+        val resolved = resolvePlayback(lineId, decoded.flag, decoded.url)
+        if (resolved.isNullOrBlank() || resolved == rawUrl) return null
+        val variants = resolvePlaybackVariants(context, resolved, allowSniff, bypassCache) ?: return null
+        PlaybackTargetCache.put(cacheKey, variants)
+        return variants
+    }
+    if (decoded == null && !com.tvbox.app.spider.isDirectPlayableUrl(rawUrl)) {
+        val resolved = resolvePlayback(sourceLineId, sourceName, rawUrl)
+        if (resolved.isNullOrBlank() || resolved == rawUrl) return null
+        val variants = resolvePlaybackVariants(context, resolved, allowSniff, bypassCache) ?: return null
+        PlaybackTargetCache.put(cacheKey, variants)
+        return variants
+    }
+    return resolvePlaybackVariants(context, rawUrl, allowSniff, bypassCache)
 }
 
 /**

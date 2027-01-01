@@ -18,6 +18,7 @@ import com.tvbox.app.data.DoubanHotRepository
 import com.tvbox.app.data.HistoryRepository
 import com.tvbox.app.data.LiveRepository
 import com.tvbox.app.data.MovieRepository
+import com.tvbox.app.data.VodDownloadManager
 import com.tvbox.app.data.PlaybackHealthRepository
 import com.tvbox.app.data.SearchHotWordRepository
 import com.tvbox.app.data.DefaultSearchHotWordRepository
@@ -108,6 +109,12 @@ import com.tvbox.app.domain.EpgRenderState
 import com.tvbox.app.domain.epgLookupIndex
 import com.tvbox.app.domain.findEpgPrograms
 import com.tvbox.app.domain.Movie
+import com.tvbox.app.domain.VodDownloadStatus
+import com.tvbox.app.domain.VodDownloadStorageInfo
+import com.tvbox.app.domain.VodDownloadTask
+import com.tvbox.app.domain.buildOfflinePlaybackSelection
+import com.tvbox.app.domain.isOfflineDownloadLineId
+import com.tvbox.app.domain.vodDownloadTaskForEpisode
 import com.tvbox.app.domain.PlayEpisode
 import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.PlaybackAgent
@@ -194,6 +201,7 @@ enum class TvScreen {
     Home,
     Favorites,
     History,
+    Downloads,
     Search,
     Detail,
     Player,
@@ -289,6 +297,17 @@ data class TvBoxUiState(
     val loadingMore: Boolean = false,
     val homeError: String? = null,
     val historyItems: List<WatchHistoryItem> = emptyList(),
+    /** 点播离线缓存任务（活动任务在前，已完成为最近完成在前）。 */
+    val downloads: List<VodDownloadTask> = emptyList(),
+    val downloadStorage: VodDownloadStorageInfo = VodDownloadStorageInfo(),
+    /** 离线缓存页是否由详情页进入：决定是否展示当前影片的选集缓存面板。 */
+    val downloadsFromDetail: Boolean = false,
+    /** 离线缓存操作的一次性提示（由根层 Toast 展示后消费）。 */
+    val downloadMessage: String? = null,
+    /** 离线播放返回时需要恢复的详情影片快照与选集位置。 */
+    val downloadReturnMovie: Movie? = null,
+    val downloadReturnSourceIndex: Int = 0,
+    val downloadReturnEpisodeIndex: Int = 0,
     /** 影视收藏/追更条目（含片名与海报快照），按最近更新排序后由收藏列表消费。 */
     val followEntries: List<FollowEntry> = emptyList(),
     /** 节目预约列表（按开播时间升序），设置页与直播 EPG 面板消费。 */
@@ -503,6 +522,13 @@ class TvBoxViewModel(
 
     /** 追更/收藏存储懒创建：JVM 单测无 Android Context 时不触发。 */
     private val followEntryStore by lazy { com.tvbox.app.data.FollowEntryStore(appContext) }
+
+    /** 点播离线缓存管理器懒创建：复用当前 ViewModel 的源配置与 playerContent 解析能力。 */
+    private val downloadManager: VodDownloadManager by lazy {
+        VodDownloadManager.getInstance(appContext) { apiLineId, flag, id ->
+            repository.resolvePlayback(apiLineId, flag, id)
+        }
+    }
 
     /** 节目预约存储懒创建，同上避免 JVM 单测触碰 Android Context。 */
     private val epgReminderStore by lazy { com.tvbox.app.data.EpgReminderStore(appContext) }
@@ -770,6 +796,7 @@ class TvBoxViewModel(
         }
         loadPlatformLiveFavorites()
         loadLiveFavorites()
+        observeVodDownloads()
         viewModelScope.launch(Dispatchers.IO) {
             val entries = followEntryStore.load()
             _state.update { it.copy(followEntries = entries.sortedByDescending { e -> e.updatedAtMs }) }
@@ -1196,6 +1223,10 @@ class TvBoxViewModel(
                 detailReturnScreen = TvScreen.Home,
                 navigationReturnScreen = TvScreen.Home,
                 navigationReturnStack = emptyList(),
+                downloadsFromDetail = false,
+                downloadReturnMovie = null,
+                downloadReturnSourceIndex = 0,
+                downloadReturnEpisodeIndex = 0,
                 platformLive = it.platformLive.copy(
                 destination = PlatformLiveDestination.Sites,
                 stream = null),
@@ -1692,6 +1723,157 @@ class TvBoxViewModel(
         }
     }
 
+    private fun observeVodDownloads() {
+        viewModelScope.launch {
+            runCatching { downloadManager.awaitLoaded() }
+            downloadManager.tasks.collect { tasks ->
+                val storage = runCatching { downloadManager.storageInfo() }.getOrDefault(VodDownloadStorageInfo())
+                _state.update { it.copy(downloads = tasks, downloadStorage = storage) }
+            }
+        }
+    }
+
+    /** 打开离线缓存页；[fromDetail] 为 true 时保留当前详情影片用于按集缓存。 */
+    fun openDownloads(fromDetail: Boolean = false) {
+        if (!fromDetail) cancelDetailLoads()
+        _state.update { current ->
+            current.navigateTo(TvScreen.Downloads).copy(
+                downloadsFromDetail = fromDetail && current.detailMovie != null,
+                downloadMessage = null,
+            )
+        }
+        refreshDownloadStorage()
+    }
+
+    fun refreshDownloadStorage() {
+        viewModelScope.launch {
+            runCatching { downloadManager.awaitLoaded() }
+            val storage = runCatching { downloadManager.storageInfo() }.getOrDefault(VodDownloadStorageInfo())
+            _state.update { it.copy(downloadStorage = storage) }
+        }
+    }
+
+    /** 把当前详情线路的指定集加入离线缓存队列。 */
+    fun cacheEpisodes(episodeIndices: List<Int>) {
+        val current = _state.value
+        val movie = current.detailMovie
+        val source = movie?.playSources?.getOrNull(current.selectedSourceIndex)
+        if (movie == null || source == null) {
+            _state.update { it.copy(downloadMessage = "当前线路暂无可缓存剧集") }
+            return
+        }
+        val indices = episodeIndices.distinct().filter { it in source.episodes.indices }
+        if (indices.isEmpty()) {
+            _state.update { it.copy(downloadMessage = "当前线路暂无可缓存剧集") }
+            return
+        }
+        viewModelScope.launch {
+            val added = runCatching { downloadManager.enqueue(movie, source, indices) }
+                .onFailure { TLog.w("VodDownload") { "加入离线缓存队列失败：${it.message}" } }
+                .getOrDefault(0)
+            val message = when {
+                added > 0 -> "已加入离线缓存队列：$added 集"
+                else -> "所选剧集已在缓存中"
+            }
+            _state.update { it.copy(downloadMessage = message) }
+            refreshDownloadStorage()
+        }
+    }
+
+    fun cacheCurrentEpisode() {
+        cacheEpisodes(listOf(_state.value.selectedEpisodeIndex))
+    }
+
+    /** 缓存当前线路全部未缓存/失败剧集。 */
+    fun cacheMissingEpisodes() {
+        val state = _state.value
+        val movie = state.detailMovie ?: return
+        val source = movie.playSources.getOrNull(state.selectedSourceIndex) ?: return
+        val indices = source.episodes.indices.filter { index ->
+            val task = vodDownloadTaskForEpisode(
+                tasks = state.downloads,
+                apiLineId = movie.apiLineId,
+                movieId = movie.id,
+                sourceLineId = source.lineId,
+                sourceName = source.name,
+                episodeIndex = index,
+            )
+            task == null || task.status == VodDownloadStatus.Failed
+        }
+        if (indices.isEmpty()) {
+            _state.update { it.copy(downloadMessage = "当前线路全部剧集已缓存") }
+        } else {
+            cacheEpisodes(indices)
+        }
+    }
+
+    fun cancelDownload(id: String) {
+        viewModelScope.launch {
+            runCatching { downloadManager.cancel(id) }
+            _state.update { it.copy(downloadMessage = "已取消缓存") }
+            refreshDownloadStorage()
+        }
+    }
+
+    fun deleteDownload(id: String) {
+        viewModelScope.launch {
+            runCatching { downloadManager.delete(id) }
+            _state.update { it.copy(downloadMessage = "已删除离线缓存") }
+            refreshDownloadStorage()
+        }
+    }
+
+    fun retryDownload(id: String) {
+        viewModelScope.launch {
+            val ok = runCatching { downloadManager.retry(id) }.getOrDefault(false)
+            _state.update { it.copy(downloadMessage = if (ok) "已重新开始缓存" else "任务状态已变化") }
+            refreshDownloadStorage()
+        }
+    }
+
+    /** 播放已完成的离线缓存；同影片同线路的已缓存集拼成连续播放列表。 */
+    fun playDownloadedTask(id: String) {
+        val current = _state.value
+        val task = current.downloads.firstOrNull { it.id == id } ?: return
+        if (!task.isCompleted) {
+            _state.update { it.copy(downloadMessage = "该集尚未缓存完成") }
+            return
+        }
+        val selection = buildOfflinePlaybackSelection(
+            tasks = current.downloads,
+            startTask = task,
+            localUriFor = { candidate ->
+                downloadManager.localFile(candidate)?.let { file ->
+                    android.net.Uri.fromFile(file).toString()
+                }
+            },
+        )
+        if (selection == null) {
+            _state.update { it.copy(downloadMessage = "缓存文件不存在，请重新下载") }
+            return
+        }
+        _state.update { state ->
+            state.copy(
+                screen = TvScreen.Player,
+                detailReturnScreen = state.screen,
+                downloadReturnMovie = state.detailMovie,
+                downloadReturnSourceIndex = state.selectedSourceIndex,
+                downloadReturnEpisodeIndex = state.selectedEpisodeIndex,
+                detailMovie = selection.movie,
+                selectedSourceIndex = 0,
+                selectedEpisodeIndex = selection.episodeIndex,
+                playerSourceIndex = 0,
+                playerEpisodeIndex = selection.episodeIndex,
+                playerStartPositionMs = 0L,
+                playerPlayWhenReady = true,
+            )
+        }
+    }
+
+    fun consumeDownloadMessage() {
+        _state.update { it.copy(downloadMessage = null) }
+    }
+
     /** 下拉刷新历史（#222）：仅重新加载，不切换页面。 */
     fun refreshHistory() {
         loadHistory(triggerUpdateCheck = true)
@@ -1898,6 +2080,7 @@ class TvBoxViewModel(
         TvScreen.Home -> "首页"
         TvScreen.Favorites -> "收藏"
         TvScreen.History -> "历史"
+        TvScreen.Downloads -> "离线缓存"
         TvScreen.Search -> "搜索"
         TvScreen.Detail -> "影片详情"
         TvScreen.Player -> "点播播放"
@@ -5606,7 +5789,7 @@ class TvBoxViewModel(
     fun savePlaybackProgress(positionMs: Long, durationMs: Long, snapshot: TvBoxUiState = _state.value) {
         val current = snapshot
         val movie = current.detailMovie ?: return
-        if (movie.apiLineId == "external") return
+        if (movie.apiLineId == "external" || isOfflineDownloadLineId(movie.apiLineId)) return
         val source = movie.playSources.getOrNull(current.playerSourceIndex) ?: return
         val episode = source.episodes.getOrNull(current.playerEpisodeIndex) ?: return
         if (episode.url.isBlank()) return
@@ -5657,6 +5840,7 @@ class TvBoxViewModel(
             TvScreen.Home -> refreshHome(forceRefresh = true)
             TvScreen.History -> loadHistory()
             TvScreen.Favorites -> Unit
+            TvScreen.Downloads -> refreshDownloadStorage()
             TvScreen.Search -> submitSearch()
             // 详情加载失败时 detailMovie 为空，退回最近一次请求的影片与来源重试。
             TvScreen.Detail -> _state.value.detailMovie
@@ -5676,6 +5860,20 @@ class TvBoxViewModel(
         val current = _state.value
         return when (current.screen) {
             TvScreen.Player -> {
+                if (isOfflineDownloadLineId(current.detailMovie?.apiLineId.orEmpty())) {
+                    _state.update {
+                        it.copy(
+                            screen = it.detailReturnScreen,
+                            detailMovie = it.downloadReturnMovie,
+                            downloadReturnMovie = null,
+                            selectedSourceIndex = it.downloadReturnSourceIndex,
+                            selectedEpisodeIndex = it.downloadReturnEpisodeIndex,
+                            detailLoading = false,
+                            detailError = null,
+                        )
+                    }
+                    return true
+                }
                 val external = current.detailMovie?.apiLineId == "external"
                 _state.update {
                     if (external) {
@@ -5708,6 +5906,17 @@ class TvBoxViewModel(
             }
             TvScreen.History, TvScreen.Favorites, TvScreen.Settings -> {
                 _state.update { it.backToNavigationReturn() }
+                true
+            }
+            TvScreen.Downloads -> {
+                _state.update {
+                    it.backToNavigationReturn(fallbackReturn = TvScreen.Settings).copy(
+                        downloadsFromDetail = false,
+                        downloadReturnMovie = null,
+                        downloadReturnSourceIndex = 0,
+                        downloadReturnEpisodeIndex = 0,
+                    )
+                }
                 true
             }
             TvScreen.Live -> {

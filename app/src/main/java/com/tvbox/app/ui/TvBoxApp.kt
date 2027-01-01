@@ -178,6 +178,11 @@ fun TvBoxApp(
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         actions.consumeEpgReminderMessage()
     }
+    LaunchedEffect(state.downloadMessage) {
+        val message = state.downloadMessage ?: return@LaunchedEffect
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        actions.consumeDownloadMessage()
+    }
     // 导航层级由设备模式决定：手机走底部导航，电视走页面内顶部快捷入口。
     // LocalTouchMode 必须在根部提供，否则更新弹窗等顶层覆盖层在手机上仍读到 TV 默认值。
     val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
@@ -478,6 +483,7 @@ private fun TvBoxScreen(
         TvScreen.Home -> HomeScreen(state = state, actions = actions)
         TvScreen.Favorites -> FavoriteScreen(state = state, actions = actions)
         TvScreen.History -> HistoryScreen(state = state, actions = actions)
+        TvScreen.Downloads -> DownloadScreen(state = state, actions = actions)
         TvScreen.Search -> SearchScreen(state = state, actions = actions)
         TvScreen.Detail -> DetailScreen(state = state, actions = actions)
         TvScreen.Player -> PlayerScreen(state = state, actions = actions)
@@ -3761,7 +3767,7 @@ private fun MobileNavScreenContent(
         // 详情页、播放页、设置页与源管理页不是底部导航标签页，必须交给 TvBoxScreen 按 screen 渲染，
         // 否则会被映射成 Home 标签页的内容（点海报后看起来像没反应）。
         // 另外 TvBoxScreen 内部已经用同一个 key 注册 SaveableStateProvider，这里不能再包一层，否则 key 重复会崩溃。
-        TvScreen.Detail, TvScreen.Player, TvScreen.Settings,
+        TvScreen.Detail, TvScreen.Player, TvScreen.Settings, TvScreen.Downloads,
         TvScreen.SourceManager, TvScreen.LiveSourceManager, TvScreen.VideoSourceManager,
         TvScreen.PlatformLive, TvScreen.Favorites -> TvBoxScreen(
             holder = holder,

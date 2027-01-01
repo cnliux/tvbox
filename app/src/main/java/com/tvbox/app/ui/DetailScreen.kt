@@ -76,6 +76,8 @@ import com.tvbox.app.domain.PlayEpisode
 import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.displayEpisodeTitle
+import com.tvbox.app.domain.vodDownloadBadge
+import com.tvbox.app.domain.vodDownloadTaskForEpisode
 import com.tvbox.app.domain.resumePositionForEpisode
 import com.tvbox.app.ui.components.CollapsibleDescription
 import com.tvbox.app.ui.components.EmptyState
@@ -143,6 +145,35 @@ fun DetailScreen(
             )
             else -> {
                 val movie = state.detailMovie
+                val selectedSourceForDownload = movie.playSources.getOrNull(state.selectedSourceIndex)
+                val downloadBadgeFor: (Int) -> String? = selectedSourceForDownload?.let { source ->
+                    { index ->
+                        vodDownloadBadge(
+                            vodDownloadTaskForEpisode(
+                                tasks = state.downloads,
+                                apiLineId = movie.apiLineId,
+                                movieId = movie.id,
+                                sourceLineId = source.lineId,
+                                sourceName = source.name,
+                                episodeIndex = index,
+                            ),
+                        )
+                    }
+                } ?: { null }
+                val cachedEpisodeCount = if (selectedSourceForDownload == null) {
+                    0
+                } else {
+                    selectedSourceForDownload.episodes.indices.count { index ->
+                        vodDownloadTaskForEpisode(
+                            tasks = state.downloads,
+                            apiLineId = movie.apiLineId,
+                            movieId = movie.id,
+                            sourceLineId = selectedSourceForDownload.lineId,
+                            sourceName = selectedSourceForDownload.name,
+                            episodeIndex = index,
+                        )?.isCompleted == true
+                    }
+                }
                 BoxWithConstraints(
                     // 手机版为 edge-to-edge 全屏页，吸收状态栏/手势条安全区，避免顶部海报与标题被遮挡。
                     modifier = Modifier
@@ -166,6 +197,8 @@ fun DetailScreen(
                             posterWidth = posterWidth,
                             horizontalGap = horizontalGap,
                             sectionGap = sectionGap,
+                            cachedEpisodeCount = cachedEpisodeCount,
+                            downloadBadgeFor = downloadBadgeFor,
                         )
                     } else {
                         val selectedSource = movie.playSources.getOrNull(state.selectedSourceIndex)
@@ -266,6 +299,17 @@ fun DetailScreen(
                                                 }
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 OutlinedButton(
+                                                    onClick = { actions.openDownloads(fromDetail = true) },
+                                                    modifier = Modifier.tvFocusScale(shape = RoundedCornerShape(50)),
+                                                ) {
+                                                    Text(
+                                                        text = if (cachedEpisodeCount > 0) "离线缓存（$cachedEpisodeCount）" else "离线缓存",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                OutlinedButton(
                                                     onClick = actions::goBack,
                                                     modifier = Modifier.tvFocusScale(shape = RoundedCornerShape(50)),
                                                 ) {
@@ -287,6 +331,7 @@ fun DetailScreen(
                                 }
                             },
                             onEpisode = { episodeIndex -> actions.openPlayer(state.selectedSourceIndex, episodeIndex) },
+                            downloadBadgeFor = downloadBadgeFor,
                             modifier = Modifier.fillMaxSize(),
                             restoreScrollIndex = actions.detailScrollIndexFor(
                                 movie.id,
@@ -324,6 +369,8 @@ private fun MobileDetailContent(
     posterWidth: Dp,
     horizontalGap: Dp,
     sectionGap: Dp,
+    cachedEpisodeCount: Int,
+    downloadBadgeFor: (Int) -> String?,
 ) {
     val type = LocalMobileTypography.current
     val selectedSource = movie.playSources.getOrNull(state.selectedSourceIndex)
@@ -474,6 +521,24 @@ private fun MobileDetailContent(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { actions.openDownloads(fromDetail = true) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MobileDimens.MinTouchTarget),
+                    border = BorderStroke(1.dp, TvColors.Border),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = if (cachedEpisodeCount > 0) "离线缓存（已缓存 $cachedEpisodeCount 集）" else "离线缓存",
+                        style = type.button,
+                        color = TvColors.TextPrimary,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(modifier = Modifier.height(sectionGap))
             }
         },
@@ -501,6 +566,7 @@ private fun MobileDetailContent(
             // 详情页不内嵌播放：点选集直接进全屏 Player 屏。
             actions.openPlayer(state.selectedSourceIndex, episodeIndex)
         },
+        downloadBadgeFor = downloadBadgeFor,
         modifier = Modifier.fillMaxSize(),
         restoreScrollIndex = actions.detailScrollIndexFor(movie.id, state.selectedSourceIndex),
         onScrollIndexChanged = { index ->
@@ -767,6 +833,7 @@ private fun EpisodeGrid(
     header: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
     onEpisode: (Int) -> Unit,
+    downloadBadgeFor: ((Int) -> String?)? = null,
     modifier: Modifier = Modifier,
     /** 上次离开详情页时的滚动位置；-1 表示无记忆，回落到"滚到选中集"。 */
     restoreScrollIndex: Int = -1,
@@ -947,6 +1014,7 @@ private fun EpisodeGrid(
                 selected = realIndex == selectedEpisodeIndex,
                 focusRequester = focusRequesters[index],
                 onClick = { onEpisode(realIndex) },
+                downloadBadge = downloadBadgeFor?.invoke(realIndex),
             )
         }
         footer?.let { footerContent ->
@@ -1000,6 +1068,7 @@ private fun EpisodeButton(
     selected: Boolean,
     focusRequester: FocusRequester,
     onClick: () -> Unit,
+    downloadBadge: String? = null,
 ) {
     val shape = RoundedCornerShape(6.dp)
     var focused by remember { mutableStateOf(false) }
@@ -1038,12 +1107,13 @@ private fun EpisodeButton(
         contentColor = contentColor,
     ) {
         // 文字撑高约 46dp，触摸模式下不足 48dp 最小热区，统一抬到 48dp 并垂直居中。
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 // 去掉「1.」「第01集」这类纯编号前缀：各源标题风格不一，
@@ -1052,6 +1122,18 @@ private fun EpisodeButton(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!downloadBadge.isNullOrBlank()) {
+                Text(
+                    text = downloadBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when (downloadBadge) {
+                        "已缓存" -> TvColors.Success
+                        "失败" -> TvColors.Danger
+                        else -> TvColors.Accent
+                    },
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

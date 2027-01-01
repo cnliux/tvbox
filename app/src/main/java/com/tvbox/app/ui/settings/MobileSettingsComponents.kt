@@ -582,6 +582,7 @@ internal fun MobileQuickActionGrid(
     onOpenBilibiliLogin: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenStorageCleanup: () -> Unit,
+    onOpenDownloads: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -616,6 +617,13 @@ internal fun MobileQuickActionGrid(
                 modifier = Modifier.weight(1f),
             )
         }
+        MobileQuickActionTile(
+            icon = Icons.Default.PlayArrow,
+            label = "离线缓存",
+            tint = TvColors.Success,
+            onClick = onOpenDownloads,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

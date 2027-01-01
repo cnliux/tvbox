@@ -167,6 +167,20 @@ object HttpClients {
     }
 
     /**
+     * 点播离线缓存：流式下载可能持续数分钟，connect/read/write 取 OTA 档位，
+     * 整次调用不设上限（取消由下载任务协程与 OkHttp Call.cancel 负责）。
+     */
+    val vodDownload: OkHttpClient by lazy {
+        val budget = Timeouts.forScenario(Timeouts.Scenario.OTA)
+        default.newBuilder()
+            .connectTimeout(budget.connectMs, TimeUnit.MILLISECONDS)
+            .readTimeout(budget.readMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(budget.readMs, TimeUnit.MILLISECONDS)
+            .callTimeout(Timeouts.OFFLINE_DOWNLOAD_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    /**
      * Timeouts 档位只定义 connect / read 两段预算；写超时没有独立语义，按同一档的读预算处理。
      * 整次调用预算取两段之和，保证「探活超时」不会被误记成「源慢」。
      */

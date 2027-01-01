@@ -270,6 +270,7 @@ fun SettingsMobileScreen(
                 onOpenRemoteManage = actions::openRemoteManageDialog,
                 onOpenBilibiliLogin = { showBilibiliLogin = true },
                 onOpenNetdiskAccounts = { showNetdiskAccounts = true },
+                onOpenDownloads = { actions.openDownloads() },
             )
         } else {
             BackHandler {
@@ -339,6 +340,7 @@ private fun MobileSettingsHome(
     onOpenRemoteManage: () -> Unit,
     onOpenBilibiliLogin: () -> Unit,
     onOpenNetdiskAccounts: () -> Unit,
+    onOpenDownloads: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var showStorageCleanup by remember { mutableStateOf(false) }
@@ -395,6 +397,7 @@ private fun MobileSettingsHome(
                             if (!state.updateChecking) actions.checkForAppUpdate(showError = true)
                         },
                         onOpenStorageCleanup = { showStorageCleanup = true },
+                        onOpenDownloads = onOpenDownloads,
                     )
                 }
                 mobileSettingsGroups.forEach { group ->

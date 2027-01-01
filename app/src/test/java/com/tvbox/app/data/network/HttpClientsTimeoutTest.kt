@@ -45,4 +45,13 @@ class HttpClientsTimeoutTest {
     fun `download使用OTA档位`() {
         assertBudget(HttpClients.download, Timeouts.Scenario.OTA)
     }
+
+    @Test
+    fun `vodDownload沿用OTA读写预算且不限制整次调用`() {
+        val budget = Timeouts.forScenario(Timeouts.Scenario.OTA)
+        assertEquals(budget.connectMs.toInt(), HttpClients.vodDownload.connectTimeoutMillis)
+        assertEquals(budget.readMs.toInt(), HttpClients.vodDownload.readTimeoutMillis)
+        assertEquals(budget.readMs.toInt(), HttpClients.vodDownload.writeTimeoutMillis)
+        assertEquals(Timeouts.OFFLINE_DOWNLOAD_CALL_TIMEOUT_MS.toInt(), HttpClients.vodDownload.callTimeoutMillis)
+    }
 }
