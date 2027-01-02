@@ -72,7 +72,7 @@ class SettingsCatalogTest {
             liveNumberMatchRows = 9,
             liveNumberSearchLimit = 50,
             liveNumberAutoCommitMs = 3_000L,
-            liveRemoteDirectionMapping = LiveRemoteDirectionMapping.UP_DOWN_CHANNEL,
+            liveRemoteDirectionMapping = LiveRemoteDirectionMapping.LEFT_RIGHT_CHANNEL,
         )
         assertEquals(0, settingsCategoryDeviationCount(SettingsCategory.Live, settings, touchMode = true))
         assertEquals(3, settingsCategoryDeviationCount(SettingsCategory.Live, settings, touchMode = false))
