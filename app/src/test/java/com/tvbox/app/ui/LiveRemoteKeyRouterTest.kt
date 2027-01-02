@@ -3,6 +3,9 @@ package com.tvbox.app.ui
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
+import com.tvbox.app.domain.RemoteKeyAction
+import com.tvbox.app.domain.RemoteKeyBindings
+import com.tvbox.app.domain.learnKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -229,6 +232,67 @@ class LiveRemoteKeyRouterTest {
         // KeyDown 只消费不执行，避免长按连发重复 seek。
         val down = router.handle(AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEventType.KeyDown, LiveRemoteState())
         assertTrue(down?.effects.isNullOrEmpty())
+    }
+
+    @Test
+    fun defaultDirectionMappingUsesUpDownChannel() {
+        assertEquals(LiveRemoteDirectionMapping.UP_DOWN_CHANNEL, LiveRemoteDirectionMapping.Default)
+        assertEquals(
+            listOf(LiveRemoteEffect.PreviousChannel),
+            router.handle(AndroidKeyEvent.KEYCODE_DPAD_UP, KeyEventType.KeyDown, LiveRemoteState())?.effects,
+        )
+        assertEquals(
+            listOf(LiveRemoteEffect.PreviousSource, LiveRemoteEffect.SourceSwitched(false)),
+            router.handle(AndroidKeyEvent.KEYCODE_DPAD_LEFT, KeyEventType.KeyDown, LiveRemoteState())?.effects,
+        )
+    }
+
+    @Test
+    fun hardwareLearnedKeyOverridesLiveDirectionAndAction() {
+        val bindings = RemoteKeyBindings.Default.learnKey(
+            action = RemoteKeyAction.PlayPause,
+            deviceId = "remote-a",
+            keyCode = AndroidKeyEvent.KEYCODE_DPAD_UP,
+            scanCode = 0x0A5,
+        )
+        val learned = LiveRemoteKeyRouter(bindings = bindings)
+        val byScan = learned.handle(
+            AndroidKeyEvent.KEYCODE_DPAD_UP,
+            KeyEventType.KeyUp,
+            LiveRemoteState(),
+            deviceId = "remote-a",
+            scanCode = 0x0A5,
+        )
+        assertEquals(listOf(LiveRemoteEffect.TogglePlayback), byScan?.effects)
+        val byDevice = learned.handle(
+            AndroidKeyEvent.KEYCODE_DPAD_UP,
+            KeyEventType.KeyUp,
+            LiveRemoteState(),
+            deviceId = "remote-a",
+            scanCode = 0,
+        )
+        assertEquals(listOf(LiveRemoteEffect.TogglePlayback), byDevice?.effects)
+        val otherDevice = learned.handle(
+            AndroidKeyEvent.KEYCODE_DPAD_UP,
+            KeyEventType.KeyDown,
+            LiveRemoteState(),
+            deviceId = "remote-b",
+            scanCode = 0,
+        )
+        assertEquals(listOf(LiveRemoteEffect.PreviousChannel), otherDevice?.effects)
+    }
+
+    @Test
+    fun customDirectionBindingFollowsLiveDirectionMapping() {
+        val bindings = RemoteKeyBindings.Default.copy(
+            custom = mapOf(RemoteKeyAction.DirectionLeft.id to setOf(AndroidKeyEvent.KEYCODE_A)),
+        )
+        val custom = LiveRemoteKeyRouter(bindings = bindings)
+        assertEquals(
+            listOf(LiveRemoteEffect.PreviousSource, LiveRemoteEffect.SourceSwitched(false)),
+            custom.handle(AndroidKeyEvent.KEYCODE_A, KeyEventType.KeyDown, LiveRemoteState())?.effects,
+        )
+        assertNull(custom.handle(AndroidKeyEvent.KEYCODE_DPAD_LEFT, KeyEventType.KeyDown, LiveRemoteState()))
     }
 
     @Test

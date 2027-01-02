@@ -1,6 +1,5 @@
 package com.tvbox.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -104,8 +103,6 @@ internal fun LiveChannelOverlayPanel(
             channels.withIndex().filter { it.value.groupName == g }.toList()
         }
     }
-
-    BackHandler { onClose() }
 
     val channelListState = rememberLazyListState()
     val groupListState = rememberLazyListState()
@@ -774,9 +771,7 @@ internal fun LiveLineOverlay(
             ) { onClose() },
         contentAlignment = Alignment.Center,
     ) {
-        // 浮层在场时注册局部返回处理器：它晚于页面级处理器加入 OnBackPressedDispatcher，
-        // 返回键会优先进到这里收起浮层，不依赖浮层当前焦点落在哪个子节点。
-        BackHandler { onClose() }
+        // 返回键统一由 LiveScreen 根 BackHandler 按层级收起浮层，避免双入口互相抢占。
         // 线路列表为空时 lastIndex = -1，coerceIn(0, -1) 会抛异常；钳到 0 后由空列表兜底。
         // PB-10：浮层打开期间后台自动换台（容错切台）会带入新频道，remember 必须按频道重建，
         // 否则 pickedIndex 仍是旧频道下标，新频道线路更少时确认键静默无效。
@@ -787,15 +782,6 @@ internal fun LiveLineOverlay(
                 .clip(RoundedCornerShape(12.dp))
                 .background(LiveTvPanelBg)
                 .then(focusRequester.anchor)
-                .onPreviewKeyEvent { event ->
-                    // 浮层持有焦点时整次返回在浮层内闭环：KeyDown 即收起并消费，
-                    // 避免部分遥控器 KeyUp 丢失、或 KeyUp 落到页面级处理器造成一次空按。
-                    if (event.key == ComposeKey.Back) {
-                        onClose()
-                        return@onPreviewKeyEvent true
-                    }
-                    false
-                }
                 .focusable()
                 .clickable(
                     indication = null,
@@ -931,20 +917,12 @@ internal fun LiveSourceOverlay(
             ) { onClose() },
         contentAlignment = Alignment.Center,
     ) {
-        BackHandler { onClose() }
         Column(
             modifier = Modifier
                 .width(460.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(LiveTvPanelBg)
                 .then(focusRequester.anchor)
-                .onPreviewKeyEvent { event ->
-                    if (event.key == ComposeKey.Back) {
-                        onClose()
-                        return@onPreviewKeyEvent true
-                    }
-                    false
-                }
                 .focusable()
                 .clickable(
                     indication = null,

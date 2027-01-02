@@ -83,6 +83,34 @@ class UnifiedRemoteKeyRouterTest {
     }
 
     @Test
+    fun `hidden seek keeps chrome hidden for playback shortcuts`() {
+        listOf(
+            AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+            AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+            AndroidKeyEvent.KEYCODE_MEDIA_REWIND,
+            AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            AndroidKeyEvent.KEYCODE_MEDIA_NEXT,
+        ).forEach { key ->
+            assertTrue(
+                "隐藏控制栏时 $key 不应触发 post-bump 弹出控制栏",
+                remoteChromeStaysHiddenWhileDispatching(seek, chromeVisible = false, keyCode = key),
+            )
+        }
+        // 确认键保持隐藏由 dispatchSeek 在抬起时自行 bump，避免按下就唤回后误触按钮。
+        assertTrue(remoteChromeStaysHiddenWhileDispatching(seek, chromeVisible = false, keyCode = AndroidKeyEvent.KEYCODE_DPAD_CENTER))
+    }
+
+    @Test
+    fun `visible seek and other modes keep their existing wake policy`() {
+        assertFalse(remoteChromeStaysHiddenWhileDispatching(seek, chromeVisible = true, keyCode = AndroidKeyEvent.KEYCODE_DPAD_LEFT))
+        assertTrue(remoteChromeStaysHiddenWhileDispatching(channel, chromeVisible = false, keyCode = AndroidKeyEvent.KEYCODE_DPAD_LEFT))
+        assertFalse(remoteChromeStaysHiddenWhileDispatching(channel, chromeVisible = false, keyCode = AndroidKeyEvent.KEYCODE_DPAD_CENTER))
+        assertFalse(remoteChromeStaysHiddenWhileDispatching(room, chromeVisible = false, keyCode = AndroidKeyEvent.KEYCODE_DPAD_LEFT))
+    }
+
+    @Test
     fun `platform live actions work regardless of chrome visibility`() {
         // 控制栏可见与否不应影响平台直播的遥控语义。
         val cases = mapOf(

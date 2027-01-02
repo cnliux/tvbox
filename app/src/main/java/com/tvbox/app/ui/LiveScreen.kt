@@ -223,7 +223,7 @@ private fun LivePlayerScreen(
     )
     val playerFocusRequester = remember { FocusRequester() }
     val blockedRetryFocus = remember { FocusRequester() }
-    val urlCloseFocus = remember { FocusRequester() }
+    val urlCloseFocus = rememberTvFocusRequest()
     BindPlaybackSession(session, player)
     HardwareDecoderFallbackToast()
     val bufferMonitor = remember {
@@ -409,10 +409,35 @@ private fun LivePlayerScreen(
         }
     }
 
-    // 返回键层级：URL 浮层与线路/频道浮层由路由 ClosePanel 收起（见 handleRemoteEffect），
-    // 全屏无遮挡时 BACK 退出直播页。
+    // 返回键层级：数字输入 → 频道浮层 → URL 浮层 → 线路/直播源浮层 → 退出直播。
+    // 遥控按键路径由 LiveRemoteKeyRouter 统一处理；这里负责系统返回键/手势返回，
+    // 与路由共用同一套层级，浮层内部不再各自注册 BackHandler，避免双入口互相抢占。
     BackHandler {
-        actions.goBack()
+        when {
+            channelNumberInput.isNotEmpty() -> {
+                channelNumberInput = ""
+                channelNumberNonce++
+            }
+            channelListVisible -> {
+                if (channelPanelStage == 1) {
+                    channelPanelStage = 0
+                } else {
+                    channelListVisible = false
+                    channelPanelStage = 0
+                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                }
+            }
+            showUrlOverlay -> showUrlOverlay = false
+            showLineControl -> {
+                showLineControl = false
+                if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+            }
+            showSourceControl -> {
+                showSourceControl = false
+                if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+            }
+            else -> actions.goBack()
+        }
     }
 
     DisposableEffect(activity, initialRequestedOrientation, isTelevision) {
@@ -719,7 +744,7 @@ private fun LivePlayerScreen(
             isContinuitySource = { false },
             // DIYP 形态无 PlayerChrome：全屏 BACK 直接退出直播页（下方 BackHandler 兜底）。
             exitLiveOnBackInFullscreen = false,
-            // 方向键语义由用户在设置里选（默认左右换台 / 上下切线路，DIYP 语义）。
+            // 方向键语义由用户在设置里选（默认上下换台 / 左右切线路，可切回左右换台）。
             directionMapping = remoteDirectionMapping,
             // 失败卡在场时确认键交给「重试 / 下一台」按钮。
             hasBlockingFailureCard = { streamBlocked },
@@ -984,9 +1009,8 @@ private fun LivePlayerScreen(
             }
         }
         if (showUrlOverlay) {
-            BackHandler { showUrlOverlay = false }
-            LaunchedEffect(showUrlOverlay) {
-                if (showUrlOverlay) runCatching { urlCloseFocus.requestFocus() }
+            LaunchedEffect(Unit) {
+                urlCloseFocus.requestWithRetry()
             }
             Box(
                 modifier = Modifier
@@ -1019,7 +1043,7 @@ private fun LivePlayerScreen(
                     ControlButton(
                         text = "关闭",
                         onClick = { showUrlOverlay = false },
-                        modifier = Modifier.focusRequester(urlCloseFocus),
+                        modifier = urlCloseFocus.anchor,
                     )
                 }
             }

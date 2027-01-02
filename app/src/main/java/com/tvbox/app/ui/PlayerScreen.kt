@@ -2,7 +2,6 @@ package com.tvbox.app.ui
 
 import android.app.PictureInPictureParams
 import android.content.Context
-import android.content.res.Configuration
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -48,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -137,9 +135,10 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     FullscreenWhilePlayingPageVisible(activity)
-    val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
-    val isTelevision = state.effectiveDeviceMode == DeviceMode.Television && !hasTouch
-    val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile || hasTouch
+    // 播放器布局与首页/设置统一按生效设备模式裁决：手动「强制电视」必须真正使用电视布局，
+    // 不能因为设备带触摸屏（平板/模拟器/触屏盒子）被 hasTouch 抢回手机布局。
+    val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
+    val isTelevision = !isMobile
     // 播放器相关偏好：统一在本页取值，避免每个回调各读一份 state 造成口径漂移。
     val playbackSettings = state.appSettings
     val gesturesEnabled = playbackSettings.playerGesturesEnabled

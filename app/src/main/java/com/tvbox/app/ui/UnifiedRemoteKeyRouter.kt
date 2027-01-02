@@ -121,8 +121,7 @@ internal class UnifiedRemoteKeyRouter(
             }
             RemoteSeekArrowAction.SeekKeepHidden, RemoteSeekArrowAction.None -> Unit
         }
-        val keepChromeHidden = seekArrowAction == RemoteSeekArrowAction.SeekKeepHidden ||
-            (mode == PlayerMode.Channel && !chromeWasVisible && isRemoteArrowKey(keyCode))
+        val keepChromeHidden = remoteChromeStaysHiddenWhileDispatching(mode, chromeWasVisible, keyCode)
 
         // P1-09：按键学习过的遥控器按 scanCode > deviceId+keyCode > keyCode 裁决；
         // 未学习时 resolveHardware 返回 null，行为与改动前完全一致。
@@ -466,6 +465,24 @@ internal fun remoteSeekArrowAction(
     chromeVisible -> RemoteSeekArrowAction.HandOffToFocus
     keyCode in REMOTE_HORIZONTAL_ARROW_KEY_CODES -> RemoteSeekArrowAction.SeekKeepHidden
     else -> RemoteSeekArrowAction.WakeAndConsume
+}
+
+/**
+ * 分发后是否保持控制栏隐藏（纯函数）。
+ *
+ * 点播隐藏态只有 ↑/↓ 与确认键唤回控制栏；←/→、媒体快退/快进、播放/暂停、切集等纯播放键
+ * 不应弹出控制栏。面板类动作（菜单/设置/信息）由 openPanel 自行显示，停止键由页面回调自行
+ * 显示控制栏，因此这里统一保持隐藏，避免「先 bump 再判断」的回归。
+ */
+internal fun remoteChromeStaysHiddenWhileDispatching(
+    mode: UnifiedRemoteKeyRouter.PlayerMode,
+    chromeVisible: Boolean,
+    keyCode: Int,
+): Boolean = when {
+    chromeVisible -> false
+    mode == UnifiedRemoteKeyRouter.PlayerMode.Seek -> true
+    mode == UnifiedRemoteKeyRouter.PlayerMode.Channel && isRemoteArrowKey(keyCode) -> true
+    else -> false
 }
 
 internal enum class RemoteRoomKeyOutcome {

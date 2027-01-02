@@ -386,6 +386,8 @@ internal data class PlayerChromeData(
 internal data class PlayerChromeAction(
     val label: String,
     val primary: Boolean = false,
+    /** 设置面板内展示的说明文案（仅 settingsActions 使用）。 */
+    val description: String = "",
     val onClick: () -> Unit,
 )
 
@@ -427,6 +429,8 @@ internal data class PlayerChromeCapabilities(
     val portraitMinimal: Boolean = false,
     /** 页面注入的自定义按钮，统一追加在内置功能按钮之后。 */
     val actions: List<PlayerChromeAction> = emptyList(),
+    /** TV 设置面板内追加的页面自定义设置项（无底栏页面承载弹幕/解码等独有入口）。 */
+    val settingsActions: List<PlayerChromeAction> = emptyList(),
     /**
      * 手机端调试按钮：切换实时调试浮层（续流统计 / 播放健康）。
      * 与 [actions] 分开是因为竖屏精简会清空 actions，而调试入口需要在竖屏保留；
@@ -585,6 +589,8 @@ internal fun PlayerChrome(
     surface: PlayerSurface = PlayerSurface.Vod,
     statusContent: (@Composable RowScope.() -> Unit)? = null,
     fade: Boolean = false,
+    /** TV 布局是否渲染可聚焦底部控制栏；平台直播 TV 改用纯遥控快捷键+设置面板。 */
+    showTvControlBar: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -632,6 +638,7 @@ internal fun PlayerChrome(
                     onIntroSkip = onIntroSkip,
                     onOutroSkip = onOutroSkip,
                     statusContent = statusContent,
+                    showTvControlBar = showTvControlBar,
                     modifier = modifier,
                 )
             }
@@ -697,6 +704,7 @@ private fun PlayerChromeTv(
     onIntroSkip: (Int) -> Unit,
     onOutroSkip: (Int) -> Unit,
     statusContent: (@Composable RowScope.() -> Unit)?,
+    showTvControlBar: Boolean,
     modifier: Modifier,
 ) {
     val buttonScroll = rememberScrollState()
@@ -716,7 +724,7 @@ private fun PlayerChromeTv(
     val hasTriggerFocus = state.panelTriggerFocus != null
     val playFocus = rememberTvFocusRequest(
         key = state.panel,
-        enabled = state.panel == PlayerPanel.None && !hasTriggerFocus,
+        enabled = showTvControlBar && state.panel == PlayerPanel.None && !hasTriggerFocus,
     )
     var preview by remember { mutableStateOf<Float?>(null) }
     var lastSeekTime by remember { mutableStateOf(Long.MIN_VALUE) }
@@ -725,18 +733,28 @@ private fun PlayerChromeTv(
     // 首帧 requestFocus 可能早于按钮节点挂载而失败。
     // 恢复成功后不清 panelTriggerFocus：清了会让 playFocus 重新启用并抢回播放键，
     // 触发按钮被保留为「最后触发控件」，直到下次 openPanel 覆盖。
-    LaunchedEffect(state.panel, hasTriggerFocus) {
-        if (state.panel != PlayerPanel.None || !hasTriggerFocus) return@LaunchedEffect
+    LaunchedEffect(state.panel, hasTriggerFocus, showTvControlBar) {
+        if (!showTvControlBar || state.panel != PlayerPanel.None || !hasTriggerFocus) return@LaunchedEffect
         val trigger = state.panelTriggerFocus ?: return@LaunchedEffect
         for (attempt in 0..4) {
             withFrameNanos { }
             if (runCatching { trigger.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
     }
+    // 无底栏的 TV 页面（平台直播）面板关闭后没有播放按钮可回焦，显式把焦点还给播放器根节点，
+    // 否则焦点随面板销毁而悬空，后续遥控按键会落到错误位置或无人接收。
+    LaunchedEffect(state.panel, showTvControlBar) {
+        if (!showTvControlBar && state.panel == PlayerPanel.None) {
+            for (attempt in 0..4) {
+                if (runCatching { state.rootFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                withFrameNanos { }
+            }
+        }
+    }
     Box(modifier.fillMaxSize()) {
         // 面板打开时整条控制栏不参与组合：从根上杜绝背景按钮抢焦点，
         // 关闭面板后 playFocus 会按 state.panel 变化重新请求焦点。
-        if (state.panel == PlayerPanel.None) {
+        if (showTvControlBar && state.panel == PlayerPanel.None) {
         Surface(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
@@ -1843,6 +1861,16 @@ private fun PlayerSettingsPanel(
                     "收藏",
                     if (capabilities.favoriteSelected) "已收藏，确认取消" else "收藏当前内容",
                     customAction = actions.onFavorite,
+                    keepPanelOpen = true,
+                )
+            )
+        }
+        capabilities.settingsActions.forEach { action ->
+            add(
+                PlayerSettingsItem(
+                    label = action.label,
+                    subtitle = action.description,
+                    customAction = { action.onClick() },
                     keepPanelOpen = true,
                 )
             )

@@ -176,12 +176,13 @@ private fun PlatformLiveSitesScreen(
     actions: TvBoxViewModel,
 ) {
     val touchMode = LocalTouchMode.current
-    val firstCardFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        // 手机触摸模式不需要自动聚焦，避免首张卡片常驻焦点框。
-        // runCatching：目标节点尚未进入组合时 requestFocus 会抛 IllegalStateException。
-        if (!touchMode) runCatching { firstCardFocusRequester.requestFocus() }
-    }
+    // 手机触摸模式不需要自动聚焦；电视模式用延迟重试避免首焦节点尚未挂载时静默失败。
+    val firstCardFocus = rememberTvFocusRequest(
+        key = touchMode,
+        enabled = !touchMode,
+        delayMs = 60L,
+        retries = 3,
+    )
     PlatformLiveBrowseSurface(
         title = "直播",
         subtitle = when {
@@ -203,7 +204,7 @@ private fun PlatformLiveSitesScreen(
                 subtitle = "本机已收藏 ${state.platformLiveFavorites.size} 个房间",
                 label = "我的收藏",
                 onClick = actions::openPlatformLiveFavorites,
-                modifier = Modifier.focusRequester(firstCardFocusRequester),
+                modifier = firstCardFocus.anchor,
             )
         }
         itemsIndexed(
@@ -243,7 +244,7 @@ private fun PlatformLiveParentCategoriesScreen(
 ) {
     val touchMode = LocalTouchMode.current
     val gridState = rememberLazyGridState()
-    val firstCardFocusRequester = remember { FocusRequester() }
+    val firstCardFocus = rememberTvFocusRequest()
     val targetIndex = state.platformLiveParentIndex.coerceIn(
         0,
         state.platformLiveParentCategories.lastIndex.coerceAtLeast(0),
@@ -254,7 +255,7 @@ private fun PlatformLiveParentCategoriesScreen(
         // 触摸模式只恢复滚动位置，不主动聚焦，避免首张卡片常驻焦点框。
         gridState.scrollToItem(targetIndex)
         if (touchMode) return@LaunchedEffect
-        runCatching { firstCardFocusRequester.requestFocus() }
+        firstCardFocus.requestWithRetry()
     }
     val site = state.platformLiveSelectedSite
     val childCounts = remember(state.platformLiveCategories) {
@@ -281,7 +282,7 @@ private fun PlatformLiveParentCategoriesScreen(
                 category = category,
                 childCount = childCount,
                 onClick = { actions.selectPlatformLiveParentCategory(category) },
-                modifier = if (index == targetIndex) Modifier.focusRequester(firstCardFocusRequester) else Modifier,
+                modifier = if (index == targetIndex) firstCardFocus.anchor else Modifier,
             )
         }
     }
@@ -294,7 +295,7 @@ private fun PlatformLiveCategoriesScreen(
 ) {
     val touchMode = LocalTouchMode.current
     val gridState = rememberLazyGridState()
-    val firstCardFocusRequester = remember { FocusRequester() }
+    val firstCardFocus = rememberTvFocusRequest()
     val site = state.platformLiveSelectedSite
     val parentCategory = state.platformLiveSelectedParentCategory
     val categories = remember(state.platformLiveCategories, parentCategory?.id) {
@@ -307,7 +308,7 @@ private fun PlatformLiveCategoriesScreen(
         // 触摸模式只恢复滚动位置，不主动聚焦。
         gridState.scrollToItem(targetIndex)
         if (touchMode) return@LaunchedEffect
-        runCatching { firstCardFocusRequester.requestFocus() }
+        firstCardFocus.requestWithRetry()
     }
     PlatformLiveBrowseSurface(
         title = parentCategory?.name ?: site?.name ?: "直播分类",
@@ -325,7 +326,7 @@ private fun PlatformLiveCategoriesScreen(
             PlatformLiveCategoryCard(
                 category = category,
                 onClick = { actions.selectPlatformLiveCategory(category) },
-                modifier = if (index == targetIndex) Modifier.focusRequester(firstCardFocusRequester) else Modifier,
+                modifier = if (index == targetIndex) firstCardFocus.anchor else Modifier,
             )
         }
     }
@@ -347,8 +348,8 @@ private fun PlatformLiveRoomsScreen(
         PlatformLiveSearchField(query = query, onQueryChange = { query = it }, compact = true)
     }
     val gridState = rememberLazyGridState()
-    val selectedRoomFocusRequester = remember { FocusRequester() }
-    val emptyFavoriteFocusRequester = remember { FocusRequester() }
+    val selectedRoomFocus = rememberTvFocusRequest()
+    val emptyFavoriteFocus = rememberTvFocusRequest()
     val selectedRoomIndex = state.platformLiveRoomIndex.coerceIn(
         0,
         state.platformLiveRooms.lastIndex.coerceAtLeast(0),
@@ -367,13 +368,12 @@ private fun PlatformLiveRoomsScreen(
         val gridIndexOffset = if (touchMode) 0 else 1
         gridState.scrollToItem(if (filteredIndex >= 0) filteredIndex + gridIndexOffset else 0)
         if (touchMode) return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { selectedRoomFocusRequester.requestFocus() }
+        selectedRoomFocus.requestWithRetry()
     }
     LaunchedEffect(favoritesMode, state.platformLiveRooms.isEmpty()) {
         if (touchMode) return@LaunchedEffect
         if (favoritesMode && state.platformLiveRooms.isEmpty()) {
-            runCatching { emptyFavoriteFocusRequester.requestFocus() }
+            emptyFavoriteFocus.requestWithRetry()
         }
     }
     // 滑动/遥控下拉接近列表底部时自动加载下一页，替代手动“加载更多”按钮。
@@ -432,7 +432,7 @@ private fun PlatformLiveRoomsScreen(
                     ?: "在主播房间卡片上选择星星即可收藏",
                 actionLabel = "返回直播平台",
                 onAction = actions::goBack,
-                actionModifier = Modifier.focusRequester(emptyFavoriteFocusRequester),
+                actionModifier = emptyFavoriteFocus.anchor,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -482,7 +482,7 @@ private fun PlatformLiveRoomsScreen(
                 onToggleFavorite = { actions.togglePlatformLiveFavorite(room) },
                 favoritesMode = favoritesMode,
                 modifier = if (room.id == state.platformLiveRooms.getOrNull(selectedRoomIndex)?.id) {
-                    Modifier.focusRequester(selectedRoomFocusRequester)
+                    selectedRoomFocus.anchor
                 } else {
                     Modifier
                 },
@@ -967,8 +967,9 @@ private fun PlatformLivePlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val playbackUrl = stream?.activeCandidateOrNull?.url
     val context = androidx.compose.ui.platform.LocalContext.current
-    val hasTouch = LocalConfiguration.current.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
-    val isMobile = state.effectiveDeviceMode == com.tvbox.app.domain.DeviceMode.Mobile || hasTouch
+    // 与首页/设置/点播播放器统一：按生效设备模式决定触摸或电视布局，
+    // 手动「强制电视」在带触摸屏的平板/模拟器上也要真正使用电视布局。
+    val isMobile = state.effectiveDeviceMode == com.tvbox.app.domain.DeviceMode.Mobile
     val activity = remember(context) { context.findActivity() }
     // 全屏按钮按「当前真实方向」切换，而不是翻转一个本地布尔量：进入页面时屏幕可能
     // 已被系统/传感器旋到横屏，本地量仍为 false，首次点击会误锁竖屏；物理旋转后同样失步。
@@ -1455,8 +1456,13 @@ private fun PlatformLivePlayerScreen(
     }
 
     // 触摸模式不抢焦点，避免手机端出现焦点框/抢占触摸控件；与本文件其它列表页一致。
+    // TV 模式逐帧重试，避免播放器根节点首帧尚未挂载时焦点悬空、遥控按键无人接收。
     LaunchedEffect(Unit) {
-        if (!isMobile) runCatching { playerFocusRequester.requestFocus() }
+        if (isMobile) return@LaunchedEffect
+        for (attempt in 0..4) {
+            if (runCatching { playerFocusRequester.requestFocus() }.getOrDefault(false)) break
+            withFrameNanos { }
+        }
     }
 
     // 自动/手动切换线路的结果必须有明确可见提示：仅靠 2 秒角标在电视端几乎看不到。
@@ -1549,6 +1555,36 @@ private fun PlatformLivePlayerScreen(
             add(
                 PlayerChromeAction(
                     label = "解码:${decoderStrategy.displayName}",
+                    onClick = {
+                        val next = com.tvbox.app.domain.DecoderStrategy.entries[
+                            (decoderStrategy.ordinal + 1) % com.tvbox.app.domain.DecoderStrategy.entries.size,
+                        ]
+                        actions.updateDecoderStrategy(next)
+                        chrome.bump()
+                    },
+                )
+            )
+        }
+    }
+    // 电视平台直播不渲染底部可聚焦控制栏（遥控直接切线路/房间/面板，底栏焦点永远抢不到键），
+    // 把底栏独有的「弹幕」「解码」入口收进设置面板；手机仍保留触摸底栏。
+    val liveSettingsActions = if (isMobile) {
+        emptyList()
+    } else {
+        buildList {
+            if (danmakuClient != null) {
+                add(
+                    PlayerChromeAction(
+                        label = "弹幕",
+                        description = if (danmakuEnabled) "当前：开，确认关闭弹幕" else "当前：关，确认开启弹幕",
+                        onClick = { danmakuEnabled = !danmakuEnabled; chrome.bump() },
+                    )
+                )
+            }
+            add(
+                PlayerChromeAction(
+                    label = "解码",
+                    description = "当前：${decoderStrategy.displayName}，确认切换下一档并重连",
                     onClick = {
                         val next = com.tvbox.app.domain.DecoderStrategy.entries[
                             (decoderStrategy.ordinal + 1) % com.tvbox.app.domain.DecoderStrategy.entries.size,
@@ -1809,6 +1845,7 @@ private fun PlatformLivePlayerScreen(
                     castLabel = castController.castLabel,
                     castActive = castController.castingDevice != null,
                     actions = liveActions,
+                    settingsActions = liveSettingsActions,
                 ),
                 hiddenControls = state.appSettings.playerHiddenControls,
                 hiddenControlsBySurface = state.appSettings.playerHiddenControlsBySurface,
@@ -1857,6 +1894,7 @@ private fun PlatformLivePlayerScreen(
                 ),
                 touch = isMobile,
                 fade = true,
+                showTvControlBar = false,
             )
             // 平台直播投屏必须用原始源地址，不能用本机续流代理地址。
             CastDeviceDialog(
@@ -2173,10 +2211,10 @@ private fun PlatformLiveRoomListPanel(
         mutableIntStateOf(safeCurrent)
     }
     val listState = rememberLazyListState()
-    val panelFocus = remember { FocusRequester() }
+    val panelFocus = rememberTvFocusRequest()
     LaunchedEffect(Unit) {
         if (rooms.isNotEmpty()) listState.scrollToItem(safeCurrent)
-        runCatching { panelFocus.requestFocus() }
+        panelFocus.requestWithRetry()
     }
     LaunchedEffect(focusedIndex) {
         // 焦点行滚出可视区时把它带回来，遥控快速连按不会选到屏幕外。
@@ -2209,7 +2247,7 @@ private fun PlatformLiveRoomListPanel(
     )
     Surface(
         modifier = modifier
-            .focusRequester(panelFocus)
+            .then(panelFocus.anchor)
             .onPreviewKeyEvent { event ->
                 // 抢在可聚焦的房间按钮之前消费按下事件；否则 Compose 会先执行默认
                 // 焦点移动，松开时才更新 focusedIndex，视觉选中行与实际焦点便会错位。

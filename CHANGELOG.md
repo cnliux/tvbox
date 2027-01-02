@@ -1,3 +1,28 @@
+## v1.0.161
+
+**你会感觉到**：
+
+- 电视直播默认方向键恢复「上/下换台、左/右切线路」，与 README 一致；习惯旧布局仍可在设置中切回「左/右换台」。
+- 平台直播 TV 端不再出现「焦点停在底部播放按钮上，但遥控按键被快捷键抢走」的矛盾：弹幕开关与解码策略收进设置面板，左右切线路、上下切房间、确认开节目列表、菜单重连、播放暂停、信息/设置与退出全部直接可用。
+- 点播控制栏隐藏时，快退/快进、媒体快退/快进、播放暂停、切集等纯播放键只执行播放操作，不再顺带弹出控制栏；只有 ↑/↓、确认键以及打开面板/停止等显式动作唤回控制栏。
+- 手动「强制电视」在平板、模拟器等带触摸屏设备上也会真正使用电视播放器布局，不再被触摸屏判定抢回手机布局。
+- 按键学习（scanCode / deviceId）与方向键自定义在电视直播页同样生效；返回键、浮层首焦和列表首焦更稳定。
+
+### 修复
+
+- 平台直播 TV 控制模型（`PlatformLiveScreen` / `PlayerChrome`）：TV 端关闭可聚焦底部控制栏（`showTvControlBar=false`），避免控制栏自动聚焦播放键却被根路由抢占按键；`PlayerSettingsPanel` 新增 `settingsActions` 承载「弹幕」「解码」入口，面板关闭后把焦点还给播放器根节点；手机端保留触摸控制栏。
+- 设备模式一致性（`PlayerScreen` / `PlatformLiveScreen`）：播放器触摸/电视布局改由 `effectiveDeviceMode` 唯一裁决，移除 `hasTouch` 覆盖，确保「强制电视」在带触摸屏设备上使用电视布局；平台直播不再因触摸屏把电视模式切到手机布局。
+- 电视直播默认方向键（`LiveRemoteDirectionMapping` / 设置页）：`Default` 改为 `UP_DOWN_CHANNEL`，与 README、`RemoteKeyAction` 注释及 `UnifiedRemoteKeyRouter` 注释统一；设置副标题同步说明默认语义。
+- 电视直播按键解析（`LiveRemoteKeyRouter`）：接入 `resolveHardware`，学习过的 `scanCode > deviceId+keyCode` 优先于 keyCode 绑定表；方向动作统一走绑定表并按 `directionMapping` 映射为换台/切源，自定义方向键位同样生效；`liveRemoteKeyInput` 传入真实 `deviceId`/`scanCode`。
+- 点播隐藏态唤醒策略（`UnifiedRemoteKeyRouter`）：新增纯函数 `remoteChromeStaysHiddenWhileDispatching`，隐藏态快退/快进、媒体快退/快进、播放暂停、切集等不再 post-bump 弹出控制栏；确认键仍由 `dispatchSeek` 在抬起时唤回，菜单/设置/信息/停止由各自回调显示控制栏。
+- 返回与焦点（`LiveScreen` / `LiveTvChannelPanel` / `FocusRequest` / `PlatformLiveScreen`）：电视直播返回层级收口到 `LiveScreen` 根 `BackHandler`（数字输入 → 频道浮层 → URL 浮层 → 线路/直播源浮层 → 退出），移除各浮层重复 `BackHandler` 与按键返回分支；新增 `TvFocusRequest.requestWithRetry`，平台直播列表/节目列表/播放器首焦与 URL 浮层关闭按钮改用逐帧重试。
+- 文档（`README.md`）：补充首页 0–9 全部数字快捷键、电视直播信息键实际提示语义、平台直播 TV 端控制模型与设备模式说明。
+
+### 检查
+
+- 新增/扩展单测：`LiveRemoteKeyRouterTest` 覆盖默认方向键映射、按键学习优先级与自定义方向键；`UnifiedRemoteKeyRouterTest` 覆盖隐藏态唤醒策略与既有方向键矩阵。
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.161`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.160
 
 **你会感觉到**：

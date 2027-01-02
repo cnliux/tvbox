@@ -14,6 +14,7 @@ import androidx.compose.ui.input.key.type
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.RemoteKeyAction
 import com.tvbox.app.domain.RemoteKeyBindings
+import com.tvbox.app.domain.resolveHardware
 
 /**
  * 直播播放器遥控状态机。
@@ -105,6 +106,8 @@ class LiveRemoteKeyRouter(
         type: KeyEventType,
         state: LiveRemoteState,
         repeatCount: Int = 0,
+        deviceId: String? = null,
+        scanCode: Int = 0,
     ): LiveRemoteResult? {
         val down = type == KeyEventType.KeyDown
         val up = type == KeyEventType.KeyUp
@@ -128,14 +131,18 @@ class LiveRemoteKeyRouter(
             return if (up) onBack(state) else LiveRemoteResult(state)
         }
 
+        // 与 UnifiedRemoteKeyRouter 同口径：学习过的物理键按 scanCode > deviceId+keyCode
+        // 优先裁决，未学习时回退 keyCode 绑定表；方向键也统一走绑定表再按设置映射换台/切源。
+        val preferred = bindings.resolveHardware(deviceId, action, scanCode)
+        val boundActions = preferred?.let(::listOf) ?: bindings.actionsFor(action)
+
         // 菜单键的开关判定先于状态隔离：CHANNEL_LIST 态下菜单键 = 收起频道列表。
         // 若留在下方绑定翻译里则不可达——非 FULLSCREEN 态在下方已全部放行，
         // 菜单键就只有「开」没有「关」（PB-6）。仅当菜单键确实绑定 Menu 语义时生效，
         // 用户自定义键位（菜单键映射其它动作）保持原放行行为。
         if (
-            action == AndroidKeyEvent.KEYCODE_MENU &&
             state.uiState == UIState.CHANNEL_LIST &&
-            bindings.actionsFor(action).any { it == RemoteKeyAction.Menu }
+            boundActions.any { it == RemoteKeyAction.Menu }
         ) {
             if (!up) return LiveRemoteResult(state)
             return LiveRemoteResult(
@@ -151,16 +158,11 @@ class LiveRemoteKeyRouter(
         // 数字输入态是 FULLSCREEN 上的模态：方向键/菜单键全部吞掉，防误换台。
         if (state.numberInput.isNotEmpty()) return handleNumberEntry(action, up, state)
 
-        val upDownChannel = directionMapping == LiveRemoteDirectionMapping.UP_DOWN_CHANNEL
-        val channelUpKey = if (upDownChannel) AndroidKeyEvent.KEYCODE_DPAD_UP else AndroidKeyEvent.KEYCODE_DPAD_LEFT
-        val channelDownKey = if (upDownChannel) AndroidKeyEvent.KEYCODE_DPAD_DOWN else AndroidKeyEvent.KEYCODE_DPAD_RIGHT
-        val sourcePrevKey = if (upDownChannel) AndroidKeyEvent.KEYCODE_DPAD_LEFT else AndroidKeyEvent.KEYCODE_DPAD_UP
-        val sourceNextKey = if (upDownChannel) AndroidKeyEvent.KEYCODE_DPAD_RIGHT else AndroidKeyEvent.KEYCODE_DPAD_DOWN
-
-        // 数字键（含小键盘）：直播特化的选台语义，不走绑定表。
-        if (action in AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9 ||
+        val isDigitKey = action in AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9 ||
             action in AndroidKeyEvent.KEYCODE_NUMPAD_0..AndroidKeyEvent.KEYCODE_NUMPAD_9
-        ) {
+        if (boundActions.isEmpty()) {
+            // 数字键（含小键盘）：直播特化的选台语义，未绑定其它动作时直接进入选台态。
+            if (!isDigitKey) return null
             return if (!down) {
                 LiveRemoteResult(state)
             } else {
@@ -168,10 +170,16 @@ class LiveRemoteKeyRouter(
             }
         }
 
-        // 确认键（OK / ENTER）：两段式 + 失败卡让位，直播特化，不走绑定表。
-        // 确认键 = 打开频道列表（节目浏览高频入口），与平台直播确认键的「节目列表」语义一致。
-        // 换源/线路浮层改由设置键提供，不因确认键改开列表而丢失入口。
-        if (action == AndroidKeyEvent.KEYCODE_DPAD_CENTER || action == AndroidKeyEvent.KEYCODE_ENTER) {
+        // 方向动作：按 directionMapping 解释为换台 / 切源；KeyDown 触发、KeyUp 只消费。
+        val directionActions = boundActions.filter { it.isDirectionAction() }
+        if (directionActions.isNotEmpty()) {
+            if (!down) return LiveRemoteResult(state)
+            val effects = directionActions.flatMap { liveDirectionEffects(it, directionMapping) }
+            return LiveRemoteResult(state, effects)
+        }
+
+        // 确认键（OK / ENTER）：两段式 + 失败卡让位；换源/线路浮层改由设置键提供。
+        if (boundActions.any { it == RemoteKeyAction.Confirm }) {
             if (hasBlockingFailureCard()) return null
             return if (!up) {
                 LiveRemoteResult(state)
@@ -183,48 +191,7 @@ class LiveRemoteKeyRouter(
             }
         }
 
-        // 方向键：按 directionMapping 解释为换台 / 切源，直播特化，不走绑定表。
-        when (action) {
-            sourcePrevKey -> {
-                return if (down) {
-                    LiveRemoteResult(
-                        state,
-                        listOf(
-                            LiveRemoteEffect.PreviousSource,
-                            LiveRemoteEffect.SourceSwitched(isContinuitySource()),
-                        ),
-                    )
-                } else {
-                    LiveRemoteResult(state)
-                }
-            }
-
-            sourceNextKey -> {
-                return if (down) {
-                    LiveRemoteResult(
-                        state,
-                        listOf(
-                            LiveRemoteEffect.NextSource,
-                            LiveRemoteEffect.SourceSwitched(isContinuitySource()),
-                        ),
-                    )
-                } else {
-                    LiveRemoteResult(state)
-                }
-            }
-
-            channelUpKey -> {
-                return if (down) LiveRemoteResult(state, listOf(LiveRemoteEffect.PreviousChannel)) else LiveRemoteResult(state)
-            }
-
-            channelDownKey -> {
-                return if (down) LiveRemoteResult(state, listOf(LiveRemoteEffect.NextChannel)) else LiveRemoteResult(state)
-            }
-        }
-
-        // ── 通用动作：经统一绑定表翻译（用户自定义键位对直播页同样生效） ──
-        val boundActions = bindings.actionsFor(action)
-        if (boundActions.isEmpty()) return null
+        // ── 通用动作：经统一绑定表翻译（用户自定义键位/按键学习对直播页同样生效） ──
         if (!up) return LiveRemoteResult(state)
         val effects = mutableListOf<LiveRemoteEffect>()
         var nextState = state
@@ -253,10 +220,59 @@ class LiveRemoteKeyRouter(
                 RemoteKeyAction.Stop -> effects += LiveRemoteEffect.ExitLive
                 // ESC = 直接退出直播页。
                 RemoteKeyAction.Exit -> effects += LiveRemoteEffect.ExitLive
-                else -> Unit // 方向/BACK 在直播页无对应语义
+                else -> Unit // 方向/确认/BACK 已在上方单独处理
             }
         }
         return if (effects.isEmpty()) null else LiveRemoteResult(nextState, effects)
+    }
+
+    private fun RemoteKeyAction.isDirectionAction(): Boolean =
+        this == RemoteKeyAction.DirectionLeft ||
+            this == RemoteKeyAction.DirectionRight ||
+            this == RemoteKeyAction.DirectionUp ||
+            this == RemoteKeyAction.DirectionDown
+
+    private fun liveDirectionEffects(
+        action: RemoteKeyAction,
+        mapping: LiveRemoteDirectionMapping,
+    ): List<LiveRemoteEffect> {
+        val channelDelta = when (mapping) {
+            LiveRemoteDirectionMapping.UP_DOWN_CHANNEL -> when (action) {
+                RemoteKeyAction.DirectionUp -> -1
+                RemoteKeyAction.DirectionDown -> 1
+                else -> 0
+            }
+            LiveRemoteDirectionMapping.LEFT_RIGHT_CHANNEL -> when (action) {
+                RemoteKeyAction.DirectionLeft -> -1
+                RemoteKeyAction.DirectionRight -> 1
+                else -> 0
+            }
+        }
+        if (channelDelta < 0) return listOf(LiveRemoteEffect.PreviousChannel)
+        if (channelDelta > 0) return listOf(LiveRemoteEffect.NextChannel)
+        val sourceDelta = when (mapping) {
+            LiveRemoteDirectionMapping.UP_DOWN_CHANNEL -> when (action) {
+                RemoteKeyAction.DirectionLeft -> -1
+                RemoteKeyAction.DirectionRight -> 1
+                else -> 0
+            }
+            LiveRemoteDirectionMapping.LEFT_RIGHT_CHANNEL -> when (action) {
+                RemoteKeyAction.DirectionUp -> -1
+                RemoteKeyAction.DirectionDown -> 1
+                else -> 0
+            }
+        }
+        return when {
+            sourceDelta < 0 -> listOf(
+                LiveRemoteEffect.PreviousSource,
+                LiveRemoteEffect.SourceSwitched(isContinuitySource()),
+            )
+            sourceDelta > 0 -> listOf(
+                LiveRemoteEffect.NextSource,
+                LiveRemoteEffect.SourceSwitched(isContinuitySource()),
+            )
+            else -> emptyList()
+        }
     }
 
     private fun onBack(state: LiveRemoteState): LiveRemoteResult? = when {
@@ -367,11 +383,14 @@ fun Modifier.liveRemoteKeyInput(
     onEffect: (LiveRemoteEffect) -> Unit,
 ): Modifier = onPreviewKeyEvent { event: KeyEvent ->
     val currentState = state()
+    val native = event.nativeKeyEvent
     val result = router.handle(
-        action = event.nativeKeyEvent.keyCode,
+        action = native.keyCode,
         type = event.type,
         state = currentState,
-        repeatCount = event.nativeKeyEvent.repeatCount,
+        repeatCount = native.repeatCount,
+        deviceId = native.deviceId.toString(),
+        scanCode = native.scanCode,
     ) ?: return@onPreviewKeyEvent false
 
     if (result.state != currentState) onStateChange(result.state)

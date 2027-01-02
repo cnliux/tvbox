@@ -27,6 +27,17 @@ class TvFocusRequest internal constructor(val requester: FocusRequester) {
     fun request(): Boolean = runCatching { requester.requestFocus() }.getOrDefault(false)
 }
 
+/** 逐帧重试首焦，避免列表/浮层节点尚未挂载时 requestFocus 静默失败。 */
+suspend fun TvFocusRequest.requestWithRetry(retries: Int = 3): Boolean {
+    var attempt = 0
+    while (true) {
+        if (request()) return true
+        if (attempt >= retries) return false
+        withFrameNanos { }
+        attempt++
+    }
+}
+
 /**
  * @param key 传 `Unit`/`active`/`hasAction` 等时按原 effect key 自动请求；
  *           传 `null`（默认）时不产生 effect，由调用方在原有 LaunchedEffect 内调用 [TvFocusRequest.request]，

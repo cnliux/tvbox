@@ -943,7 +943,7 @@ private fun TvControlsDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
         SettingsGroupDivider()
         TvAChoiceChipsRow(
             title = "直播遥控方向键",
-            subtitle = "直播页方向键换台 / 切线的语义（DIYP 经典为左右换台）",
+            subtitle = "直播页方向键换台 / 切线的语义（默认上下换台、左右切线路）",
             options = LiveRemoteDirectionMapping.entries,
             selected = state.appSettings.liveRemoteDirectionMapping,
             label = { if (it == LiveRemoteDirectionMapping.UP_DOWN_CHANNEL) "上下换台" else "左右换台" },
