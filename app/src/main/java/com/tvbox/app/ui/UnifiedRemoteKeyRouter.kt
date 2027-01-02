@@ -104,33 +104,48 @@ internal class UnifiedRemoteKeyRouter(
 
         // BACK 不在此消费（统一由 PlayerChromeBackHandler 处理）。
         if (keyCode == AndroidKeyEvent.KEYCODE_BACK) return false
-        // 任意遥控按键都唤回控制条/角标，避免自动隐藏后无法再用遥控恢复。
-        chrome.bump()
 
-        // 方向键：点播模式下控制栏可见时交给焦点系统（旧 PlayerSeekKeyMap 行为）。
-        if (mode == PlayerMode.Seek && chrome.visible && keyCode in setOf(
-                AndroidKeyEvent.KEYCODE_DPAD_LEFT,
-                AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
-                AndroidKeyEvent.KEYCODE_DPAD_UP,
-                AndroidKeyEvent.KEYCODE_DPAD_DOWN,
-            )
-        ) {
-            return false
+        // 先按「按键到达前的控件可见性」裁决方向键，再做任何状态写入。
+        // 不能先 chrome.bump()：它会把隐藏的控件置为可见，导致点播 ←/→ 被误判为
+        // 「控制栏可见 → 交给焦点系统」，从而变成选按钮而不是快进/快退。
+        val chromeWasVisible = chrome.visible
+        val seekArrowAction = remoteSeekArrowAction(mode, chromeWasVisible, keyCode)
+        when (seekArrowAction) {
+            RemoteSeekArrowAction.HandOffToFocus -> {
+                chrome.bump()
+                return false
+            }
+            RemoteSeekArrowAction.WakeAndConsume -> {
+                chrome.bump()
+                return true
+            }
+            RemoteSeekArrowAction.SeekKeepHidden, RemoteSeekArrowAction.None -> Unit
         }
+        val keepChromeHidden = seekArrowAction == RemoteSeekArrowAction.SeekKeepHidden ||
+            (mode == PlayerMode.Channel && !chromeWasVisible && isRemoteArrowKey(keyCode))
 
         // P1-09：按键学习过的遥控器按 scanCode > deviceId+keyCode > keyCode 裁决；
         // 未学习时 resolveHardware 返回 null，行为与改动前完全一致。
         val preferred = bindings.resolveHardware(native.deviceId.toString(), keyCode, native.scanCode)
         val actions = preferred?.let(::listOf) ?: bindings.actionsFor(keyCode)
         if (actions.isEmpty()) {
+            if (chromeWasVisible || !keepChromeHidden) chrome.bump()
             // 未绑定键：交给页面的 onUnhandledKey（数字选台等）。
             return onUnhandledKey(event)
         }
 
-        // 按动作优先级执行；返回 true 表示已消费。
-        return actions.any { action ->
+        val containsConfirm = actions.any { it == RemoteKeyAction.Confirm }
+        // 按动作优先级执行；返回 true 表示已消费。dispatch 必须看到按键前的 chrome 状态，
+        // 尤其点播隐藏控件时按 OK：Confirm 只唤回控制栏，不能误触刚出现的按钮。
+        val handled = actions.any { action ->
             dispatch(action, event, chrome, isKeyDown, isKeyUp, native.eventTime, native.repeatCount)
         }
+        if (chromeWasVisible) {
+            chrome.bump()
+        } else if (!keepChromeHidden && !(mode == PlayerMode.Seek && containsConfirm)) {
+            chrome.bump()
+        }
+        return handled
     }
 
     private fun dispatch(
@@ -150,7 +165,7 @@ internal class UnifiedRemoteKeyRouter(
         return when (mode) {
             PlayerMode.Seek -> dispatchSeek(action, isKeyDown, isKeyUp, eventTime, repeatCount, chrome)
             PlayerMode.Channel -> dispatchChannel(action, isKeyUp, chrome)
-            PlayerMode.Room -> dispatchRoom(action, isKeyUp, chrome)
+            PlayerMode.Room -> dispatchRoom(action, isKeyUp)
         }
     }
 
@@ -383,116 +398,119 @@ internal class UnifiedRemoteKeyRouter(
     private fun dispatchRoom(
         action: RemoteKeyAction,
         isKeyUp: Boolean,
-        chrome: PlayerChromeState,
     ): Boolean {
-        if (!isKeyUp) return false
-        // 平台直播：节目列表/线路浮层打开时，左右键仍切线路（上下键留给浮层选房间/选线路），
-        // 否则「按确认弹出菜单后就不能切线路」。功能面板打开时 isCandidateKeyAllowed=false，
-        // 方向键照旧交给焦点链。
-        if ((action == RemoteKeyAction.DirectionLeft || action == RemoteKeyAction.DirectionRight) &&
-            callbacks.isCandidateKeyAllowed()
-        ) {
-            callbacks.onAction(
-                if (action == RemoteKeyAction.DirectionLeft) Action.PreviousCandidate else Action.NextCandidate,
-            )
-            return true
+        val outcome = remoteRoomKeyOutcome(
+            action = action,
+            overlayVisible = callbacks.isOverlayVisible(),
+            candidateKeyAllowed = callbacks.isCandidateKeyAllowed(),
+            blockingCardVisible = callbacks.isBlockingCardVisible(),
+        )
+        if (outcome == RemoteRoomKeyOutcome.Ignore) return false
+        // 方向键/确认等按下与抬起都消费，避免 DOWN 穿透到控制栏焦点导致焦点乱跳；
+        // 真正的动作只在抬起时执行一次，保留「按下预览、抬起触发」的按键语义。
+        if (!isKeyUp) return true
+        val mapped = when (outcome) {
+            RemoteRoomKeyOutcome.PreviousCandidate -> Action.PreviousCandidate
+            RemoteRoomKeyOutcome.NextCandidate -> Action.NextCandidate
+            RemoteRoomKeyOutcome.PreviousRoom -> Action.PreviousRoom
+            RemoteRoomKeyOutcome.NextRoom -> Action.NextRoom
+            RemoteRoomKeyOutcome.OpenRoomList -> Action.OpenRoomList
+            RemoteRoomKeyOutcome.TogglePlayback -> Action.TogglePlayback
+            RemoteRoomKeyOutcome.Reconnect -> Action.Reconnect
+            RemoteRoomKeyOutcome.OpenInfo -> Action.OpenInfo
+            RemoteRoomKeyOutcome.OpenSettings -> Action.OpenSettings
+            RemoteRoomKeyOutcome.Exit -> Action.Exit
+            RemoteRoomKeyOutcome.Ignore -> return false
         }
-        // 已有面板/浮层（节目列表/线路/功能面板）打开时，OK 等键交给浮层焦点链处理。
-        if (callbacks.isOverlayVisible()) return false
-        // v1.0.64：OK(确认)键始终打开「节目列表」，即使底部控制条（chrome.visible）可见也生效；
-        // 其余方向键在控制条可见时仍交给底部控制按钮焦点链移动（此前 isOverlayVisible 只判浮层、
-        // 不判底部面板，会导致面板打开后左右键失效、焦点无法落到按钮上）。
-        if (action == RemoteKeyAction.Confirm) {
-            // v1.0.67：与电视直播频道模式一致——失败卡在场时把 OK 让给焦点按钮，
-            // 避免重试按钮点不到却触发「打开节目列表」。
-            if (callbacks.isBlockingCardVisible()) return false
-            callbacks.onAction(Action.OpenRoomList)
-            return true
-        }
-        if (chrome.visible) {
-            // 平台直播：底部控制栏（按确认键弹出）可见时，左右键仍切换线路，
-            // 否则「弹了菜单就切不了线路」；功能面板（设置/信息/地址等）打开时
-            // 才把方向键交回焦点链，保证按钮可用。
-            if (chrome.panel == PlayerPanel.None) {
-                when (action) {
-                    RemoteKeyAction.DirectionLeft -> {
-                        callbacks.onAction(Action.PreviousCandidate)
-                        return true
-                    }
-                    RemoteKeyAction.DirectionRight -> {
-                        callbacks.onAction(Action.NextCandidate)
-                        return true
-                    }
-                    else -> Unit
-                }
-            }
-            return false
-        }
-        // 平台直播：左右切线路（同一房间的候选 CDN），上下切房间。
-        return when (action) {
-            RemoteKeyAction.DirectionLeft -> {
-                callbacks.onAction(Action.PreviousCandidate)
-                true
-            }
-
-            RemoteKeyAction.DirectionRight -> {
-                callbacks.onAction(Action.NextCandidate)
-                true
-            }
-
-            RemoteKeyAction.DirectionUp -> {
-                callbacks.onAction(Action.PreviousRoom)
-                true
-            }
-
-            RemoteKeyAction.DirectionDown -> {
-                callbacks.onAction(Action.NextRoom)
-                true
-            }
-
-            RemoteKeyAction.Confirm -> {
-                callbacks.onAction(Action.OpenRoomList)
-                true
-            }
-
-            RemoteKeyAction.PlayPause -> {
-                // 媒体播放/暂停键回归标准语义 = 暂停/恢复播放；
-                // 此前与 OK 同义开列表，导致平台直播页暂停功能不可达。
-                callbacks.onAction(Action.TogglePlayback)
-                true
-            }
-
-            RemoteKeyAction.Menu -> {
-                callbacks.onAction(Action.Reconnect)
-                true
-            }
-
-            RemoteKeyAction.Info -> {
-                callbacks.onAction(Action.OpenInfo)
-                true
-            }
-
-            RemoteKeyAction.Settings -> {
-                // 平台直播：设置键 = 打开功能面板（线路入口收进面板内），与 MENU 的重连区分。
-                callbacks.onAction(Action.OpenSettings)
-                true
-            }
-
-            RemoteKeyAction.Stop -> {
-                // 直播：按停止 = 停止并退出到列表语义。
-                callbacks.onAction(Action.Exit)
-                true
-            }
-
-            RemoteKeyAction.Exit -> {
-                // ESC：直接退出平台直播页，不经过「先收控件」链路。
-                callbacks.onAction(Action.Exit)
-                true
-            }
-
-            else -> false
-        }
+        callbacks.onAction(mapped)
+        return true
     }
+}
+
+internal enum class RemoteSeekArrowAction {
+    /** 非点播方向键，或点播模式下非方向键。 */
+    None,
+    /** 点播控制栏可见：方向键交给焦点系统在按钮间移动。 */
+    HandOffToFocus,
+    /** 点播控制栏隐藏：↑/↓ 唤回控制栏但不交给焦点系统。 */
+    WakeAndConsume,
+    /** 点播控制栏隐藏：←/→ 保持隐藏并执行快退/快进。 */
+    SeekKeepHidden,
+}
+
+private val REMOTE_ARROW_KEY_CODES = setOf(
+    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+    AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+    AndroidKeyEvent.KEYCODE_DPAD_UP,
+    AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+)
+
+private val REMOTE_HORIZONTAL_ARROW_KEY_CODES = setOf(
+    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+    AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+)
+
+internal fun isRemoteArrowKey(keyCode: Int): Boolean = keyCode in REMOTE_ARROW_KEY_CODES
+
+/**
+ * 点播方向键的预路由策略（纯函数，便于矩阵单测）。
+ * 关键约束：只看按键到达前的 chrome 可见性，避免「先 bump 再判断」把隐藏态误判为可见态。
+ */
+internal fun remoteSeekArrowAction(
+    mode: UnifiedRemoteKeyRouter.PlayerMode,
+    chromeVisible: Boolean,
+    keyCode: Int,
+): RemoteSeekArrowAction = when {
+    mode != UnifiedRemoteKeyRouter.PlayerMode.Seek || !isRemoteArrowKey(keyCode) ->
+        RemoteSeekArrowAction.None
+    chromeVisible -> RemoteSeekArrowAction.HandOffToFocus
+    keyCode in REMOTE_HORIZONTAL_ARROW_KEY_CODES -> RemoteSeekArrowAction.SeekKeepHidden
+    else -> RemoteSeekArrowAction.WakeAndConsume
+}
+
+internal enum class RemoteRoomKeyOutcome {
+    /** 不消费，交给浮层/焦点链或忽略。 */
+    Ignore,
+    PreviousCandidate,
+    NextCandidate,
+    PreviousRoom,
+    NextRoom,
+    OpenRoomList,
+    TogglePlayback,
+    Reconnect,
+    OpenInfo,
+    OpenSettings,
+    Exit,
+}
+
+/**
+ * 平台直播遥控动作裁决（纯函数，便于矩阵单测）。
+ *
+ * 控制栏可见与否不能吞掉播放器语义：左右切线路、上下切房间、确认开节目列表、
+ * 菜单重连、设置/信息开面板；只有功能面板/节目列表/线路浮层打开时，才把按键交回焦点链
+ * （左右切线路在节目列表/线路浮层打开时仍保留，方便「弹了菜单还能换线」）。
+ */
+internal fun remoteRoomKeyOutcome(
+    action: RemoteKeyAction,
+    overlayVisible: Boolean,
+    candidateKeyAllowed: Boolean,
+    blockingCardVisible: Boolean,
+): RemoteRoomKeyOutcome = when {
+    (action == RemoteKeyAction.DirectionLeft || action == RemoteKeyAction.DirectionRight) &&
+        candidateKeyAllowed ->
+        if (action == RemoteKeyAction.DirectionLeft) RemoteRoomKeyOutcome.PreviousCandidate
+        else RemoteRoomKeyOutcome.NextCandidate
+    overlayVisible -> RemoteRoomKeyOutcome.Ignore
+    action == RemoteKeyAction.Confirm ->
+        if (blockingCardVisible) RemoteRoomKeyOutcome.Ignore else RemoteRoomKeyOutcome.OpenRoomList
+    action == RemoteKeyAction.DirectionUp -> RemoteRoomKeyOutcome.PreviousRoom
+    action == RemoteKeyAction.DirectionDown -> RemoteRoomKeyOutcome.NextRoom
+    action == RemoteKeyAction.PlayPause -> RemoteRoomKeyOutcome.TogglePlayback
+    action == RemoteKeyAction.Menu -> RemoteRoomKeyOutcome.Reconnect
+    action == RemoteKeyAction.Info -> RemoteRoomKeyOutcome.OpenInfo
+    action == RemoteKeyAction.Settings -> RemoteRoomKeyOutcome.OpenSettings
+    action == RemoteKeyAction.Stop || action == RemoteKeyAction.Exit -> RemoteRoomKeyOutcome.Exit
+    else -> RemoteRoomKeyOutcome.Ignore
 }
 
 /**

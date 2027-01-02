@@ -1,3 +1,22 @@
+## v1.0.160
+
+**你会感觉到**：
+
+- TV 点播播放时，控制栏隐藏状态下按左右键恢复为快退/快进（可长按），不再直接跳去选择底部按钮。
+- 控制栏可见时左右键仍用于在按钮间移动焦点；按确认键在控制栏隐藏时只唤回控制栏，不会误触刚出现的按钮。
+- 平台直播遥控恢复完整语义：无论底部控制栏是否可见，左右键切线路、上下键切房间、确认键打开节目列表、播放/暂停键暂停或恢复、菜单键重连、设置/信息键打开面板、停止/退出键退出；只有节目列表、线路浮层或功能面板打开时才把按键交回焦点链。
+- 补充点播/平台直播遥控策略单测，防止同类「先改状态再判断」的回归。
+
+### 修复
+
+- 遥控路由（`UnifiedRemoteKeyRouter`）：修正 `handle()` 在判断方向键归属前无条件 `chrome.bump()` 的问题——该调用会把隐藏的控制栏置为可见，导致点播 ←/→ 被误判为「控制栏可见，交给焦点系统」。现在先按按键到达前的 `chrome.visible` 做纯函数策略判断，再执行分发与控件状态更新；隐藏态 ←/→ 保持隐藏并快退/快进，↑/↓ 只唤回控制栏并消费，隐藏态 OK 由 `dispatchSeek` 在抬起时唤回控制栏且不触发按钮；Channel/Room 模式也不再在分发前改写可见性。
+- 平台直播遥控（`UnifiedRemoteKeyRouter.dispatchRoom` / `remoteRoomKeyOutcome`）：移除控制栏可见时吞掉除左右键外全部动作的分支。平台直播控制栏初始可见且暂停时不会自动隐藏，此前上下切房、播放/暂停、菜单重连、信息/设置面板、停止/退出都会因 `chrome.visible` 为真而失效。现在由纯函数裁决按键语义，控制栏显隐不再参与门控；已识别动作在按下/抬起都消费，避免方向键 DOWN 穿透到控制栏焦点；仅功能面板打开时全部交回焦点链，节目列表/线路浮层打开时上下与确认交回焦点、左右仍切线路，失败重试卡在场时确认让给重试按钮。
+- 回归测试（`UnifiedRemoteKeyRouterTest`）：覆盖点播隐藏/可见方向键、非点播模式与非方向键策略矩阵，以及平台直播动作裁决、浮层/面板焦点让位与失败重试卡确认让位。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.160`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.159
 
 **你会感觉到**：
