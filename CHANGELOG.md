@@ -1,3 +1,19 @@
+## v1.0.164
+
+**你会感觉到**：
+
+- 电视直播打开「查看 URL」后按返回关闭浮层不会再闪退，焦点正常回到失败卡「重试」或播放器根节点。
+- 其余 v1.0.163 的电视直播线路/直播源浮层方向键、URL 浮层首焦与全屏单次返回行为保持不变。
+
+### 修复
+
+- 电视直播 URL 浮层焦点陷阱（`LiveRemoteKeyRouter.livePanelFocusTrap`）：只在遮罩自身获得焦点时重定向到首焦按钮，不再在 `!hasFocus`（焦点离开/浮层卸载）时请求已卸载的关闭按钮，避免关闭浮层时 Compose 抛出 `IllegalStateException: LayoutNode should be attached to an owner` / `Must run runDetachLifecycle() before markAsDetached()` 崩溃。
+- 回归测试：沿用现有单测；本地静态门禁与 GitHub Actions 编译、单测、lint、Release 构建全部重新执行。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.164`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.163
 
 **你会感觉到**：

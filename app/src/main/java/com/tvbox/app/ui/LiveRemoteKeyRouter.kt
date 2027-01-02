@@ -415,7 +415,9 @@ fun Modifier.livePanelFocusTrap(
     firstFocusRequester: FocusRequester,
 ): Modifier = this
     .onFocusChanged { focusState ->
-        if (active && (focusState.isFocused || !focusState.hasFocus)) {
+        // 只处理遮罩自身获得焦点：浮层关闭/焦点移交给背景时节点正在卸载，
+        // 此时再 requestFocus 到已卸载的按钮会触发 Compose detach 崩溃。
+        if (active && focusState.isFocused) {
             runCatching { firstFocusRequester.requestFocus() }
         }
     }
