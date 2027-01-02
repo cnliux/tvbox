@@ -194,6 +194,7 @@ object VodDanmakuParser {
                         )
                     }
                 }
+                else -> Unit
             }
         }
         // 按时间排序，保证时间轴推进时按序弹出。
