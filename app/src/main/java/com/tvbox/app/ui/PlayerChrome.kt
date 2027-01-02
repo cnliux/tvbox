@@ -266,6 +266,40 @@ internal fun PlayerChromeAutoHide(
  * 共享 BACK 层级：页面浮层 → 锁屏提示 → 面板 → 控件 → 退出。
  * [extraDismiss] 按“最上层在前”的顺序返回 true 表示已收起该层。
  */
+internal fun performPlayerChromeBack(
+    state: PlayerChromeState,
+    onExit: () -> Unit,
+    dismissControls: Boolean = true,
+    onLockedHint: () -> Unit = {},
+    extraDismiss: List<() -> Boolean> = emptyList(),
+) {
+    // extraDismiss 的 lambda 是真实关闭动作（有副作用），只能执行一次；
+    // 从最上层开始逐个尝试，第一个返回 true 即认为 BACK 已消费，绝不能用 any{} “探测”。
+    var handledExtra = false
+    for (dismiss in extraDismiss) {
+        if (dismiss()) {
+            handledExtra = true
+            break
+        }
+    }
+    if (!handledExtra) {
+        val action = playerChromeBackAction(
+            locked = state.locked,
+            panel = state.panel,
+            extraLayerOpen = false,
+            visible = state.visible,
+            dismissControls = dismissControls,
+        )
+        when (action) {
+            PlayerChromeBackAction.LockedHint -> onLockedHint()
+            PlayerChromeBackAction.ClosePanel -> state.closePanel()
+            PlayerChromeBackAction.DismissExtra -> Unit
+            PlayerChromeBackAction.HideControls -> state.hide()
+            PlayerChromeBackAction.Exit -> onExit()
+        }
+    }
+}
+
 @Composable
 internal fun PlayerChromeBackHandler(
     state: PlayerChromeState,
@@ -275,31 +309,13 @@ internal fun PlayerChromeBackHandler(
     extraDismiss: List<() -> Boolean> = emptyList(),
 ) {
     BackHandler {
-        // extraDismiss 的 lambda 是真实关闭动作（有副作用），只能执行一次；
-        // 从最上层开始逐个尝试，第一个返回 true 即认为 BACK 已消费，绝不能用 any{} “探测”。
-        var handledExtra = false
-        for (dismiss in extraDismiss) {
-            if (dismiss()) {
-                handledExtra = true
-                break
-            }
-        }
-        if (!handledExtra) {
-            val action = playerChromeBackAction(
-                locked = state.locked,
-                panel = state.panel,
-                extraLayerOpen = false,
-                visible = state.visible,
-                dismissControls = dismissControls,
-            )
-            when (action) {
-                PlayerChromeBackAction.LockedHint -> onLockedHint()
-                PlayerChromeBackAction.ClosePanel -> state.closePanel()
-                PlayerChromeBackAction.DismissExtra -> Unit
-                PlayerChromeBackAction.HideControls -> state.hide()
-                PlayerChromeBackAction.Exit -> onExit()
-            }
-        }
+        performPlayerChromeBack(
+            state = state,
+            onExit = onExit,
+            dismissControls = dismissControls,
+            onLockedHint = onLockedHint,
+            extraDismiss = extraDismiss,
+        )
     }
 }
 
@@ -725,6 +741,7 @@ private fun PlayerChromeTv(
     val playFocus = rememberTvFocusRequest(
         key = state.panel,
         enabled = showTvControlBar && state.panel == PlayerPanel.None && !hasTriggerFocus,
+        retries = 3,
     )
     var preview by remember { mutableStateOf<Float?>(null) }
     var lastSeekTime by remember { mutableStateOf(Long.MIN_VALUE) }

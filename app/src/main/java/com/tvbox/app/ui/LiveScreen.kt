@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -223,7 +224,19 @@ private fun LivePlayerScreen(
     )
     val playerFocusRequester = remember { FocusRequester() }
     val blockedRetryFocus = remember { FocusRequester() }
-    val urlCloseFocus = rememberTvFocusRequest()
+    val urlCloseFocus = rememberTvFocusRequest(
+        key = showUrlOverlay,
+        enabled = showUrlOverlay,
+        delayMs = 60L,
+        retries = 3,
+    )
+
+    // 浮层关闭后的焦点恢复：失败卡在场时优先回到「重试」，避免把焦点落回根节点导致确认键失效。
+    fun restorePlayerFocus() {
+        if (!isTelevision) return
+        if (streamBlocked && runCatching { blockedRetryFocus.requestFocus() }.getOrDefault(false)) return
+        runCatching { playerFocusRequester.requestFocus() }
+    }
     BindPlaybackSession(session, player)
     HardwareDecoderFallbackToast()
     val bufferMonitor = remember {
@@ -276,6 +289,7 @@ private fun LivePlayerScreen(
     // 播放器回调注册在 DisposableEffect(player) 里，只会捕获首次组合时的频道快照；
     // 换台后日志里的频道名/线路号会停留在旧值，排查时极易误判。改用更新态读取。
     val latestChannelLabel = rememberUpdatedState("${currentChannel.groupName}/${currentChannel.name}")
+    val latestChannel = rememberUpdatedState(currentChannel)
     val latestLineIndex = rememberUpdatedState(state.liveLineIndex)
     val latestLineCount = rememberUpdatedState(currentChannel.lines.size)
 
@@ -424,17 +438,20 @@ private fun LivePlayerScreen(
                 } else {
                     channelListVisible = false
                     channelPanelStage = 0
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    restorePlayerFocus()
                 }
             }
-            showUrlOverlay -> showUrlOverlay = false
+            showUrlOverlay -> {
+                showUrlOverlay = false
+                restorePlayerFocus()
+            }
             showLineControl -> {
                 showLineControl = false
-                if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                restorePlayerFocus()
             }
             showSourceControl -> {
                 showSourceControl = false
-                if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                restorePlayerFocus()
             }
             else -> actions.goBack()
         }
@@ -674,7 +691,10 @@ private fun LivePlayerScreen(
     // H3：首焦需判 isTelevision——手机/触摸端不该被抢占焦点、出现常驻焦点框。
     LaunchedEffect(Unit) {
         if (!isTelevision) return@LaunchedEffect
-        runCatching { playerFocusRequester.requestFocus() }
+        for (attempt in 0..4) {
+            if (runCatching { playerFocusRequester.requestFocus() }.getOrDefault(false)) break
+            withFrameNanos { }
+        }
     }
 
     // 线路兜底用尽后把遥控焦点移到「重试」，恢复后交还播放器。
@@ -682,9 +702,10 @@ private fun LivePlayerScreen(
         if (!isTelevision) return@LaunchedEffect
         // 浮层打开时容错卡不得抢焦，否则用户正在操作的浮层会突然失去响应。
         if (channelListVisible || showLineControl || showSourceControl || showUrlOverlay) return@LaunchedEffect
-        runCatching {
-            if (streamBlocked) blockedRetryFocus.requestFocus()
-            else playerFocusRequester.requestFocus()
+        val target = if (streamBlocked) blockedRetryFocus else playerFocusRequester
+        for (attempt in 0..4) {
+            if (runCatching { target.requestFocus() }.getOrDefault(false)) break
+            withFrameNanos { }
         }
     }
 
@@ -700,7 +721,7 @@ private fun LivePlayerScreen(
         if (!channelListVisible) return@LaunchedEffect
         delay(CHANNEL_LIST_HIDE_DELAY_MS)
         channelListVisible = false
-        if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+        restorePlayerFocus()
     }
 
     LaunchedEffect(channelNumberNonce) {
@@ -780,7 +801,7 @@ private fun LivePlayerScreen(
                 showUrlOverlay = false
                 channelListVisible = false
                 channelPanelStage = 0
-                if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                restorePlayerFocus()
             }
             // PB-4：频道浮层 L2 → BACK 退回 L1 分类层，浮层保持打开；
             // 面板内 LaunchedEffect(stage) 会把首焦移回分类行并清空 EPG 预览。
@@ -813,11 +834,13 @@ private fun LivePlayerScreen(
             }
             // 信息键：DIYP 形态没有信息面板，直接轻提示当前节目（EPG 已有索引，O(1)）。
             LiveRemoteEffect.OpenInfo -> {
-                val now = actions.liveEpgNow(currentChannel)
-                val next = actions.liveEpgNext(currentChannel)
+                // 路由回调会被 Compose 记忆化，必须读取更新态，否则换台后提示仍停留在首次组合的频道。
+                val channel = latestChannel.value
+                val now = actions.liveEpgNow(channel)
+                val next = actions.liveEpgNext(channel)
                 showPrompt(
                     buildString {
-                        append(currentChannel.name)
+                        append(channel.name)
                         if (now != null) append(" · 正在播：${now.title}")
                         if (next != null) append(" · 接下来：${next.title}")
                         if (now == null && next == null) append(" · 暂无节目单")
@@ -937,14 +960,14 @@ private fun LivePlayerScreen(
                 actions = actions,
                 onClose = {
                     channelListVisible = false
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    restorePlayerFocus()
                 },
                 onChannelPicked = { index ->
                     actions.selectLiveChannel(index)
                     channelListVisible = false
                     // 频道列表可能异步刷新变小，index 越界时只跳过提示，不影响已选频道。
                     channels.getOrNull(index)?.name?.let(::showPrompt)
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    restorePlayerFocus()
                 },
                 onInteraction = ::keepChannelListVisibleWhileBrowsing,
             )
@@ -1009,14 +1032,12 @@ private fun LivePlayerScreen(
             }
         }
         if (showUrlOverlay) {
-            LaunchedEffect(Unit) {
-                urlCloseFocus.requestWithRetry()
-            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.9f))
-                    .pointerInput(Unit) { detectTapGestures { showUrlOverlay = false } }
+                    .pointerInput(Unit) { detectTapGestures { showUrlOverlay = false; restorePlayerFocus() } }
+                    .livePanelFocusTrap(active = showUrlOverlay, firstFocusRequester = urlCloseFocus.requester)
                     .padding(40.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1042,7 +1063,7 @@ private fun LivePlayerScreen(
                     Text("点击屏幕或按返回关闭", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.labelSmall)
                     ControlButton(
                         text = "关闭",
-                        onClick = { showUrlOverlay = false },
+                        onClick = { showUrlOverlay = false; restorePlayerFocus() },
                         modifier = urlCloseFocus.anchor,
                     )
                 }
@@ -1070,7 +1091,7 @@ private fun LivePlayerScreen(
                 },
                 onClose = {
                     showLineControl = false
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    restorePlayerFocus()
                 },
                 onCopyUrl = {
                     val clip = android.content.ClipData.newPlainText("live_url", currentLine.url)
@@ -1096,7 +1117,7 @@ private fun LivePlayerScreen(
                 actions = actions,
                 onClose = {
                     showSourceControl = false
-                    if (isTelevision) runCatching { playerFocusRequester.requestFocus() }
+                    restorePlayerFocus()
                 },
             )
         }

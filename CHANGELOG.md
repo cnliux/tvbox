@@ -1,3 +1,24 @@
+## v1.0.162
+
+**你会感觉到**：
+
+- 电视播放器打开设置/信息面板后，第一次按返回就关闭面板，不再先丢焦点、要按两次返回。
+- 点播 TV 播放中遥控器恢复响应：控制栏隐藏时 ↑/↓/确认唤回控制栏，←/→ 快退快进且不弹控制栏；打开面板/信息后一次返回收起。
+- 电视直播线路浮层里的按钮全部可见并可遥控到达（快退/快进/收藏/解码/复制 URL/查看 URL/重新测速/订阅/关闭自动换行）；直播源浮层同样可用。
+- 电视直播 URL 浮层打开时焦点直接在「关闭」，返回一次收起；失败卡在场时关闭浮层后焦点回到「重试」，信息键提示显示当前频道而不是旧频道。
+
+### 修复
+
+- 播放器返回键（`UnifiedRemoteKeyRouter` / `PlayerChrome` / `PlayerScreen` / `PlatformLiveScreen`）：从 `PlayerChromeBackHandler` 抽出 `performPlayerChromeBack` 复用返回层级；`UnifiedRemoteKeyRouter.Callbacks` 新增 `onBack`，在根预览层消费 BACK 的按下/抬起并仅在抬起执行一次层级关闭，避免 Android TV Compose 焦点节点先消费 BACK 清焦点导致首次返回只丢焦点不关面板。
+- 点播/平台直播首焦（`PlayerScreen` / `PlatformLiveScreen` / `PlayerChrome`）：TV 首焦与隐藏控制栏回焦改为逐帧重试，避免低端盒子首帧根节点未挂载时遥控器整体无响应；TV 控制栏播放键焦点请求增加重试。
+- 电视直播信息提示（`LiveScreen`）：`OpenInfo` 改为读取 `rememberUpdatedState(currentChannel)`，换台后信息提示显示当前频道与节目单，不再停留在首次进入的频道。
+- 电视直播浮层焦点与布局（`LiveTvChannelPanel` / `LiveScreen` / `LiveRemoteKeyRouter`）：线路/直播源浮层的遮罩与面板改用 `pointerInput` 处理点击并移除面板可聚焦节点；线路列表由 `LazyColumn` 改为可滚动 `Column`，初始焦点挂在当前线路/选中源行，线路按钮改用 `FlowRow` 自动换行避免 420dp 面板裁切；URL 浮层初始焦点改由 `rememberTvFocusRequest(key = showUrlOverlay, delayMs = 60, retries = 3)` 请求并加焦点陷阱；关闭浮层统一调用 `restorePlayerFocus()`，失败卡在场优先回到「重试」按钮，否则回到播放器根节点。
+- 回归测试（`UnifiedRemoteKeyRouterTest`）：新增根预览层 BACK 按下消费、抬起仅执行一次以及无 `onBack` 时放行 `BackHandler` 的用例。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.162`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.161
 
 **你会感觉到**：

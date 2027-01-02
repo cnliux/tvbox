@@ -184,4 +184,19 @@ class UnifiedRemoteKeyRouterTest {
             ),
         )
     }
+
+    @Test
+    fun `remote back consumes down and invokes handler once on up`() {
+        var calls = 0
+        assertTrue(handleRemoteBackKey(onBack = { calls++ }, isKeyUp = false))
+        assertEquals(0, calls)
+        assertTrue(handleRemoteBackKey(onBack = { calls++ }, isKeyUp = true))
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `remote back without handler falls through to back handler`() {
+        assertFalse(handleRemoteBackKey(onBack = null, isKeyUp = false))
+        assertFalse(handleRemoteBackKey(onBack = null, isKeyUp = true))
+    }
 }

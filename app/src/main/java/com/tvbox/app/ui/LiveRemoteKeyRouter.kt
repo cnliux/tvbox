@@ -416,7 +416,7 @@ fun Modifier.livePanelFocusTrap(
 ): Modifier = this
     .focusable(enabled = active)
     .onFocusChanged { focusState ->
-        if (active && !focusState.hasFocus) {
+        if (active && (focusState.isFocused || !focusState.hasFocus)) {
             runCatching { firstFocusRequester.requestFocus() }
         }
     }

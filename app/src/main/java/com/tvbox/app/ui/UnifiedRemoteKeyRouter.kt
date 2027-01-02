@@ -79,6 +79,12 @@ internal class UnifiedRemoteKeyRouter(
         val chrome: PlayerChromeState,
         /** 可选：方向键是否交给焦点系统（点播控制栏可见时用）。默认 null 表示路由器自己处理。 */
         val isOverlayVisible: () -> Boolean = { false },
+        /**
+         * 遥控返回键处理器：由播放页按 PlayerChromeBackHandler 同款层级裁决。
+         * 必须挂在根节点 onPreviewKeyEvent 上：Android TV 的 Compose 焦点节点会先消费一次
+         * BACK 清焦点，若只依赖 BackHandler，首次返回会表现为「面板没关、焦点丢了」。
+         */
+        val onBack: (() -> Unit)? = null,
         /** 直播/电视页特有：失败卡在场时 OK 不消费，让焦点按钮自己拿到。 */
         val isBlockingCardVisible: () -> Boolean = { false },
         /** 平台直播特有：左右键是否用于切换线路（节目列表/线路浮层打开时也要生效）。 */
@@ -102,8 +108,11 @@ internal class UnifiedRemoteKeyRouter(
         val isKeyUp = event.type == KeyEventType.KeyUp
         val keyCode = native.keyCode
 
-        // BACK 不在此消费（统一由 PlayerChromeBackHandler 处理）。
-        if (keyCode == AndroidKeyEvent.KEYCODE_BACK) return false
+        // BACK：在根预览层消费，避免 Compose 焦点节点先把首次 BACK 吃掉清焦点；
+        // 真正的层级裁决（浮层 → 面板 → 控件 → 退出）在 KeyUp 执行一次。
+        if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+            return handleRemoteBackKey(callbacks.onBack, isKeyUp)
+        }
 
         // 先按「按键到达前的控件可见性」裁决方向键，再做任何状态写入。
         // 不能先 chrome.bump()：它会把隐藏的控件置为可见，导致点播 ←/→ 被误判为
@@ -424,6 +433,16 @@ internal class UnifiedRemoteKeyRouter(
         callbacks.onAction(mapped)
         return true
     }
+}
+
+/**
+ * 根预览层 BACK 裁决：Down/Up 都消费，仅在 Up 执行一次真实关闭动作；
+ * 未提供 onBack 时返回 false，保留给系统返回键/BackHandler 兜底。
+ */
+internal fun handleRemoteBackKey(onBack: (() -> Unit)?, isKeyUp: Boolean): Boolean {
+    val handler = onBack ?: return false
+    if (isKeyUp) handler()
+    return true
 }
 
 internal enum class RemoteSeekArrowAction {

@@ -4,9 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +27,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +51,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -738,6 +744,7 @@ internal fun rememberLiveLatencyColors(): LiveLatencyColors = LiveLatencyColors(
  * 线路浮层：保留原有"手动切线路 / 复制 URL / 查看真实 URL"能力，
  * 并承载 DIYP 形态下沉的功能入口（收藏 / 解码策略切换），与频道浮层互斥。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LiveLineOverlay(
     state: TvBoxUiState,
@@ -765,10 +772,8 @@ internal fun LiveLineOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(
-                indication = null,
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-            ) { onClose() },
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
+            .livePanelFocusTrap(active = true, firstFocusRequester = focusRequester.requester),
         contentAlignment = Alignment.Center,
     ) {
         // 返回键统一由 LiveScreen 根 BackHandler 按层级收起浮层，避免双入口互相抢占。
@@ -781,12 +786,7 @@ internal fun LiveLineOverlay(
                 .width(420.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(LiveTvPanelBg)
-                .then(focusRequester.anchor)
-                .focusable()
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                ) { }
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(16.dp),
         ) {
             Text(
@@ -796,11 +796,15 @@ internal fun LiveLineOverlay(
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.height(220.dp),
+            // 低端盒子对 LazyColumn 内焦点遍历支持不稳定；改为可滚动 Column，焦点可从线路行移到按钮。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                itemsIndexed(channel.lines, key = { _, line -> line.url }) { index, line ->
+                channel.lines.forEachIndexed { index, line ->
                     val isPicked = index == pickedIndex
                     val isPlaying = index == state.liveLineIndex
                     val hasResult = state.liveLineLatencies.containsKey(line.url)
@@ -816,6 +820,7 @@ internal fun LiveLineOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .then(if (isPicked) focusRequester.anchor else Modifier)
                             .clip(RoundedCornerShape(6.dp))
                             .background(
                                 when {
@@ -875,7 +880,11 @@ internal fun LiveLineOverlay(
                 ControlButton("快进 10s", onSeekForward)
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 ControlButton(
                     if (isFavorite) "♥ 已收藏" else "♥ 收藏",
                     onToggleFavorite,
@@ -907,14 +916,13 @@ internal fun LiveSourceOverlay(
     val focusRequester = rememberTvFocusRequest(key = Unit, delayMs = 60L, retries = 2)
     val labels = actions.liveSourceLabels()
     val urls = actions.liveSourceUrls()
+    var focusedIndex by remember(labels) { mutableIntStateOf(-1) }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(
-                indication = null,
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-            ) { onClose() },
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
+            .livePanelFocusTrap(active = true, firstFocusRequester = focusRequester.requester),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -922,12 +930,7 @@ internal fun LiveSourceOverlay(
                 .width(460.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(LiveTvPanelBg)
-                .then(focusRequester.anchor)
-                .focusable()
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                ) { }
+                .pointerInput(Unit) { detectTapGestures { } }
                 .padding(16.dp),
         ) {
             Text(
@@ -942,12 +945,17 @@ internal fun LiveSourceOverlay(
                 style = MaterialTheme.typography.labelSmall,
             )
             Spacer(Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.height(240.dp),
+            // 低端盒子对 LazyColumn 内焦点遍历支持不稳定；改为可滚动 Column，焦点可从源行移到按钮。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                itemsIndexed(labels, key = { index, _ -> "live_source_$index" }) { index, label ->
+                labels.forEachIndexed { index, label ->
                     val isPicked = if (index == 0) state.live.selectedSourceIndex <= 0 else index == state.live.selectedSourceIndex
+                    val isFocused = focusedIndex == index
                     val url = if (index == 0) "" else urls.getOrNull(index - 1).orEmpty()
                     val result = if (url.isBlank()) {
                         state.live.sourceTestSummary
@@ -958,13 +966,21 @@ internal fun LiveSourceOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .then(if (isPicked) focusRequester.anchor else Modifier)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (isPicked) LiveTvFocusBg else Color.White.copy(alpha = 0.04f))
+                            .background(
+                                when {
+                                    isPicked -> LiveTvFocusBg
+                                    isFocused -> LiveTvPlayingBg
+                                    else -> Color.White.copy(alpha = 0.04f)
+                                },
+                            )
                             .border(
-                                width = if (isPicked) 2.dp else 0.dp,
-                                color = if (isPicked) LiveTvAccent else Color.Transparent,
+                                width = if (isPicked || isFocused) 2.dp else 0.dp,
+                                color = if (isPicked || isFocused) LiveTvAccent else Color.Transparent,
                                 shape = RoundedCornerShape(6.dp),
                             )
+                            .onFocusChanged { if (it.isFocused) focusedIndex = index }
                             .clickable {
                                 actions.selectLiveSource(index)
                                 onClose()

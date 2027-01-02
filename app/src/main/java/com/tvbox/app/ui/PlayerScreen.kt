@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -262,14 +263,26 @@ fun PlayerScreen(
     // 控件状态收敛到共享层：visible / panel / 自动隐藏 / 焦点恢复 / 锁屏由 PlayerChromeState 统一管理。
     val chrome = remember(movie.id, movie.apiLineId) { PlayerChromeState(touchMode = isMobile) }
     val playerFocusRequester = chrome.rootFocus
+    var rootHasFocus by remember { mutableStateOf(false) }
     // 播放信息只在面板打开时采样，关闭即停；采集器本身不改变播放行为。
     val diagnostics = rememberPlayerDiagnostics(player, chrome.panel == PlayerPanel.Info)
+    val handleChromeBack: () -> Unit = {
+        performPlayerChromeBack(
+            state = chrome,
+            // 控件已隐藏时单次返回直接退出；退出前统一保存进度，避免少一次确认后漏存。
+            onExit = { exitPlayer() },
+            onLockedHint = {
+                android.widget.Toast.makeText(
+                    context,
+                    "播放已锁定，点“解锁”恢复",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
+    }
     PlayerChromeBackHandler(
         state = chrome,
-        onExit = {
-            // 控件已隐藏时单次返回直接退出；退出前统一保存进度，避免少一次确认后漏存。
-            exitPlayer()
-        },
+        onExit = { exitPlayer() },
         onLockedHint = {
             android.widget.Toast.makeText(
                 context,
@@ -321,9 +334,11 @@ fun PlayerScreen(
         // 手机触摸模式不要把焦点抢回播放器根节点，避免触摸后常驻焦点框。
         if (isMobile || chrome.touchMode) return@LaunchedEffect
         if (!chrome.visible) {
-            androidx.compose.runtime.withFrameNanos { }
-            // 控件隐藏时目标节点可能尚未进入组合，requestFocus 需容错（与项目其余调用一致）。
-            runCatching { playerFocusRequester.requestFocus() }
+            // 控件隐藏时目标节点可能尚未进入组合，requestFocus 需逐帧重试，避免焦点悬空后遥控按键无人接收。
+            for (attempt in 0..4) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (runCatching { playerFocusRequester.requestFocus() }.getOrDefault(false)) break
+            }
         }
     }
     var playbackIssue by remember { mutableStateOf<PlaybackIssueNotice?>(null) }
@@ -1523,7 +1538,31 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (!isMobile && !chrome.touchMode) runCatching { playerFocusRequester.requestFocus() }
+        if (isMobile || chrome.touchMode) return@LaunchedEffect
+        // 低端电视盒首帧根节点可能尚未挂载：逐帧重试，否则点播播放中整个遥控器无响应。
+        for (attempt in 0..4) {
+            if (runCatching { playerFocusRequester.requestFocus() }.getOrDefault(false)) break
+            androidx.compose.runtime.withFrameNanos { }
+        }
+    }
+    LaunchedEffect(
+        isTelevision, rootHasFocus, chrome.visible, chrome.panel,
+        firstFrameFailure, playbackFinished, castDialogVisible, p2pLink,
+    ) {
+        // 播放中焦点被窗口/系统意外清空时自动恢复，避免遥控器按键没有接收节点。
+        if (!isTelevision || rootHasFocus || chrome.visible || chrome.panel != PlayerPanel.None) {
+            return@LaunchedEffect
+        }
+        if (firstFrameFailure != null || playbackFinished || castDialogVisible || p2pLink != null) {
+            return@LaunchedEffect
+        }
+        for (attempt in 0..9) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (rootHasFocus) return@LaunchedEffect
+            if (runCatching { playerFocusRequester.requestFocus() }.getOrDefault(false)) {
+                return@LaunchedEffect
+            }
+        }
     }
 
     PromptTimer(nonce = seekGesturePromptNonce, hideDelayMs = 1_000L) { seekGesturePrompt = null }
@@ -1727,6 +1766,7 @@ fun PlayerScreen(
             }
         },
         chrome = chrome,
+        onBack = handleChromeBack,
     )
 
     // 8 个分项开关 + 灵敏度 + 边缘保护 + 手势锁：总开关关闭时全部手势失效。
@@ -1891,6 +1931,7 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .background(Color.Black)
                 .focusRequester(playerFocusRequester)
+                .onFocusChanged { rootHasFocus = it.hasFocus }
                 .playerKeyInput(seekKeyMap, chrome)
                 .focusable()
         },

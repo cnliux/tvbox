@@ -1486,29 +1486,37 @@ private fun PlatformLivePlayerScreen(
     }
     // 返回键逐层收起页面浮层：节目列表 → URL 浮层 → 候选线路浮层 → 调试面板 → 退出；
     // 不额外增加“先隐藏控件”一层。节目列表是最上层，必须排第一。
+    val dismissRoomList: () -> Boolean = {
+        if (showRoomList) {
+            showRoomList = false
+            true
+        } else {
+            false
+        }
+    }
+    val dismissLineControl: () -> Boolean = {
+        if (showLineControl) {
+            showLineControl = false
+            showUrlInPanel = false
+            true
+        } else {
+            false
+        }
+    }
+    val chromeExtraDismiss = listOf(dismissRoomList, dismissLineControl)
+    val handleChromeBack: () -> Unit = {
+        performPlayerChromeBack(
+            state = chrome,
+            onExit = { actions.goBack() },
+            dismissControls = false,
+            extraDismiss = chromeExtraDismiss,
+        )
+    }
     PlayerChromeBackHandler(
         state = chrome,
         onExit = { actions.goBack() },
         dismissControls = false,
-        extraDismiss = listOf(
-            {
-                if (showRoomList) {
-                    showRoomList = false
-                    true
-                } else {
-                    false
-                }
-            },
-            {
-                if (showLineControl) {
-                    showLineControl = false
-                    showUrlInPanel = false
-                    true
-                } else {
-                    false
-                }
-            },
-        ),
+        extraDismiss = chromeExtraDismiss,
     )
     // 播放器统一按钮行：线路、弹幕、调试监控全部走同一个模型、同一排、同样式。
     // 手机由 PlayerChrome 渲染成与「画面/信息/地址」同排的 MobileChip；
@@ -1635,6 +1643,7 @@ private fun PlatformLivePlayerScreen(
                 chrome = chrome,
                 // 功能面板（设置/信息/地址）与页面浮层同属「浮层态」：打开期间路由惰性，按键交给焦点链。
                 isOverlayVisible = { showLineControl || showRoomList || chrome.panel != PlayerPanel.None },
+                onBack = handleChromeBack,
                 // 节目列表/线路浮层打开时左右键仍切线路；只有功能面板打开时才让给焦点。
                 isCandidateKeyAllowed = { showRoomList || showLineControl || chrome.panel == PlayerPanel.None },
             ),
@@ -1715,6 +1724,7 @@ private fun PlatformLivePlayerScreen(
             }
         },
         chrome = chrome,
+        onBack = handleChromeBack,
         isOverlayVisible = { showLineControl || showRoomList || chrome.panel != PlayerPanel.None },
         isCandidateKeyAllowed = { showRoomList || showLineControl || chrome.panel == PlayerPanel.None },
         )
