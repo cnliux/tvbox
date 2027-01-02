@@ -1,3 +1,19 @@
+## v1.0.165
+
+**你会感觉到**：
+
+- 电视直播频道选择浮层改成透明侧栏：左侧分组/频道列表与右侧节目单不再用整块不透明深色面板盖住画面，而是用从左到右渐透的轻遮罩，浏览频道时直播画面仍然可见。
+- 侧栏文字、分组计数、频道副标题与编号在透出画面的背景上提高了对比度，焦点行白边与红底保持不变。
+
+### 改进
+
+- 频道选择侧栏（`LiveTvChannelPanel` / `LiveTvOverlays`）：移除频道浮层整块 `LiveTvPanelBg` 不透明背景，改用 `LiveTvChannelScrim` 水平渐变（左侧深、右侧浅）；外层全屏遮罩由 0.35 降为 `LiveTvChannelMask`（约 0.10）；节目单右栏改用轻黑底，分组行/频道行/编号等文字透明度同步提高，保持视频可见的同时保证可读性。
+- 回归测试：沿用现有单测；本地静态门禁与 GitHub Actions 编译、单测、lint、Release 构建全部重新执行。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.165`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.164
 
 **你会感觉到**：

@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -62,6 +63,18 @@ internal val LiveTvAccent = Color(0xFFE50914)
 
 /** 浮层主面板底色 rgba(14,14,18,0.94)。 */
 internal val LiveTvPanelBg = Color(0xF00E0E12)
+
+/** 频道选择侧栏外的轻遮罩：只压暗一点画面，保持视频可见。 */
+internal val LiveTvChannelMask = Color(0x1A000000)
+
+/** 频道选择侧栏透明渐变：左侧保持文字可读，向右逐渐透出直播画面。 */
+internal val LiveTvChannelScrim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0f to Color(0xCC0E0E12),
+        0.62f to Color(0xA60E0E12),
+        1f to Color(0x330E0E12),
+    ),
+)
 
 /** 焦点行底色 rgba(229,9,20,0.20)。提高到 0.20 增强深色面板上的对比度，避免遥控滑动跟丢当前位置。 */
 internal val LiveTvFocusBg = Color(0x33E50914)

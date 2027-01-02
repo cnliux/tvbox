@@ -156,11 +156,11 @@ internal fun LiveChannelOverlayPanel(
     val epgStale = actions.liveEpgStale()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 遮罩 rgba(0,0,0,0.35)：画面轻微变暗但仍清晰，点击即关闭浮层。
+        // 频道选择采用侧栏透明背景：只保留轻遮罩，点击空白处关闭浮层。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f))
+                .background(LiveTvChannelMask)
                 .clickable(
                     indication = null,
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -182,7 +182,7 @@ internal fun LiveChannelOverlayPanel(
         Row(
             modifier = Modifier
                 .fillMaxHeight()
-                .background(LiveTvPanelBg)
+                .background(LiveTvChannelScrim)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .then(panelFocus.anchor)
                 .onPreviewKeyEvent { event ->
@@ -391,12 +391,12 @@ private fun LiveGroupTab(
                 when {
                     isFocused -> LiveTvFocusBg
                     isActive -> LiveTvPlayingBg
-                    else -> Color.White.copy(alpha = 0.05f)
+                    else -> Color.White.copy(alpha = 0.10f)
                 },
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) LiveTvAccent else Color.White.copy(alpha = 0.18f),
+                color = if (isFocused) LiveTvAccent else Color.White.copy(alpha = 0.24f),
                 shape = RoundedCornerShape(6.dp),
             )
             .clickable(onClick = onClick)
@@ -404,7 +404,7 @@ private fun LiveGroupTab(
     ) {
         Text(
             text = title,
-            color = Color.White.copy(alpha = if (isFocused || isActive) 1f else 0.72f),
+            color = Color.White.copy(alpha = if (isFocused || isActive) 1f else 0.84f),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (isFocused || isActive) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
@@ -413,7 +413,7 @@ private fun LiveGroupTab(
         )
         Text(
             text = count.toString(),
-            color = Color.White.copy(alpha = 0.45f),
+            color = Color.White.copy(alpha = 0.62f),
             style = MaterialTheme.typography.labelSmall,
             fontFamily = FontFamily.Monospace,
         )
@@ -440,7 +440,7 @@ private fun LiveEpgSidePanel(
         modifier = Modifier
             .width(320.dp)
             .fillMaxHeight()
-            .background(Color.White.copy(alpha = 0.04f))
+            .background(Color.Black.copy(alpha = 0.25f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -641,7 +641,7 @@ private fun LiveOverlayChannelRow(
             )
             Text(
                 text = nowTitle ?: channel.groupName,
-                color = Color.White.copy(alpha = 0.38f),
+                color = Color.White.copy(alpha = 0.58f),
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -654,7 +654,7 @@ private fun LiveOverlayChannelRow(
         }
         Text(
             text = channel.number.toString(),
-            color = Color.White.copy(alpha = 0.35f),
+            color = Color.White.copy(alpha = 0.52f),
             style = MaterialTheme.typography.labelSmall,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
