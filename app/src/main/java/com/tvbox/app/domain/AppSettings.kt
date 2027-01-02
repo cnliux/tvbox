@@ -49,6 +49,8 @@ data class AppSettings(
      * Portrait/Landscape 让手机模式下的点播、电视直播、平台直播统一按所选方向进入，播放中仍可手动切换。
      */
     val playerEnterOrientation: PlayerEnterOrientation = PlayerEnterOrientation.Default,
+    /** 点播弹幕来源：默认自动（订阅优先，未配置时回退公共弹幕库 danmu.zxz.ee）。 */
+    val vodDanmakuSource: VodDanmakuSource = VodDanmakuSource.Auto,
     /** 播放倍速（持久化）：默认 1.0，区间见 [PlayerSpeedSetting]。 */
     val playerSpeed: Float = PlayerSpeedSetting.Default,
     /**
@@ -928,6 +930,28 @@ enum class PlayerEnterOrientation(
     companion object {
         fun fromStorageKey(value: String?): PlayerEnterOrientation =
             entries.firstOrNull { it.storageKey == value } ?: Default
+    }
+}
+
+/**
+ * 点播弹幕来源。
+ * - Auto：订阅配置了弹幕模板时优先使用订阅，否则回退公共弹幕库 danmu.zxz.ee；
+ * - PublicLibrary：始终使用公共弹幕库 danmu.zxz.ee；
+ * - Off：隐藏点播播放器的弹幕入口。
+ */
+enum class VodDanmakuSource(
+    val storageKey: String,
+    val displayName: String,
+    val description: String,
+) {
+    Auto("auto", "自动", "订阅配置了弹幕接口时优先使用订阅，否则使用公共弹幕库 danmu.zxz.ee"),
+    PublicLibrary("public", "公共弹幕库", "始终使用公共弹幕库 danmu.zxz.ee（按当前集链接匹配）"),
+    Off("off", "关闭", "隐藏点播播放器的弹幕入口"),
+    ;
+
+    companion object {
+        fun fromStorageKey(value: String?): VodDanmakuSource =
+            entries.firstOrNull { it.storageKey == value } ?: Auto
     }
 }
 

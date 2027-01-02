@@ -94,6 +94,7 @@ internal fun settingsCategoryDeviationCount(
             settings.playbackAgentAutoSwitchEnabled != d.playbackAgentAutoSwitchEnabled,
             settings.videoScaleMode != d.videoScaleMode,
             settings.playerEnterOrientation != d.playerEnterOrientation,
+            settings.vodDanmakuSource != d.vodDanmakuSource,
             settings.firstPacketTimeoutMs != d.firstPacketTimeoutMs,
             settings.reconnectAttempts != d.reconnectAttempts,
             settings.bufferTargetMs != d.bufferTargetMs,
@@ -226,6 +227,7 @@ internal val settingsSearchIndex: List<SettingSearchEntry> = buildList {
     add(SettingsCategory.Playback, "播放管家自动换线", "换线 自动切换 卡顿")
     add(SettingsCategory.Playback, "播放器详细日志", "日志 调试 player log")
     add(SettingsCategory.Playback, "进入播放器方向", "横屏 竖屏 方向 旋转 orientation 全屏")
+    add(SettingsCategory.Playback, "点播弹幕源", "弹幕 弹幕库 danmaku danmu.zxz.ee 公共弹幕库 弹幕接口")
     add(SettingsCategory.Playback, "画面比例", "比例 填充 裁剪 缩放 scale")
     add(SettingsCategory.Playback, "画面亮度", "亮度 屏幕 brightness")
     add(SettingsCategory.Playback, "音频输出", "立体声 直通 音频 audio")

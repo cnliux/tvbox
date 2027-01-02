@@ -4,6 +4,7 @@ import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.PlayerEnterOrientation
+import com.tvbox.app.domain.VodDanmakuSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,6 +66,10 @@ class SettingsCatalogTest {
         assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.Playback, orientation))
         assertEquals(1, settingsDeviationCount(orientation))
 
+        val danmaku = AppSettings(vodDanmakuSource = VodDanmakuSource.PublicLibrary)
+        assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.Playback, danmaku))
+        assertEquals(1, settingsDeviationCount(danmaku))
+
         val grid = AppSettings(videoGridColumns = 4, platformLiveGridColumns = 6)
         assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.General, grid))
         assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.Live, grid))
@@ -99,6 +104,7 @@ class SettingsCatalogTest {
         assertTrue(searchSettingsIndex("封面 列数").any { it.category == SettingsCategory.General })
         assertTrue(searchSettingsIndex("平台直播 房间").any { it.category == SettingsCategory.Live })
         assertTrue(searchSettingsIndex("进入播放器 方向").any { it.category == SettingsCategory.Playback })
+        assertTrue(searchSettingsIndex("弹幕库").any { it.title == "点播弹幕源" && it.category == SettingsCategory.Playback })
         assertTrue(searchSettingsIndex("不存在的关键词xyz").isEmpty())
     }
 

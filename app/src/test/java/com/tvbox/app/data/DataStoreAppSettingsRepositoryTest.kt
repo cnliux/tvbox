@@ -17,6 +17,7 @@ import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.VideoScaleMode
+import com.tvbox.app.domain.VodDanmakuSource
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -229,6 +230,7 @@ class DataStoreAppSettingsRepositoryTest {
             playbackAgentAutoSwitchEnabled = false,
             videoScaleMode = VideoScaleMode.Zoom,
             playerEnterOrientation = PlayerEnterOrientation.Landscape,
+            vodDanmakuSource = VodDanmakuSource.PublicLibrary,
             deviceMode = DeviceMode.Television,
             liveSourceDefaultGroup = "央视",
             mobileOnboarded = true,

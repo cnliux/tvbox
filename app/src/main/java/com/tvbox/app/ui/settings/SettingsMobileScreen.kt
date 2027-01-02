@@ -125,6 +125,7 @@ import com.tvbox.app.domain.PLAYER_SPEED_STEPS
 import com.tvbox.app.domain.PerSourceTimeout
 import com.tvbox.app.domain.PlayerControlLayout
 import com.tvbox.app.domain.PlayerEnterOrientation
+import com.tvbox.app.domain.VodDanmakuSource
 import com.tvbox.app.domain.PlayerSurface
 import com.tvbox.app.domain.QuantitySetting
 import com.tvbox.app.domain.QuantitySettings
@@ -1357,6 +1358,15 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
             selected = state.appSettings.playerEnterOrientation,
             label = { it.displayName },
             onSelect = actions::updatePlayerEnterOrientation,
+        )
+        SettingsGroupDivider()
+        AChoiceChipsRow(
+            title = "点播弹幕源",
+            subtitle = state.appSettings.vodDanmakuSource.description,
+            options = VodDanmakuSource.entries,
+            selected = state.appSettings.vodDanmakuSource,
+            label = { it.displayName },
+            onSelect = actions::updateVodDanmakuSource,
         )
         SettingsGroupDivider()
         AChoiceChipsRow(

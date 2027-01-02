@@ -92,6 +92,7 @@ internal fun MutablePreferences.writeSettings(settings: AppSettings, json: Json 
     putBoolean(SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH, settings.playbackAgentAutoSwitchEnabled)
     putString(SettingsStorageKeys.VIDEO_SCALE_MODE, settings.videoScaleMode.storageKey)
     putString(SettingsStorageKeys.PLAYER_ENTER_ORIENTATION, settings.playerEnterOrientation.storageKey)
+    putString(SettingsStorageKeys.VOD_DANMAKU_SOURCE, settings.vodDanmakuSource.storageKey)
     putFloat(SettingsStorageKeys.PLAYER_SPEED, settings.playerSpeed)
     putString(SettingsStorageKeys.DECODER_STRATEGY, settings.decoderStrategy.storageKey)
     putString(

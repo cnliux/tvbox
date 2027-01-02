@@ -20,6 +20,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
@@ -48,7 +49,8 @@ sealed class VodDanmakuResult {
  * 1. Bilibili XML：`<i><d p="time,mode,size,color,...">text</d></i>`
  * 2. 逐行 TXT：每行一条 `time,text`（兼容 `[time]text` 与空白分隔）
  * 3. 平台 JSON：`[{"time":x,"text":"..."}]` 或 `{"data":[{"start":x,"content":"..."}]}`
- * 4. 爱奇艺 protobuf：`.qiyi` 实为 gzip/zlib 压缩的文本，解压后按行解析
+ * 4. 公共弹幕库 danmu.zxz.ee JSON：`{"code":200,"danmuku":[[time, mode, "#RRGGBB", text, timestamp], ...]}`
+ * 5. 爱奇艺 protobuf：`.qiyi` 实为 gzip/zlib 压缩的文本，解压后按行解析
  */
 object VodDanmakuParser {
 
@@ -57,7 +59,8 @@ object VodDanmakuParser {
     /** JSON 解析复用单例（弹幕接口整体量不大，但避免每次请求重建格式器）。 */
     private val json = Json { ignoreUnknownKeys = true }
     private val dTagRegex = Regex("<d")
-    private val pSecondsRegex = Regex("""["']\s*([0-9.-]+)""")
+    private val pValueRegex = Regex("""\bp\s*=\s*["']([^"']*)["']""")
+    private const val GREETING_MARKER = "请遵守弹幕礼仪"
     private const val MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024
 
     /** 主入口：按内容嗅探格式并解析为弹幕列表。返回空列表表示无可解析弹幕。 */
@@ -119,7 +122,7 @@ object VodDanmakuParser {
         return null
     }
 
-    /** Bilibili XML：p 属性第一个字段是秒数，文本在 <d> 元素内。 */
+    /** Bilibili XML：p 属性第一个字段是秒数、第四个是颜色，文本在 <d> 元素内。 */
     private fun parseBilibiliXml(xml: String): List<VodDanmakuMessage> {
         val result = ArrayList<VodDanmakuMessage>()
         var index = 0
@@ -132,12 +135,22 @@ object VodDanmakuParser {
             if (close < 0) break
             val attr = xml.substring(open.range.last + 1, gt)
             val text = xml.substring(gt + 1, close)
-            parsePSeconds(attr)?.let { seconds ->
-                if (text.isNotBlank()) {
-                    val sanitized = UntrustedInput.sanitizeDanmaku(text)
-                    if (sanitized.isNotEmpty()) {
-                        result.add(VodDanmakuMessage(timeMs = (seconds * 1000L).toLong(), text = sanitized))
-                    }
+            val fields = parsePFields(attr)
+            val seconds = fields.getOrNull(0)?.toDoubleOrNull()
+            if (seconds != null && text.isNotBlank()) {
+                val sanitized = UntrustedInput.sanitizeDanmaku(text)
+                if (sanitized.isNotEmpty() && !isGreeting(sanitized)) {
+                    val color = fields.getOrNull(3)?.trim()?.toLongOrNull()
+                        ?.takeIf { it > 0L }
+                        ?.let { (0xFF000000L or (it and 0xFFFFFFL)).toInt() }
+                        ?: 0
+                    result.add(
+                        VodDanmakuMessage(
+                            timeMs = (seconds * 1000L).toLong(),
+                            text = sanitized,
+                            color = color,
+                        ),
+                    )
                 }
             }
             index = close + 4
@@ -145,35 +158,80 @@ object VodDanmakuParser {
         return result
     }
 
-    /** 从 `p="time,mode,size,color,..."` 里取第一个字段（秒），取不到返回 null。 */
-    private fun parsePSeconds(attr: String): Double? {
-        val match = pSecondsRegex.find(attr) ?: return null
-        return match.groupValues[1].toDoubleOrNull()
-    }
+    /** 从 `p="time,mode,size,color,..."` 里取全部字段，取不到返回空列表。 */
+    private fun parsePFields(attr: String): List<String> =
+        pValueRegex.find(attr)?.groupValues?.getOrNull(1)?.split(',') ?: emptyList()
 
-    /** 平台 JSON：兼容数组与包裹对象，字段名兼容 time/start、text/content。 */
+    /**
+     * 平台 JSON：兼容数组与包裹对象，字段名兼容 time/start、text/content。
+     * 同时支持公共弹幕库 danmu.zxz.ee 的 `danmuku` 数组-of-数组格式：
+     * `[time(秒), mode, "#RRGGBB", text, timestamp]`。
+     */
     private fun parseJson(jsonText: String): List<VodDanmakuMessage> {
         val root = runCatching { json.parseToJsonElement(jsonText) }.getOrNull()
             ?: return emptyList()
         val array = when (root) {
             is JsonArray -> root
-            is JsonObject -> root["data"]?.let {
-                if (it is JsonArray) it else runCatching { it.jsonArray }.getOrNull()
-            }
+            is JsonObject -> root["danmuku"]?.let { it as? JsonArray }
+                ?: root["data"]?.let { if (it is JsonArray) it else runCatching { it.jsonArray }.getOrNull() }
             else -> null
         } ?: return emptyList()
         val result = ArrayList<VodDanmakuMessage>(array.size)
         for (element in array) {
-            val obj = element as? JsonObject ?: continue
-            val time = obj.timeValue() ?: continue
-            val text = obj.textValue() ?: continue
-            val sanitized = UntrustedInput.sanitizeDanmaku(text)
-            if (sanitized.isNotEmpty()) {
-                result.add(VodDanmakuMessage(timeMs = time, text = sanitized))
+            when (element) {
+                is JsonArray -> parseDanmukuArray(element)?.let(result::add)
+                is JsonObject -> {
+                    val time = element.timeValue() ?: continue
+                    val text = element.textValue() ?: continue
+                    val sanitized = UntrustedInput.sanitizeDanmaku(text)
+                    if (sanitized.isNotEmpty() && !isGreeting(sanitized)) {
+                        result.add(
+                            VodDanmakuMessage(
+                                timeMs = time,
+                                text = sanitized,
+                                color = element.colorValue(),
+                            ),
+                        )
+                    }
+                }
             }
         }
         // 按时间排序，保证时间轴推进时按序弹出。
         return result.sortedBy { it.timeMs }
+    }
+
+    /** 公共弹幕库单条：`[time, mode, "#RRGGBB", text, timestamp]`。 */
+    private fun parseDanmukuArray(element: JsonArray): VodDanmakuMessage? {
+        if (element.size < 4) return null
+        val seconds = (element[0] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return null
+        if (seconds < 0) return null
+        val color = parseHexColor((element[2] as? JsonPrimitive)?.content)
+        val text = (element[3] as? JsonPrimitive)?.content ?: return null
+        val sanitized = UntrustedInput.sanitizeDanmaku(text)
+        if (sanitized.isEmpty() || isGreeting(sanitized)) return null
+        return VodDanmakuMessage(timeMs = (seconds * 1000L).toLong(), text = sanitized, color = color)
+    }
+
+    private fun isGreeting(text: String): Boolean = text.contains(GREETING_MARKER)
+
+    /** `#RRGGBB` / `#AARRGGBB` / `RRGGBB` → ARGB；无法识别返回 0（默认白色）。 */
+    private fun parseHexColor(raw: String?): Int {
+        val hex = raw?.trim()?.removePrefix("#") ?: return 0
+        if (hex.isEmpty()) return 0
+        val value = hex.toLongOrNull(16) ?: return 0
+        return when (hex.length) {
+            6 -> (0xFF000000L or value).toInt()
+            8 -> value.toInt()
+            else -> 0
+        }
+    }
+
+    private fun JsonObject.colorValue(): Int {
+        val raw = this["color"] as? JsonPrimitive ?: return 0
+        val content = raw.content.trim()
+        if (content.startsWith("#")) return parseHexColor(content)
+        val numeric = content.toLongOrNull() ?: return 0
+        return if (numeric in 0L..0xFFFFFFL) (0xFF000000L or numeric).toInt() else numeric.toInt()
     }
 
     /** 逐行 TXT：兼容 `time,text` / `[time]text` / 空白分隔。 */
@@ -222,19 +280,33 @@ object VodDanmakuParser {
 /**
  * 点播弹幕客户端：负责把 danmaku 模板 URL 替换成真实地址并拉取解析。
  *
- * 占位规则（对齐 FongMi）：
- * - 模板含 `{name}` / `{episode}` 占位符 → GET 请求，逐个替换；
+ * 占位规则（对齐 FongMi 并扩展公共弹幕库）：
+ * - 模板含 `{name}` / `{episode}` / `{url}` / `{urlMd5}` / `{nameMd5}` 占位符 → GET 请求，逐个替换；
  * - 不含占位符 → 用 POST 表单提交 `name` / `episode` 两个字段。
  * [episode] 由调用方传入（当前集数名称/编号，取不到时用空串）。
+ * [videoUrl] 为当前集播放链接，供 `{url}`（URL 编码）与 `{urlMd5}`（MD5 十六进制）使用；
+ * 公共弹幕库 danmu.zxz.ee 用 `{urlMd5}` 作为 id（平台链接的 MD5 也可命中）。
  */
 object VodDanmakuClient {
+
+    /** 公共弹幕库 danmu.zxz.ee 的 JSON 模板：id 取当前集视频链接 MD5。 */
+    const val PUBLIC_LIBRARY_TEMPLATE = "https://danmu.zxz.ee/?type=json&id={urlMd5}"
+
+    /** 模板是否依赖当前集视频链接；依赖但链接为空时调用方不应展示弹幕入口。 */
+    fun requiresVideoUrl(template: String): Boolean =
+        template.contains("{url}") || template.contains("{urlMd5}")
 
     /**
      * 拉取并解析当前影片/剧集的弹幕。返回 [VodDanmakuResult]；失败返回 [VodDanmakuResult.Empty]，
      * 不抛异常，UI 据此静默关闭弹幕。
      */
-    fun load(template: String, name: String, episode: String): Flow<VodDanmakuResult> = flow {
-        val url = buildUrl(template, name, episode)
+    fun load(
+        template: String,
+        name: String,
+        episode: String,
+        videoUrl: String = "",
+    ): Flow<VodDanmakuResult> = flow {
+        val url = buildUrl(template, name, episode, videoUrl)
         if (url.isBlank()) {
             emit(VodDanmakuResult.Empty)
             return@flow
@@ -253,15 +325,40 @@ object VodDanmakuClient {
     }.flowOn(Dispatchers.IO)
 
     /** 组装请求地址：含占位符走 GET，否则返回空走 POST 表单。 */
-    internal fun buildUrl(template: String, name: String, episode: String): String {
+    internal fun buildUrl(
+        template: String,
+        name: String,
+        episode: String,
+        videoUrl: String = "",
+    ): String {
         val t = template.trim()
         if (t.isBlank()) return ""
-        val hasPlaceholder = t.contains("{name}") || t.contains("{episode}")
+        val hasPlaceholder = t.contains("{name}") || t.contains("{episode}") ||
+            t.contains("{url}") || t.contains("{urlMd5}") || t.contains("{nameMd5}")
         if (!hasPlaceholder) return ""
+        val normalizedVideoUrl = videoUrl.trim()
+        if (requiresVideoUrl(t) && normalizedVideoUrl.isEmpty()) return ""
         return t
             .replace("{name}", urlEncode(name))
             .replace("{episode}", urlEncode(episode))
+            .replace("{url}", urlEncode(normalizedVideoUrl))
+            .replace("{urlMd5}", md5Hex(normalizedVideoUrl))
+            .replace("{nameMd5}", md5Hex(name))
     }
+
+    internal fun md5Hex(value: String): String {
+        if (value.isEmpty()) return ""
+        val digest = MessageDigest.getInstance("MD5").digest(value.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            digest.forEach { byte ->
+                val v = byte.toInt() and 0xFF
+                append(HEX_CHARS[v ushr 4])
+                append(HEX_CHARS[v and 0x0F])
+            }
+        }
+    }
+
+    private const val HEX_CHARS = "0123456789abcdef"
 
     /** 拉取原始字节：含占位符走 GET，否则按规范走后端 POST 表单。 */
     private suspend fun fetch(url: String, template: String, name: String, episode: String): ByteArray {

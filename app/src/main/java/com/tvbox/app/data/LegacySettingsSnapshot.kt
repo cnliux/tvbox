@@ -25,6 +25,7 @@ import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.UpdateChannel
 import com.tvbox.app.domain.UserAgentSetting
 import com.tvbox.app.domain.VideoScaleMode
+import com.tvbox.app.domain.VodDanmakuSource
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
@@ -67,6 +68,7 @@ internal object SettingsStorageKeys {
     const val PLAYBACK_AGENT_AUTO_SWITCH = "playback_agent_auto_switch"
     const val VIDEO_SCALE_MODE = "video_scale_mode"
     const val PLAYER_ENTER_ORIENTATION = "player_enter_orientation"
+    const val VOD_DANMAKU_SOURCE = "vod_danmaku_source"
     const val PLAYER_SPEED = "player_speed"
     const val DECODER_STRATEGY = "decoder_strategy"
     const val LIVE_REMOTE_DIRECTION_MAPPING = "live_remote_direction_mapping"
@@ -254,6 +256,9 @@ internal fun readLegacySettings(
         videoScaleMode = VideoScaleMode.fromStorageKey(string(SettingsStorageKeys.VIDEO_SCALE_MODE, "")),
         playerEnterOrientation = PlayerEnterOrientation.fromStorageKey(
             string(SettingsStorageKeys.PLAYER_ENTER_ORIENTATION, ""),
+        ),
+        vodDanmakuSource = VodDanmakuSource.fromStorageKey(
+            string(SettingsStorageKeys.VOD_DANMAKU_SOURCE, ""),
         ),
         decoderStrategy = DecoderStrategy.fromStorageKey(
             string(SettingsStorageKeys.DECODER_STRATEGY, DecoderStrategy.Auto.storageKey),

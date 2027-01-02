@@ -1,3 +1,22 @@
+## v1.0.168
+
+**你会感觉到**：
+
+- 点播播放器新增公共弹幕库 `danmu.zxz.ee` 支持：订阅未配置弹幕接口时，默认「自动」会改用公共弹幕库，点「弹幕」即可按当前集播放链接拉取弹幕；有颜色的弹幕会按原色滚动显示。
+- 设置 → 播放与画面新增「点播弹幕源」：可选「自动」（订阅优先，未配置时用公共弹幕库）、「公共弹幕库」（始终用 `danmu.zxz.ee`）或「关闭」（隐藏点播弹幕入口）。
+- 公共弹幕库按当前集播放链接的 MD5 匹配（平台链接的 MD5 同样可命中），B站/腾讯/爱奇艺/芒果/优酷等平台链接命中率更高；普通 CMS 直链若公共库未收录，会像无弹幕一样静默收起，不打断播放。
+
+### 改进
+
+- 弹幕解析（`VodDanmakuParser`）：支持 `danmu.zxz.ee` 的 `{"code":200,"danmuku":[[time, mode, "#RRGGBB", text, timestamp], ...]}` 数组格式并保留颜色；Bilibili XML 解析同时读取 `p` 属性里的颜色；过滤「请遵守弹幕礼仪」占位提示弹幕，`code=404`/空结果按无弹幕处理；原有对象 JSON、TXT、压缩格式继续兼容。
+- 弹幕客户端（`VodDanmakuClient`）：模板占位符新增 `{url}`、`{urlMd5}`、`{nameMd5}`，并传入当前集解包后的播放链接；内置公共弹幕库模板 `https://danmu.zxz.ee/?type=json&id={urlMd5}`；依赖视频链接的模板在链接为空时不展示弹幕入口。
+- 弹幕来源设置（`VodDanmakuSource` / `AppSettings` / `SettingsPreferencesCodec` / `LegacySettingsSnapshot` / `SettingsMobileScreen` / `SettingsTvSplitScreen` / `TvBoxViewModel` / `SettingsCatalog`）：新增持久化字段 `vod_danmaku_source`（默认 `auto`），旧配置缺键或非法值回退自动；手机与电视设置页均可切换，并接入搜索索引与偏离统计。
+- 回归测试：新增 `VodDanmakuParserTest`（公共弹幕库数组/颜色/礼仪过滤/404、XML 颜色、对象 JSON 兼容、`{url}`/`{urlMd5}` 占位符）与 `VodDanmakuSourceTest`，补充设置持久化/迁移/设置目录搜索与偏离统计用例；本地静态门禁与 GitHub Actions 编译、单测、lint、Release 构建全部重新执行。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.168`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.167
 
 **你会感觉到**：

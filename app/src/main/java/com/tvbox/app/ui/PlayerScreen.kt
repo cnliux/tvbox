@@ -83,6 +83,7 @@ import com.tvbox.app.domain.PlaybackResumeAnchor
 import com.tvbox.app.domain.PlaybackFailureKind
 import com.tvbox.app.domain.PlaybackWatchdog
 import com.tvbox.app.domain.PlayerEnterOrientation
+import com.tvbox.app.domain.VodDanmakuSource
 import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.resolvePortraitVideoScaleMode
@@ -2259,16 +2260,27 @@ fun PlayerScreen(
         // 共享层按引用做的 remember 缓存会全部失效，控件树（顶栏/面板/功能行）每 tick 白白重组。
         // 这里显式记忆：lambda 只捕获 remember 的稳定实例与 by-remember 委托变量，
         // key 覆盖所有影响文案/语义的取值，取值变化时才重建。
-        // 点播弹幕（FongMi danmaku 接口）：仅当订阅配置了弹幕模板时开放按钮。
-        // 开启后按当前集加载并做时间轴同步；模板无占位符则按规范走后端 POST 表单。
-        val danmakuTemplate = state.webTvDanmakuTemplate
+        // 点播弹幕：自动=订阅模板优先、未配置时回退公共弹幕库 danmu.zxz.ee；
+        // 公共弹幕库=始终 danmu.zxz.ee；关闭=不展示弹幕入口。
+        val danmakuSource = state.appSettings.vodDanmakuSource
+        val subscriptionDanmakuTemplate = state.webTvDanmakuTemplate
+        val danmakuTemplate = when (danmakuSource) {
+            VodDanmakuSource.Off -> ""
+            VodDanmakuSource.PublicLibrary -> VodDanmakuClient.PUBLIC_LIBRARY_TEMPLATE
+            VodDanmakuSource.Auto -> subscriptionDanmakuTemplate.ifBlank { VodDanmakuClient.PUBLIC_LIBRARY_TEMPLATE }
+        }
         // FongMi sites[].danmaku=0：该站停用弹幕自动搜索，不开放弹幕入口。
         val siteDanmakuAllowed = state.appSettings.customVideoApiLines
             .firstOrNull { it.id == movie.apiLineId }
             ?.baseUrl
             ?.let { com.tvbox.app.spider.SpiderSourceCodec.decode(it) }
             ?.danmaku != 0
-        val danmakuAvailable = danmakuTemplate.isNotBlank() && siteDanmakuAllowed
+        // {url}/{urlMd5} 取当前集播放链接（解包 tvbox-play 包装后的真实地址）。
+        val danmakuVideoUrl = com.tvbox.app.spider.PlaybackPlayUrl.unwrap(
+            source.episodes[currentEpisodeIndex].url,
+        )
+        val danmakuAvailable = danmakuTemplate.isNotBlank() && siteDanmakuAllowed &&
+            (!VodDanmakuClient.requiresVideoUrl(danmakuTemplate) || danmakuVideoUrl.isNotBlank())
         // {episode} 占位符：取当前集序号（第 1 集为 1），与 TVBox 生态常见编号习惯一致。
         val danmakuEpisode = currentEpisodeIndex + 1
         var danmakuEnabled by remember(movie.apiLineId, movie.id, currentEpisodeIndex) { mutableStateOf(false) }
@@ -2278,9 +2290,14 @@ fun PlayerScreen(
             mutableStateOf<List<com.tvbox.app.data.VodDanmakuMessage>>(emptyList())
         }
         // 加载当前集弹幕：仅在用户开启时拉取一次，失败则静默关闭不打断播放。
-        LaunchedEffect(danmakuEnabled, danmakuTemplate, movie.name, danmakuEpisode) {
+        LaunchedEffect(danmakuEnabled, danmakuTemplate, movie.name, danmakuEpisode, danmakuVideoUrl) {
             if (!danmakuEnabled || danmakuTemplate.isBlank()) return@LaunchedEffect
-            com.tvbox.app.data.VodDanmakuClient.load(danmakuTemplate, movie.name, danmakuEpisode.toString())
+            com.tvbox.app.data.VodDanmakuClient.load(
+                danmakuTemplate,
+                movie.name,
+                danmakuEpisode.toString(),
+                danmakuVideoUrl,
+            )
                 .collect { result ->
                     danmakuMessages = when (result) {
                         is com.tvbox.app.data.VodDanmakuResult.Success -> result.messages

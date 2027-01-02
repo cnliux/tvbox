@@ -1982,6 +1982,12 @@ class TvBoxViewModel(
         commitSettings(_state.value.appSettings.copy(playerEnterOrientation = orientation))
     }
 
+    /** 点播弹幕来源：自动（订阅优先/公共库兜底）、公共弹幕库、关闭。 */
+    fun updateVodDanmakuSource(source: com.tvbox.app.domain.VodDanmakuSource) {
+        if (_state.value.appSettings.vodDanmakuSource == source) return
+        commitSettings(_state.value.appSettings.copy(vodDanmakuSource = source))
+    }
+
     /** 解码策略：写入 AppSettings 后由共享播放宿主按新策略重建播放器。 */
     fun updateDecoderStrategy(strategy: com.tvbox.app.domain.DecoderStrategy) {
         val settings = _state.value.appSettings.copy(decoderStrategy = strategy)
