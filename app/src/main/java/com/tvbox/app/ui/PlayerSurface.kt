@@ -40,6 +40,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.tvbox.app.domain.PlaybackFailureKind
 import com.tvbox.app.domain.VideoScaleMode
+import kotlin.math.roundToInt
 
 /**
  * 共享播放画面：四个播放页只传播放器与画面比例，不再各写一份 PlayerView 配置。
@@ -54,6 +55,8 @@ internal fun PlayerSurface(
     resizeMode: VideoScaleMode,
     showBuffering: Boolean = true,
     posterUrl: String? = null,
+    /** 竖屏全屏时字幕距底部的额外留白（dp），避免被底部控制栏遮挡；控件收起时由页面调小。 */
+    subtitleBottomPaddingDp: Int = 0,
     configure: (PlayerView) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -64,6 +67,7 @@ internal fun PlayerSurface(
     val subtitleStyle = SubtitleStyleController.style
     var appliedResizeMode by remember { mutableStateOf(resizeMode) }
     var appliedSubtitleStyle by remember { mutableStateOf(subtitleStyle) }
+    var appliedSubtitleBottomPadding by remember { mutableStateOf(subtitleBottomPaddingDp) }
     var appliedShowBuffering by remember { mutableStateOf(showBuffering) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -126,6 +130,7 @@ internal fun PlayerSurface(
                 applyVideoScaleMode(resizeMode)
                 // #149/#364：字幕样式只作用于 SubtitleView，不重建 ExoPlayer、不打断播放。
                 applySubtitleStyle(subtitleStyle)
+                applySubtitleBottomPadding(subtitleBottomPaddingDp)
                 configure(this)
             }
         },
@@ -138,6 +143,10 @@ internal fun PlayerSurface(
             if (appliedSubtitleStyle != subtitleStyle) {
                 view.applySubtitleStyle(subtitleStyle)
                 appliedSubtitleStyle = subtitleStyle
+            }
+            if (appliedSubtitleBottomPadding != subtitleBottomPaddingDp) {
+                view.applySubtitleBottomPadding(subtitleBottomPaddingDp)
+                appliedSubtitleBottomPadding = subtitleBottomPaddingDp
             }
             if (appliedShowBuffering != showBuffering) {
                 view.setShowBuffering(
@@ -204,6 +213,22 @@ private fun PlayerView.applySubtitleStyle(style: SubtitleViewStyle) {
         ),
     )
     subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * style.fontSizeScale)
+}
+
+/** 只调整字幕视图底部内边距，让竖屏全屏字幕浮在底栏上方；控件隐藏时页面会传入更小值。 */
+@OptIn(UnstableApi::class)
+private fun PlayerView.applySubtitleBottomPadding(paddingDp: Int) {
+    val subtitleView = subtitleView ?: return
+    val density = subtitleView.resources.displayMetrics.density
+    val bottomPx = (paddingDp.coerceAtLeast(0) * density).roundToInt()
+    if (subtitleView.paddingBottom != bottomPx) {
+        subtitleView.setPadding(
+            subtitleView.paddingLeft,
+            subtitleView.paddingTop,
+            subtitleView.paddingRight,
+            bottomPx,
+        )
+    }
 }
 
 /** 播放状态表达：加载中 / 三类失败（取流失败、建源后未出帧、出帧后卡死）。 */

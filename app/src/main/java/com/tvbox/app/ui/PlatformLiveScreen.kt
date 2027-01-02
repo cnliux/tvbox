@@ -979,14 +979,18 @@ private fun PlatformLivePlayerScreen(
     if (isMobile) {
         // 手机模式直播播放页沉浸全屏，退出时恢复系统栏与屏幕方向。
         FullscreenWhilePlayingPageVisible(activity)
-        // 手机端进播放页直接横屏全屏，跳过竖屏小窗：参照 PlayerScreen 的进入锁向方式。
+        // 默认进播放页直接横屏全屏（跳过竖屏小窗）；设置「进入播放器方向」选竖屏时改为竖屏进入。
         // 锁向放在独立 DisposableEffect 里：onDispose 恢复 initialRequestedOrientation，
         // 即使用户在播放中途用方向按钮切回竖屏，退出仍回到进入前的方向设置。
-        DisposableEffect(activity) {
-            if (activity != null &&
-                activity.requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            ) {
-                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val enterOrientation = state.appSettings.playerEnterOrientation
+        val entryOrientation = when (enterOrientation) {
+            com.tvbox.app.domain.PlayerEnterOrientation.Portrait ->
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        DisposableEffect(activity, entryOrientation) {
+            if (activity != null && activity.requestedOrientation != entryOrientation) {
+                activity.requestedOrientation = entryOrientation
             }
             onDispose { }
         }

@@ -11,6 +11,18 @@ fun AppSettings.resolveVideoScaleMode(contentKey: String?): VideoScaleMode {
     return VideoScaleMode.entries.firstOrNull { it.storageKey == stored } ?: videoScaleMode
 }
 
+/**
+ * 手机竖屏播放器的画面比例：未按内容单独记忆且全局仍为默认 Fit 时改用「裁剪铺满」，
+ * 让点播竖屏全屏与电视直播上半屏画面铺满；用户手动选过比例或显式改了全局比例则尊重原值。
+ */
+fun AppSettings.resolvePortraitVideoScaleMode(contentKey: String?): VideoScaleMode {
+    val stored = contentKey?.let { contentVideoScaleModes[it] }
+    if (stored != null) {
+        return VideoScaleMode.entries.firstOrNull { it.storageKey == stored } ?: videoScaleMode
+    }
+    return if (videoScaleMode == VideoScaleMode.Fit) VideoScaleMode.Zoom else videoScaleMode
+}
+
 /** 覆盖表上限：每集/每频道手动切一次比例都会新增一条，不加约束会让 SharedPreferences 无限膨胀。 */
 private const val MAX_CONTENT_VIDEO_SCALE_ENTRIES = 200
 

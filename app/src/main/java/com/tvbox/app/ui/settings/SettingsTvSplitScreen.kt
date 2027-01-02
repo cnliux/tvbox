@@ -90,6 +90,7 @@ import com.tvbox.app.domain.ThemeAccent
 import com.tvbox.app.domain.audioOutputModeLabel
 import com.tvbox.app.domain.PLAYER_SPEED_STEPS
 import com.tvbox.app.domain.PlayerControlLayout
+import com.tvbox.app.domain.PlayerEnterOrientation
 import com.tvbox.app.domain.PlayerSurface
 import com.tvbox.app.domain.ParentalLock
 import com.tvbox.app.domain.effectiveKidsLockPinHash
@@ -767,6 +768,15 @@ private fun TvPlaybackDetail(
     }
     TvSettingsGroupGap()
     TvASection("画面 · 音频 · 系统") {
+        TvAChoiceChipsRow(
+            title = "进入播放器方向",
+            subtitle = "手机模式生效：" + state.appSettings.playerEnterOrientation.description,
+            options = PlayerEnterOrientation.entries,
+            selected = state.appSettings.playerEnterOrientation,
+            label = { it.displayName },
+            onSelect = actions::updatePlayerEnterOrientation,
+        )
+        SettingsGroupDivider()
         TvAChoiceChipsRow(
             title = "画面比例",
             subtitle = "全局默认；播放时可按片源单独记忆",

@@ -2,6 +2,7 @@ package com.tvbox.app.data
 
 import com.tvbox.app.domain.DecoderStrategy
 import com.tvbox.app.domain.DeviceMode
+import com.tvbox.app.domain.PlayerEnterOrientation
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.VideoScaleMode
@@ -52,6 +53,7 @@ class LegacySettingsSnapshotTest {
                 SettingsStorageKeys.CHECK_UPDATES_ON_STARTUP to false,
                 SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH to false,
                 SettingsStorageKeys.VIDEO_SCALE_MODE to VideoScaleMode.Zoom.storageKey,
+                SettingsStorageKeys.PLAYER_ENTER_ORIENTATION to PlayerEnterOrientation.Portrait.storageKey,
                 SettingsStorageKeys.DECODER_STRATEGY to DecoderStrategy.HardwareOnly.storageKey,
                 SettingsStorageKeys.DEVICE_MODE to DeviceMode.Mobile.storageKey,
                 SettingsStorageKeys.LIVE_SOURCE_DEFAULT_GROUP to "央视",
@@ -87,6 +89,7 @@ class LegacySettingsSnapshotTest {
         assertEquals(false, settings.checkUpdatesOnStartup)
         assertEquals(false, settings.playbackAgentAutoSwitchEnabled)
         assertEquals(VideoScaleMode.Zoom, settings.videoScaleMode)
+        assertEquals(PlayerEnterOrientation.Portrait, settings.playerEnterOrientation)
         assertEquals(DecoderStrategy.HardwareOnly, settings.decoderStrategy)
         assertEquals(DeviceMode.Mobile, settings.deviceMode)
         assertEquals("央视", settings.liveSourceDefaultGroup)
@@ -190,12 +193,14 @@ class LegacySettingsSnapshotTest {
                 SettingsStorageKeys.THEME to "no-such-theme",
                 SettingsStorageKeys.FONT_SCALE to "huge",
                 SettingsStorageKeys.VIDEO_SCALE_MODE to "stretch",
+                SettingsStorageKeys.PLAYER_ENTER_ORIENTATION to "sideways",
                 SettingsStorageKeys.DECODER_STRATEGY to "software",
                 SettingsStorageKeys.DEVICE_MODE to "tablet",
             ),
         )
         assertEquals(TvFontScale.Normal, settings.fontScale)
         assertEquals(VideoScaleMode.Fit, settings.videoScaleMode)
+        assertEquals(PlayerEnterOrientation.Default, settings.playerEnterOrientation)
         assertEquals(DecoderStrategy.Auto, settings.decoderStrategy)
         assertEquals(DeviceMode.Auto, settings.deviceMode)
     }

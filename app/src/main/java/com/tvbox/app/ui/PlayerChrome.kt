@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -607,6 +609,8 @@ internal fun PlayerChrome(
     fade: Boolean = false,
     /** TV 布局是否渲染可聚焦底部控制栏；平台直播 TV 改用纯遥控快捷键+设置面板。 */
     showTvControlBar: Boolean = true,
+    /** 触摸布局底栏是否避让底部系统栏；电视直播竖屏播放器只占上半屏时应关闭，避免底栏被抬高。 */
+    bottomSafeInset: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -638,6 +642,7 @@ internal fun PlayerChrome(
                     onIntroSkip = onIntroSkip,
                     onOutroSkip = onOutroSkip,
                     statusContent = statusContent,
+                    bottomSafeInset = bottomSafeInset,
                     modifier = modifier,
                 )
             } else {
@@ -965,6 +970,7 @@ private fun PlayerChromeTouch(
     onIntroSkip: (Int) -> Unit,
     onOutroSkip: (Int) -> Unit,
     statusContent: (@Composable RowScope.() -> Unit)?,
+    bottomSafeInset: Boolean,
     modifier: Modifier,
 ) {
     // v1.0.69 双端按钮样式统一后不再区分宽窄布局：功能行统一为 TV 同款
@@ -1023,7 +1029,13 @@ private fun PlayerChromeTouch(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .then(
+                    if (bottomSafeInset) {
+                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                    } else {
+                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    },
+                )
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))),
                 ),
             color = Color.Transparent,

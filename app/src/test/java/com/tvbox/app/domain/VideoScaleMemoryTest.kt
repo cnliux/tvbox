@@ -18,6 +18,26 @@ class VideoScaleMemoryTest {
     }
 
     @Test
+    fun portraitDefaultsToZoomWhenGlobalIsFit() {
+        val defaults = AppSettings()
+
+        assertEquals(VideoScaleMode.Zoom, defaults.resolvePortraitVideoScaleMode(movieKey))
+        assertEquals(VideoScaleMode.Zoom, defaults.resolvePortraitVideoScaleMode(null))
+        // 横屏仍沿用全局默认 Fit。
+        assertEquals(VideoScaleMode.Fit, defaults.resolveVideoScaleMode(movieKey))
+    }
+
+    @Test
+    fun portraitRespectsExplicitOverrideAndNonDefaultGlobal() {
+        val explicitFit = AppSettings()
+            .withContentVideoScaleMode(movieKey, VideoScaleMode.Fit)
+        assertEquals(VideoScaleMode.Fit, explicitFit.resolvePortraitVideoScaleMode(movieKey))
+
+        val global4x3 = AppSettings(videoScaleMode = VideoScaleMode.Ratio4_3)
+        assertEquals(VideoScaleMode.Ratio4_3, global4x3.resolvePortraitVideoScaleMode(movieKey))
+    }
+
+    @Test
     fun contentOverrideWinsOverGlobalDefault() {
         val settings = AppSettings(videoScaleMode = VideoScaleMode.Fit)
             .withContentVideoScaleMode(movieKey, VideoScaleMode.Fill)

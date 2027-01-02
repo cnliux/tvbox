@@ -124,6 +124,7 @@ import com.tvbox.app.domain.effectiveKidsLockPinHash
 import com.tvbox.app.domain.PLAYER_SPEED_STEPS
 import com.tvbox.app.domain.PerSourceTimeout
 import com.tvbox.app.domain.PlayerControlLayout
+import com.tvbox.app.domain.PlayerEnterOrientation
 import com.tvbox.app.domain.PlayerSurface
 import com.tvbox.app.domain.QuantitySetting
 import com.tvbox.app.domain.QuantitySettings
@@ -1349,6 +1350,15 @@ private fun PlaybackDetail(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
     SettingsGroupGap()
     ASection("画面与音频") {
+        AChoiceChipsRow(
+            title = "进入播放器方向",
+            subtitle = state.appSettings.playerEnterOrientation.description,
+            options = PlayerEnterOrientation.entries,
+            selected = state.appSettings.playerEnterOrientation,
+            label = { it.displayName },
+            onSelect = actions::updatePlayerEnterOrientation,
+        )
+        SettingsGroupDivider()
         AChoiceChipsRow(
             title = "画面比例",
             subtitle = "全局默认；播放时可按片源单独记忆",

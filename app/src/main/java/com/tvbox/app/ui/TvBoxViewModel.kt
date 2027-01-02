@@ -1976,6 +1976,12 @@ class TvBoxViewModel(
         commitSettings(settings)
     }
 
+    /** 进入播放器默认横竖屏；Default 保持点播/平台直播横屏、电视直播竖屏的既有行为。 */
+    fun updatePlayerEnterOrientation(orientation: com.tvbox.app.domain.PlayerEnterOrientation) {
+        if (_state.value.appSettings.playerEnterOrientation == orientation) return
+        commitSettings(_state.value.appSettings.copy(playerEnterOrientation = orientation))
+    }
+
     /** 解码策略：写入 AppSettings 后由共享播放宿主按新策略重建播放器。 */
     fun updateDecoderStrategy(strategy: com.tvbox.app.domain.DecoderStrategy) {
         val settings = _state.value.appSettings.copy(decoderStrategy = strategy)

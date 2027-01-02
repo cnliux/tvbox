@@ -14,6 +14,7 @@ import com.tvbox.app.domain.LiveSourceMeta
 import com.tvbox.app.domain.DirectTuneTimeout
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
 import com.tvbox.app.domain.PerSourceTimeout
+import com.tvbox.app.domain.PlayerEnterOrientation
 import com.tvbox.app.domain.PlayerBrightnessSetting
 import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.domain.QuantitySetting
@@ -65,6 +66,7 @@ internal object SettingsStorageKeys {
     const val CHECK_UPDATES_ON_STARTUP = "check_updates_on_startup"
     const val PLAYBACK_AGENT_AUTO_SWITCH = "playback_agent_auto_switch"
     const val VIDEO_SCALE_MODE = "video_scale_mode"
+    const val PLAYER_ENTER_ORIENTATION = "player_enter_orientation"
     const val PLAYER_SPEED = "player_speed"
     const val DECODER_STRATEGY = "decoder_strategy"
     const val LIVE_REMOTE_DIRECTION_MAPPING = "live_remote_direction_mapping"
@@ -250,6 +252,9 @@ internal fun readLegacySettings(
         checkUpdatesOnStartup = boolean(SettingsStorageKeys.CHECK_UPDATES_ON_STARTUP, true),
         playbackAgentAutoSwitchEnabled = boolean(SettingsStorageKeys.PLAYBACK_AGENT_AUTO_SWITCH, AppSettings().playbackAgentAutoSwitchEnabled),
         videoScaleMode = VideoScaleMode.fromStorageKey(string(SettingsStorageKeys.VIDEO_SCALE_MODE, "")),
+        playerEnterOrientation = PlayerEnterOrientation.fromStorageKey(
+            string(SettingsStorageKeys.PLAYER_ENTER_ORIENTATION, ""),
+        ),
         decoderStrategy = DecoderStrategy.fromStorageKey(
             string(SettingsStorageKeys.DECODER_STRATEGY, DecoderStrategy.Auto.storageKey),
         ),

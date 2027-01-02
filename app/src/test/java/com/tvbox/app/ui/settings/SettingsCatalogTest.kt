@@ -3,6 +3,7 @@ package com.tvbox.app.ui.settings
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.HistoryLayout
 import com.tvbox.app.domain.LiveRemoteDirectionMapping
+import com.tvbox.app.domain.PlayerEnterOrientation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,6 +61,10 @@ class SettingsCatalogTest {
         val search = AppSettings(hotWordCount = 30, searchSuggestionCount = 8)
         assertEquals(2, settingsCategoryDeviationCount(SettingsCategory.Search, search))
 
+        val orientation = AppSettings(playerEnterOrientation = PlayerEnterOrientation.Portrait)
+        assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.Playback, orientation))
+        assertEquals(1, settingsDeviationCount(orientation))
+
         val grid = AppSettings(videoGridColumns = 4, platformLiveGridColumns = 6)
         assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.General, grid))
         assertEquals(1, settingsCategoryDeviationCount(SettingsCategory.Live, grid))
@@ -93,6 +98,7 @@ class SettingsCatalogTest {
         assertTrue(combined.any { it.title == "跳过片头" && it.category == SettingsCategory.Playback })
         assertTrue(searchSettingsIndex("封面 列数").any { it.category == SettingsCategory.General })
         assertTrue(searchSettingsIndex("平台直播 房间").any { it.category == SettingsCategory.Live })
+        assertTrue(searchSettingsIndex("进入播放器 方向").any { it.category == SettingsCategory.Playback })
         assertTrue(searchSettingsIndex("不存在的关键词xyz").isEmpty())
     }
 

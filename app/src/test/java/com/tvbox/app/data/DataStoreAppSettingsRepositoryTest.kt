@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.CustomVideoApiLine
 import com.tvbox.app.domain.DeviceMode
+import com.tvbox.app.domain.PlayerEnterOrientation
 import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.domain.QuantitySettings
 import com.tvbox.app.domain.TvFontScale
@@ -227,6 +228,7 @@ class DataStoreAppSettingsRepositoryTest {
             checkUpdatesOnStartup = false,
             playbackAgentAutoSwitchEnabled = false,
             videoScaleMode = VideoScaleMode.Zoom,
+            playerEnterOrientation = PlayerEnterOrientation.Landscape,
             deviceMode = DeviceMode.Television,
             liveSourceDefaultGroup = "央视",
             mobileOnboarded = true,

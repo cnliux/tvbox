@@ -1,3 +1,22 @@
+## v1.0.167
+
+**你会感觉到**：
+
+- 手机电视直播竖屏改成上半屏播放器（占屏幕 50% 高度，画面铺满）+ 下半屏「频道与节目单」：每行直接显示台标、频道名/分组、当前节目与时间进度、下一档节目，点行换台、星标收藏，分组筛选（全部/★收藏/各分组）常驻；上一台/下一台和点行换台会自动滚到当前行，当前行红底并标「播放中」。独立 EPG 区、相关频道区和竖屏重复的「频道管理」入口已移除，线路胶囊与「重新测速」保留在播放器下方。
+- 手机点播竖屏为全屏画面：默认「裁剪铺满」整屏，字幕浮在底栏上方并在控件收起时下移；点「画面」或设置里的画面比例仍可切回原始比例、16:9、4:3、1:1、21:9、9:16、拉伸铺满。
+- 设置 → 播放与画面新增「进入播放器方向」：默认保持现状（点播/平台直播横屏、电视直播竖屏），可选竖屏或横屏，进入点播、电视直播、平台直播时按所选方向打开，播放中仍可用全屏按钮临时切换。
+
+### 改进
+
+- 手机电视直播竖屏布局（`MobileLiveScreen`）：播放器 `weight(0.5f)` 固定占上半屏，下半屏线路胶囊 + 「频道与节目单」头部 + 分组筛选 + 频道/EPG 合并列表；列表按当前时刻计算当前节目进度条与下一档节目，分组/收藏筛选与滚动状态在横竖屏切换间保留；竖屏底栏不再叠加底部系统栏 inset，避免半屏播放器底栏被抬高。
+- 手机点播竖屏（`PlayerScreen` / `PlayerSurface` / `VideoScaleMemory`）：新增 `resolvePortraitVideoScaleMode`，未按内容单独记忆且全局为默认 Fit 时在竖屏使用 Zoom 裁剪铺满；`PlayerSurface` 支持字幕底部留白，控件显示/收起时在 168dp/92dp 间切换。
+- 进入播放器方向设置（`PlayerEnterOrientation` / `AppSettings` / `SettingsPreferencesCodec` / `LegacySettingsSnapshot` / `SettingsMobileScreen` / `SettingsTvSplitScreen` / `TvBoxViewModel`）：新增持久化字段 `player_enter_orientation`（默认 `default`），并接入点播、手机电视直播、手机平台直播的进入方向；旧配置缺键或非法值回退默认。
+- 回归测试：新增 `PlayerEnterOrientationTest`、竖屏画面比例单测，补充设置持久化/迁移/设置目录搜索与偏离统计用例；本地静态门禁与 GitHub Actions 编译、单测、lint、Release 构建全部重新执行。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.167`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.166
 
 **你会感觉到**：

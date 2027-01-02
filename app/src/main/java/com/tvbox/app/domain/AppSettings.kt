@@ -44,6 +44,11 @@ data class AppSettings(
     val autoRefreshSourcesEnabled: Boolean = true,
     val playbackAgentAutoSwitchEnabled: Boolean = false,
     val videoScaleMode: VideoScaleMode = VideoScaleMode.Fit,
+    /**
+     * 进入播放器时的默认横竖屏。Default 保持既有习惯（点播/平台直播横屏、电视直播竖屏）；
+     * Portrait/Landscape 让手机模式下的点播、电视直播、平台直播统一按所选方向进入，播放中仍可手动切换。
+     */
+    val playerEnterOrientation: PlayerEnterOrientation = PlayerEnterOrientation.Default,
     /** 播放倍速（持久化）：默认 1.0，区间见 [PlayerSpeedSetting]。 */
     val playerSpeed: Float = PlayerSpeedSetting.Default,
     /**
@@ -908,6 +913,22 @@ fun AppSettings.effectiveDecoderStrategy(deviceModel: String = android.os.Build.
         .map { it.trim() }
         .any { prefix -> prefix.isNotEmpty() && deviceModel.startsWith(prefix, ignoreCase = true) }
     return if (matched) DecoderStrategy.HardwareOnly else decoderStrategy
+}
+
+enum class PlayerEnterOrientation(
+    val storageKey: String,
+    val displayName: String,
+    val description: String,
+) {
+    Default("default", "默认", "保持现状：点播/平台直播横屏，电视直播竖屏"),
+    Portrait("portrait", "竖屏", "进入播放器默认竖屏，播放中仍可切横屏"),
+    Landscape("landscape", "横屏", "进入播放器默认横屏，播放中仍可切竖屏"),
+    ;
+
+    companion object {
+        fun fromStorageKey(value: String?): PlayerEnterOrientation =
+            entries.firstOrNull { it.storageKey == value } ?: Default
+    }
 }
 
 enum class VideoScaleMode(

@@ -4,6 +4,7 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.view.WindowManager
@@ -48,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,8 +82,10 @@ import com.tvbox.app.domain.PlaybackIssueNotice
 import com.tvbox.app.domain.PlaybackResumeAnchor
 import com.tvbox.app.domain.PlaybackFailureKind
 import com.tvbox.app.domain.PlaybackWatchdog
+import com.tvbox.app.domain.PlayerEnterOrientation
 import com.tvbox.app.domain.PlayerSpeedSetting
 import com.tvbox.app.domain.VideoScaleMode
+import com.tvbox.app.domain.resolvePortraitVideoScaleMode
 import com.tvbox.app.domain.resolveVideoScaleMode
 import com.tvbox.app.domain.vodVideoScaleKey
 import com.tvbox.app.domain.SlowBufferReason
@@ -140,6 +144,7 @@ fun PlayerScreen(
     // 不能因为设备带触摸屏（平板/模拟器/触屏盒子）被 hasTouch 抢回手机布局。
     val isMobile = state.effectiveDeviceMode == DeviceMode.Mobile
     val isTelevision = !isMobile
+    val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     // 播放器相关偏好：统一在本页取值，避免每个回调各读一份 state 造成口径漂移。
     val playbackSettings = state.appSettings
     val gesturesEnabled = playbackSettings.playerGesturesEnabled
@@ -211,7 +216,11 @@ fun PlayerScreen(
         movieId = movie.id.toString(),
         episodeIndex = player.currentMediaItemIndex.coerceAtLeast(0),
     )
-    val videoScaleMode = state.appSettings.resolveVideoScaleMode(videoScaleContentKey)
+    val videoScaleMode = if (isPortrait) {
+        state.appSettings.resolvePortraitVideoScaleMode(videoScaleContentKey)
+    } else {
+        state.appSettings.resolveVideoScaleMode(videoScaleContentKey)
+    }
     // 字幕轨道按"影片 + 集"记忆：首次轨道就绪时应用一次，用户手动切换后不再覆盖。
     var subtitleMemoryApplied by remember(movie.apiLineId, movie.id, videoScaleContentKey, player) { mutableStateOf(false) }
     LaunchedEffect(player, videoScaleContentKey, playerTracks.subtitleTracks) {
@@ -1179,9 +1188,12 @@ fun PlayerScreen(
 
     // 手机点播进入播放页默认直接横屏（跟随传感器，180° 可翻转）；「⛶」按钮在
     // 横/竖之间切换，退出恢复进入前的方向设置。
+    // 设置「进入播放器方向」选竖屏时首帧直接以竖屏进入，选横屏/默认仍保持既有横屏行为。
     // 内嵌模式下不强制任何方向（详情页保持竖屏），方向仅在全屏 Player 屏处理。
     // manualPortrait 声明在块外：内嵌模式「⛶」回调仍需引用（仅全屏屏内修改）。
-    var manualPortrait by remember { mutableStateOf(false) }
+    var manualPortrait by remember {
+        mutableStateOf(!isTelevision && playbackSettings.playerEnterOrientation == PlayerEnterOrientation.Portrait)
+    }
     run {
         LaunchedEffect(activity, isTelevision, manualPortrait) {
             val requested = when {
@@ -1949,6 +1961,12 @@ fun PlayerScreen(
             resizeMode = videoScaleMode,
             showBuffering = false,
             posterUrl = effectivePosterUrl,
+            // 竖屏全屏：字幕浮在底栏上方；控件收起时下移，避免常驻遮挡画面。
+            subtitleBottomPaddingDp = if (isMobile && isPortrait) {
+                if (chrome.visible) 168 else 92
+            } else {
+                0
+            },
             configure = { view ->
                 // 电视模式不挂触摸监听；手机端即使关闭手势也要保留单击唤出/收起控制栏。
                 // 手势开关只关闭拖动/双击/长按等动作，单击唤出控件始终可用。
