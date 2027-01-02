@@ -229,10 +229,12 @@ private fun LivePlayerScreen(
         delayMs = 60L,
         retries = 3,
     )
+    var focusRestoreNonce by remember { mutableIntStateOf(0) }
 
     // 浮层关闭后的焦点恢复：失败卡在场时优先回到「重试」，避免把焦点落回根节点导致确认键失效。
     fun restorePlayerFocus() {
         if (!isTelevision) return
+        focusRestoreNonce++
         if (streamBlocked && runCatching { blockedRetryFocus.requestFocus() }.getOrDefault(false)) return
         runCatching { playerFocusRequester.requestFocus() }
     }
@@ -697,15 +699,24 @@ private fun LivePlayerScreen(
     }
 
     // 线路兜底用尽后把遥控焦点移到「重试」，恢复后交还播放器。
-    LaunchedEffect(streamBlocked) {
+    // 浮层关闭或失败卡稍后出现时也要重新触发，不能只在 streamBlocked 变化时跑一次。
+    LaunchedEffect(
+        streamBlocked,
+        focusRestoreNonce,
+        channelListVisible,
+        showLineControl,
+        showSourceControl,
+        showUrlOverlay,
+    ) {
         if (!isTelevision) return@LaunchedEffect
         // 浮层打开时容错卡不得抢焦，否则用户正在操作的浮层会突然失去响应。
         if (channelListVisible || showLineControl || showSourceControl || showUrlOverlay) return@LaunchedEffect
         val target = if (streamBlocked) blockedRetryFocus else playerFocusRequester
         for (attempt in 0..4) {
-            if (runCatching { target.requestFocus() }.getOrDefault(false)) break
+            if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
             withFrameNanos { }
         }
+        if (streamBlocked) runCatching { playerFocusRequester.requestFocus() }
     }
 
     // ViewModel 侧的容错/订阅切换结果通过 liveNotice 下发，这里统一转成轻提示并消费。
@@ -762,8 +773,8 @@ private fun LivePlayerScreen(
         LiveRemoteKeyRouter(
             // 电视直播源没有虎牙/斗鱼站点语义，续流提示在这里不会触发。
             isContinuitySource = { false },
-            // DIYP 形态无 PlayerChrome：全屏 BACK 直接退出直播页（下方 BackHandler 兜底）。
-            exitLiveOnBackInFullscreen = false,
+            // 全屏 BACK 在根预览层直接退出：焦点节点会先消费一次 BACK 清焦点，交给 BackHandler 会要按两次。
+            exitLiveOnBackInFullscreen = true,
             // 方向键语义由用户在设置里选（默认上下换台 / 左右切线路，可切回左右换台）。
             directionMapping = remoteDirectionMapping,
             // 失败卡在场时确认键交给「重试 / 下一台」按钮。

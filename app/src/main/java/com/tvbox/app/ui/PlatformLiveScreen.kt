@@ -1616,7 +1616,10 @@ private fun PlatformLivePlayerScreen(
             if (lineControlWasOpen) {
                 lineControlWasOpen = false
                 // 关闭浮层后焦点回到播放器根节点，避免焦点遗留在已移除的候选行上。
-                runCatching { playerFocusRequester.requestFocus() }
+                for (attempt in 0..4) {
+                    if (runCatching { playerFocusRequester.requestFocus() }.getOrDefault(false)) break
+                    withFrameNanos { }
+                }
             }
             return@LaunchedEffect
         }
@@ -1624,13 +1627,20 @@ private fun PlatformLivePlayerScreen(
         val target = stream?.safeActiveCandidateIndex ?: 0
         val bounded = target.coerceIn(0, (stream?.candidates?.lastIndex ?: 0).coerceAtLeast(0))
         lineListState.scrollToItem(bounded)
-        runCatching { lineFocusRequester.requestFocus() }
+        // scrollToItem 后行节点可能尚未挂载，逐帧重试避免首焦静默失败。
+        for (attempt in 0..4) {
+            withFrameNanos { }
+            if (runCatching { lineFocusRequester.requestFocus() }.getOrDefault(false)) break
+        }
     }
     LaunchedEffect(showRoomList) {
         if (!showRoomList) {
             // 节目列表（确认键浮层）关闭后焦点同样回到播放器根节点，
             // 否则焦点遗留在已移除的列表项上，遥控器 OK/上下键全部失效。
-            runCatching { playerFocusRequester.requestFocus() }
+            for (attempt in 0..4) {
+                if (runCatching { playerFocusRequester.requestFocus() }.getOrDefault(false)) break
+                withFrameNanos { }
+            }
         }
     }
 

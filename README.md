@@ -5,7 +5,7 @@
 
 应用本身不内置任何影视源或直播源，只提供播放、解析、管理与同步能力；用户通过订阅地址或配置文件导入自己的源。
 
-构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.162` / `20162`；
+构建版本见 `app/build.gradle.kts` 的 `TVBOX_VERSION_NAME` / `TVBOX_VERSION_CODE`，当前为 `1.0.163` / `20163`；
 用户实际收到的版本以仓库根目录 `update.json` 为准。Release 仅保留 `arm64-v8a` 原生库，
 并启用 R8 full mode 与资源压缩。
 

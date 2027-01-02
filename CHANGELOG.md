@@ -1,3 +1,23 @@
+## v1.0.163
+
+**你会感觉到**：
+
+- 电视直播线路浮层里，从当前线路按「下」可以移动到快退/快进以及收藏、解码、复制 URL、查看 URL、重新测速、订阅、关闭等按钮；直播源浮层同样可以从源行移动到「测试直播源」「关闭」。
+- 电视直播 URL 浮层打开后焦点真正落在「关闭」，确认键即可关闭；背景不再抢焦点，失败卡在场时关闭浮层后焦点回到「重试」。
+- 电视直播全屏播放时按一次返回即退出直播页，不再因为焦点节点先吃掉返回键而要按两次。
+- 平台直播线路浮层打开时首焦落到当前线路行，关闭后焦点稳定回到播放器。
+
+### 修复
+
+- 电视直播浮层焦点（`LiveTvChannelPanel` / `LiveRemoteKeyRouter`）：移除线路/直播源浮层遮罩上的可聚焦焦点陷阱，避免方向键从线路行/源行按下时被遮罩抢回；修正 `livePanelFocusTrap` 的 `onFocusChanged` 与 `focusable` 顺序，使 URL 浮层遮罩自身获得焦点或焦点逃逸时都会重定向到「关闭」按钮。
+- 电视直播返回与焦点恢复（`LiveScreen`）：全屏返回改由 `LiveRemoteKeyRouter` 根预览层直接退出，避免 Compose 焦点节点先消费返回键清焦点；关闭浮层统一触发 `focusRestoreNonce`，并把浮层显隐与 `streamBlocked` 一起作为回焦副作用 key，失败卡稍后出现或浮层关闭后都能把焦点交给「重试」。
+- 平台直播浮层焦点（`PlatformLiveScreen`）：线路浮层 `scrollToItem` 后逐帧重试请求当前线路行焦点；线路浮层/节目列表关闭后回焦播放器根节点同样加入逐帧重试。
+- 回归测试：沿用 `UnifiedRemoteKeyRouterTest` 根预览层 BACK 消费用例；本地静态门禁与 GitHub Actions 编译、单测、lint、Release 构建全部重新执行。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.163`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.162
 
 **你会感觉到**：

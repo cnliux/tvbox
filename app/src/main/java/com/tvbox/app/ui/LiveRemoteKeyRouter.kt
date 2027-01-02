@@ -414,12 +414,12 @@ fun Modifier.livePanelFocusTrap(
     active: Boolean,
     firstFocusRequester: FocusRequester,
 ): Modifier = this
-    .focusable(enabled = active)
     .onFocusChanged { focusState ->
         if (active && (focusState.isFocused || !focusState.hasFocus)) {
             runCatching { firstFocusRequester.requestFocus() }
         }
     }
+    .focusable(enabled = active)
 
 /** 面板恢复全屏时把焦点还给播放器根节点。 */
 @Composable

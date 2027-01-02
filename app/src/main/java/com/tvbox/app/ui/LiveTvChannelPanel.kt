@@ -772,8 +772,7 @@ internal fun LiveLineOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
-            .pointerInput(Unit) { detectTapGestures { onClose() } }
-            .livePanelFocusTrap(active = true, firstFocusRequester = focusRequester.requester),
+            .pointerInput(Unit) { detectTapGestures { onClose() } },
         contentAlignment = Alignment.Center,
     ) {
         // 返回键统一由 LiveScreen 根 BackHandler 按层级收起浮层，避免双入口互相抢占。
@@ -921,8 +920,7 @@ internal fun LiveSourceOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
-            .pointerInput(Unit) { detectTapGestures { onClose() } }
-            .livePanelFocusTrap(active = true, firstFocusRequester = focusRequester.requester),
+            .pointerInput(Unit) { detectTapGestures { onClose() } },
         contentAlignment = Alignment.Center,
     ) {
         Column(
