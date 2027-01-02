@@ -111,4 +111,27 @@ class VodDanmakuParserTest {
         assertEquals("", VodDanmakuClient.buildUrl("https://example.test/danmu", "n", "1", url))
         assertTrue(VodDanmakuClient.requiresVideoUrl(VodDanmakuClient.PUBLIC_LIBRARY_TEMPLATE))
     }
+
+    @Test
+    fun `公共弹幕库链接优先平台页并还原B站占位`() {
+        val biliPage = "https://www.bilibili.com/video/BV1GJ411x7h7"
+        assertEquals(
+            biliPage,
+            VodDanmakuClient.publicVideoUrl("80433022+BV1GJ411x7h7", "https://upos.example/dash.mpd"),
+        )
+        assertEquals(
+            biliPage,
+            VodDanmakuClient.publicVideoUrl(biliPage, "https://upos.example/dash.mpd"),
+        )
+        assertEquals(
+            "https://cdn.example.com/playlist.m3u8",
+            VodDanmakuClient.publicVideoUrl("1341726|149122", "https://cdn.example.com/playlist.m3u8"),
+        )
+        assertEquals(
+            "https://cdn.example.com/sniffed.m3u8",
+            VodDanmakuClient.publicVideoUrl("https://page.example/play", "https://cdn.example.com/sniffed.m3u8"),
+        )
+        assertTrue(VodDanmakuClient.isPlatformVideoUrl("https://v.qq.com/x/cover/abc.html"))
+        assertTrue(!VodDanmakuClient.isPlatformVideoUrl("https://cdn.example.com/a.m3u8"))
+    }
 }

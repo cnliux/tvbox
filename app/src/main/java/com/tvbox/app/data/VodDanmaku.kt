@@ -297,6 +297,47 @@ object VodDanmakuClient {
         template.contains("{url}") || template.contains("{urlMd5}")
 
     /**
+     * 选择用于弹幕匹配的视频链接：
+     * - B站 spider 占位 `aid+BV...` → 还原为 B 站视频页链接；
+     * - 原始集数地址本身是受支持的平台视频页 → 直接用原地址（比解析后的流地址更易命中）；
+     * - 否则优先用解析后的实际播放地址，解析结果缺失时退回原始地址。
+     */
+    fun publicVideoUrl(rawUrl: String, resolvedUrl: String? = null): String {
+        val raw = rawUrl.trim()
+        BILI_PLACEHOLDER_REGEX.matchEntire(raw)?.let { match ->
+            return "https://www.bilibili.com/video/${match.groupValues[1]}"
+        }
+        if (isPlatformVideoUrl(raw)) return raw
+        val resolved = resolvedUrl?.trim().orEmpty()
+        return if (resolved.startsWith("http://", ignoreCase = true) ||
+            resolved.startsWith("https://", ignoreCase = true)
+        ) {
+            resolved
+        } else {
+            raw
+        }
+    }
+
+    /** 是否为公共弹幕库支持解析的平台视频页（B站/腾讯/爱奇艺/芒果/优酷）。 */
+    fun isPlatformVideoUrl(url: String): Boolean {
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            return false
+        }
+        val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return PLATFORM_VIDEO_HOSTS.any { host == it || host.endsWith(".$it") }
+    }
+
+    private val BILI_PLACEHOLDER_REGEX = Regex("""^\d+\+(BV[0-9A-Za-z]+)$""")
+    private val PLATFORM_VIDEO_HOSTS = listOf(
+        "bilibili.com",
+        "b23.tv",
+        "v.qq.com",
+        "iqiyi.com",
+        "mgtv.com",
+        "youku.com",
+    )
+
+    /**
      * 拉取并解析当前影片/剧集的弹幕。返回 [VodDanmakuResult]；失败返回 [VodDanmakuResult.Empty]，
      * 不抛异常，UI 据此静默关闭弹幕。
      */

@@ -2275,9 +2275,10 @@ fun PlayerScreen(
             ?.baseUrl
             ?.let { com.tvbox.app.spider.SpiderSourceCodec.decode(it) }
             ?.danmaku != 0
-        // {url}/{urlMd5} 取当前集播放链接（解包 tvbox-play 包装后的真实地址）。
-        val danmakuVideoUrl = com.tvbox.app.spider.PlaybackPlayUrl.unwrap(
-            source.episodes[currentEpisodeIndex].url,
+        // {url}/{urlMd5} 取当前集播放链接：平台视频页/占位 id 还原，否则优先解析后的实际播放地址。
+        val danmakuVideoUrl = VodDanmakuClient.publicVideoUrl(
+            com.tvbox.app.spider.PlaybackPlayUrl.unwrap(source.episodes[currentEpisodeIndex].url),
+            vodSniffedTargets[currentEpisodeIndex]?.url,
         )
         val danmakuAvailable = danmakuTemplate.isNotBlank() && siteDanmakuAllowed &&
             (!VodDanmakuClient.requiresVideoUrl(danmakuTemplate) || danmakuVideoUrl.isNotBlank())
