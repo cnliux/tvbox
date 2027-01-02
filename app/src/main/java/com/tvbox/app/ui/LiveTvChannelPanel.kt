@@ -247,7 +247,7 @@ internal fun LiveChannelOverlayPanel(
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = "返回键收起",
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = Color.White.copy(alpha = 0.78f),
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
@@ -294,7 +294,7 @@ internal fun LiveChannelOverlayPanel(
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     "该分组暂无频道",
-                                    color = Color.White.copy(alpha = 0.6f),
+                                    color = Color.White.copy(alpha = 0.78f),
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             }
@@ -396,7 +396,7 @@ private fun LiveGroupTab(
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) LiveTvAccent else Color.White.copy(alpha = 0.24f),
+                color = if (isFocused) LiveTvAccent else Color.White.copy(alpha = 0.30f),
                 shape = RoundedCornerShape(6.dp),
             )
             .clickable(onClick = onClick)
@@ -413,7 +413,7 @@ private fun LiveGroupTab(
         )
         Text(
             text = count.toString(),
-            color = Color.White.copy(alpha = 0.62f),
+            color = Color.White.copy(alpha = 0.74f),
             style = MaterialTheme.typography.labelSmall,
             fontFamily = FontFamily.Monospace,
         )
@@ -440,7 +440,7 @@ private fun LiveEpgSidePanel(
         modifier = Modifier
             .width(320.dp)
             .fillMaxHeight()
-            .background(Color.Black.copy(alpha = 0.25f))
+            .background(Color.Black.copy(alpha = 0.30f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -455,7 +455,7 @@ private fun LiveEpgSidePanel(
             )
             Text(
                 text = "节目单${if (stale) "（~ 过期）" else ""}",
-                color = Color.White.copy(alpha = 0.6f),
+                color = Color.White.copy(alpha = 0.80f),
                 style = MaterialTheme.typography.labelSmall,
             )
         }
@@ -479,7 +479,7 @@ private fun LiveEpgSidePanel(
                         epgError != null && epgLoaded -> "节目单加载失败：$epgError"
                         else -> "该频道暂无节目单"
                     },
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = Color.White.copy(alpha = 0.84f),
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -528,7 +528,7 @@ private fun LiveEpgSidePanel(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = "接下来",
-                color = Color.White.copy(alpha = 0.5f),
+                color = Color.White.copy(alpha = 0.78f),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -536,7 +536,7 @@ private fun LiveEpgSidePanel(
             if (upcoming.isEmpty()) {
                 Text(
                     text = "今天没有后续节目了",
-                    color = Color.White.copy(alpha = 0.45f),
+                    color = Color.White.copy(alpha = 0.75f),
                     style = MaterialTheme.typography.labelSmall,
                 )
             } else {
@@ -550,14 +550,14 @@ private fun LiveEpgSidePanel(
                         ) {
                             Text(
                                 text = formatClock(p.startMs),
-                                color = Color.White.copy(alpha = 0.6f),
+                                color = Color.White.copy(alpha = 0.80f),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = p.title,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.96f),
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -641,7 +641,7 @@ private fun LiveOverlayChannelRow(
             )
             Text(
                 text = nowTitle ?: channel.groupName,
-                color = Color.White.copy(alpha = 0.58f),
+                color = Color.White.copy(alpha = 0.74f),
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -654,7 +654,7 @@ private fun LiveOverlayChannelRow(
         }
         Text(
             text = channel.number.toString(),
-            color = Color.White.copy(alpha = 0.52f),
+            color = Color.White.copy(alpha = 0.70f),
             style = MaterialTheme.typography.labelSmall,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
@@ -679,7 +679,7 @@ private fun LiveKeyHint(key: String, action: String) {
         Spacer(Modifier.width(3.dp))
         Text(
             text = action,
-            color = Color.White.copy(alpha = 0.45f),
+            color = Color.White.copy(alpha = 0.72f),
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
         )

@@ -70,9 +70,9 @@ internal val LiveTvChannelMask = Color(0x1A000000)
 /** 频道选择侧栏透明渐变：左侧保持文字可读，向右逐渐透出直播画面。 */
 internal val LiveTvChannelScrim = Brush.horizontalGradient(
     colorStops = arrayOf(
-        0f to Color(0xCC0E0E12),
-        0.62f to Color(0xA60E0E12),
-        1f to Color(0x330E0E12),
+        0f to Color(0xD10E0E12),
+        0.62f to Color(0xAD0E0E12),
+        1f to Color(0x400E0E12),
     ),
 )
 

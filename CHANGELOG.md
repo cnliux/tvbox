@@ -1,3 +1,18 @@
+## v1.0.166
+
+**你会感觉到**：
+
+- 透明侧栏叠在亮色直播画面上时，频道名、副标题、编号、节目单标题与“暂无节目单”提示更清晰；视频仍可从侧栏透出。
+
+### 改进
+
+- 频道选择透明侧栏可读性（`LiveTvChannelPanel` / `LiveTvOverlays`）：在 v1.0.165 透明侧栏基础上略微加深渐变（左侧 82%、中段 68%、右侧 25%）与节目单轻黑底（30%），并提高分组计数、频道副标题/编号、EPG 标题/时间/节目名、底部快捷键说明等文字透明度，避免亮色画面上文字发虚。
+- 回归测试：沿用现有单测；本地静态门禁与 GitHub Actions 编译、单测、lint、Release 构建全部重新执行。
+
+### 检查
+
+- 本地执行静态门禁（`release_checklist.py --tag v1.0.166`、`pending_todo_lint.py`、`check_direct_log.py`、`audit_all.py --fail-on P1`、`check_action_pins.py`、`gen_oss_notices.py --check`、`gen_nsc.py --check`、`verify_guardrails.sh`、`check_timeouts.py`、`check_schema.sh`、`release_verify.py --self-test`）；Gradle 单测/lint/Release 构建由 GitHub Actions 执行。
+
 ## v1.0.165
 
 **你会感觉到**：
